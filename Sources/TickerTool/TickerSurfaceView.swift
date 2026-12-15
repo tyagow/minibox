@@ -126,7 +126,8 @@ private struct TickerSurfaceContent: View {
                         rail.frame(width: railWidth)
                         VStack(spacing: 0) {
                             overdueBanner
-                            if selected == nil { lensBand }
+                            // Foco sets its heading on this band itself, beside the lenses (W16S).
+                            if selected == nil && !deck { lensBand(EmptyView()) }
                             content(split: split, width: width).tickerRadarFrame("content")
                             if !deck && (selected == nil || controller.commandOpen) { commandBar(width: width) }
                         }
@@ -591,10 +592,11 @@ private struct TickerSurfaceContent: View {
     }
 
     /// The lenses in their own band above the content (W16R). The list and the Foco deck scroll below the band, so no
-    /// card ever passes under the segment; the scroll's top fade starts at the band's lower edge.
-    private var lensBand: some View {
-        HStack(spacing: 0) {
-            Spacer(minLength: 0)
+    /// card ever passes under the segment; the scroll's top fade starts at the band's lower edge. `leading` shares the
+    /// band's line: Foco's heading, the section name and the pager (W16S); it takes the room the lenses leave.
+    private func lensBand(_ leading: some View) -> some View {
+        HStack(spacing: metrics.space(12)) {
+            leading.frame(maxWidth: .infinity, alignment: .leading)
             lensSegment(wide: !floating).tickerRadarFrame("lens")
         }
         .padding(.top, lensInset.top).padding(.bottom, metrics.space(floating ? 4 : 6)).padding(.trailing, lensInset.trailing)
@@ -826,7 +828,7 @@ private struct TickerSurfaceContent: View {
 
     /// `beside` is true when the list shares the window with an open card: only then does it fold into a narrow column.
     @ViewBuilder private func overview(width: CGFloat, beside: Bool = false) -> some View {
-        if deck { TickerFocusDeck(controller: controller, palette: palette) }
+        if deck { TickerFocusDeck(controller: controller, palette: palette) { AnyView(lensBand($0)) } }
         else if isStage { stage }
         else if items.isEmpty { empty }
         else {

@@ -74,41 +74,29 @@ struct TickerFocusDeck: View {
     @State private var hoveredWing: UUID?
     let controller: TickerHUDController
     let palette: TickerHUDPalette
+    /// Builds the fixed line above the cards from the deck's heading (W16S): the surface sets the heading beside its
+    /// lens segment, so the section name, the pager and the lenses share one line, as in Mock D, and only the cards
+    /// and shelves scroll, below that line. Without a band the heading line stands alone.
+    let band: (AnyView) -> AnyView
+
+    init(controller: TickerHUDController, palette: TickerHUDPalette, band: @escaping (AnyView) -> AnyView = { $0 }) {
+        self.controller = controller
+        self.palette = palette
+        self.band = band
+    }
 
     var body: some View {
         let order = controller.focusOrder
-        let news = order.news
         GeometryReader { proxy in
             let compact = proxy.size.height < max(640, 520 * metrics.text)
-            let inset: CGFloat = compact ? 8 : 28
             let margin: CGFloat = proxy.size.width < 1200 ? 20 : 32
-            let width = max(1, proxy.size.width - 2 * margin)
-            ScrollView {
-                VStack(alignment: .leading, spacing: compact ? 8 : 16) {
-                    if order.items.isEmpty {
-                        TickerRadarEmpty(title: TickerRadarChrome.emptyTitle(
-                            filtered: !controller.state.pinnedFilters.isEmpty || controller.browsing))
-                            .frame(maxHeight: .infinity)
-                    } else {
-                        heading(order, width: width)
-                        if news.isEmpty { Spacer(minLength: 0) }
-                        cards(order, width: width)
-                            .animation(reduceMotion ? nil : MiniBoxTheme.Motion.settle,
-                                       value: order.item(at: 0)?.id)
-                        Spacer(minLength: 0)
-                    }
-                    ForEach(order.shelves) { shelf in
-                        shelfView(shelf, width: width, spacing: compact ? 8 : 16)
-                    }
+            VStack(spacing: 0) {
+                band(AnyView(headingLine(order, margin: margin)))
+                GeometryReader { inner in
+                    scroller(order, size: inner.size, margin: margin, compact: compact)
                 }
-                .frame(width: width, alignment: .leading)
-                .frame(minHeight: max(0, proxy.size.height - inset - Self.topInset(metrics)))
-                .padding(.top, Self.topInset(metrics)).padding(.bottom, inset)
-                .padding(.horizontal, margin)
+                .tickerRadarFrame("deck.scroll")
             }
-            .scrollBounceBehavior(.basedOnSize)
-            // Text never ends on a hard cut above the composer (W16Q).
-            .tickerRadarEdgeFade()
         }
         .foregroundStyle(.white)
         .focusable().focusEffectDisabled().focused($navigating)
@@ -148,25 +136,63 @@ struct TickerFocusDeck: View {
             .foregroundStyle(RadarGlass.secondary).shadow(color: .black.opacity(0.5), radius: 2, y: 1)
     }
 
-    /// The deck starts just under the lens band of the surface (W16R): the segment has its own band, so the heading
-    /// no longer shares its line and no card scrolls under it.
-    static func topInset(_ metrics: MiniBoxScaleMetrics) -> CGFloat { metrics.space(6) }
+    /// The cards and the shelves: the only part of the deck that scrolls, under the heading line.
+    private func scroller(_ order: TickerFocusOrder, size: CGSize, margin: CGFloat, compact: Bool) -> some View {
+        let spacing: CGFloat = compact ? 8 : 16
+        let inset: CGFloat = compact ? 8 : 28
+        let width = max(1, size.width - 2 * margin)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: spacing) {
+                if order.items.isEmpty {
+                    TickerRadarEmpty(title: TickerRadarChrome.emptyTitle(
+                        filtered: !controller.state.pinnedFilters.isEmpty || controller.browsing))
+                        .frame(maxHeight: .infinity)
+                } else {
+                    if order.news.isEmpty { Spacer(minLength: 0) }
+                    cards(order, width: width)
+                        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.settle,
+                                   value: order.item(at: 0)?.id)
+                    Spacer(minLength: 0)
+                }
+                ForEach(order.shelves) { shelf in
+                    shelfView(shelf, width: width, spacing: spacing)
+                }
+            }
+            .frame(width: width, alignment: .leading)
+            .frame(minHeight: max(0, size.height - inset - spacing))
+            .padding(.top, spacing).padding(.bottom, inset)
+            .padding(.horizontal, margin)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        // The top fade starts under the heading line; text never ends on a hard cut above the composer (W16Q).
+        .tickerRadarEdgeFade()
+    }
 
-    /// The heading's height: one control line, so the pager sits level with the section name.
+    /// The heading's height: one control line, the lens segment's height, so the pager sits level with the section
+    /// name and both sit level with the lenses.
     static func headingHeight(_ metrics: MiniBoxScaleMetrics) -> CGFloat {
         metrics.controlHeight(30) + 2 * metrics.space(3)
     }
 
-    /// One line, as in Mock D: the section name, then the pager. The keys live in the tooltips, not in a sentence.
-    private func heading(_ order: TickerFocusOrder, width: CGFloat) -> some View {
-        let layout = width < 480 * metrics.text ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+    /// The heading at the deck's margin, or nothing when the deck is empty.
+    @ViewBuilder private func headingLine(_ order: TickerFocusOrder, margin: CGFloat) -> some View {
+        if !order.items.isEmpty { heading(order).padding(.leading, margin) }
+    }
+
+    /// One line, as in Mock D: the section name, then the pager. When the line has no room beside the lenses the
+    /// pager drops under the name. The keys live in the tooltips, not in a sentence.
+    private func heading(_ order: TickerFocusOrder) -> some View {
         let many = order.items.count > 1
         let keys = many ? "← → passa · Return abre" : "Return abre"
-        return layout {
-            title(order.title).lineLimit(1).minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .help(keys).accessibilityHint(keys)
-            if many { pager(order, keys: keys) }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: metrics.space(12)) {
+                title(order.title).lineLimit(1).fixedSize().help(keys).accessibilityHint(keys)
+                if many { pager(order, keys: keys) }
+            }
+            VStack(alignment: .leading, spacing: metrics.space(4)) {
+                title(order.title).lineLimit(1).minimumScaleFactor(0.8).help(keys).accessibilityHint(keys)
+                if many { pager(order, keys: keys).fixedSize() }
+            }
         }
         .frame(minHeight: Self.headingHeight(metrics))
     }
