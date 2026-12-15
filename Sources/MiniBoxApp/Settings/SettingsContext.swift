@@ -46,6 +46,8 @@ final class SettingsContext {
     var confirmingReset: String?
     /// Tests replace the reset so no test reaches the shared principal store.
     @ObservationIgnored var resetSessionOverride: (@MainActor (String) -> Bool)?
+    /// Tests answer the folder panel instead of a person.
+    @ObservationIgnored var pickFolderOverride: (@MainActor (String) -> URL?)?
 
     /// Resets a local session through the Radar's own handler, the only caller the server trusts.
     func resetSession(_ session: String) -> Bool {

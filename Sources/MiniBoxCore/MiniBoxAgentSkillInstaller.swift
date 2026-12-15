@@ -726,14 +726,33 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
         } catch POSIXError.ENOENT { return }
     }
 
-    /// Writes MiniBox's handlers into the host's settings, keeping everything else.
-    public func installHooks(for host: HookHost) throws {
-        try editHooks(for: host, install: true)
+    /// A folder's own hooks. Claude Code reads this file only for sessions opened in that folder,
+    /// and treats it as personal, outside the project's shared settings.
+    public static let folderSettingsPath = ".claude/settings.local.json"
+
+    /// The settings file for the host, or for one folder. Only Claude Code reads hooks per folder.
+    private func hookFile(_ host: HookHost, folder: URL?) throws -> (target: MiniBoxAgentTarget, directory: String, name: String) {
+        let path: String
+        let target: MiniBoxAgentTarget
+        if let folder {
+            guard host == .claude else { throw InstallationError.failures("O Codex só aceita ganchos para todas as pastas.") }
+            path = Self.folderSettingsPath
+            target = .workspace(folder)
+        } else {
+            path = host.settingsPath
+            target = .claude
+        }
+        return (target, (path as NSString).deletingLastPathComponent, (path as NSString).lastPathComponent)
     }
 
-    /// Removes only the handlers MiniBox wrote. Missing settings are not an error.
-    public func uninstallHooks(for host: HookHost) throws {
-        do { try editHooks(for: host, install: false) } catch POSIXError.ENOENT { return }
+    /// Writes MiniBox's handlers into the host's settings, or into one folder's, keeping everything else.
+    public func installHooks(for host: HookHost, folder: URL? = nil) throws {
+        try editHooks(for: host, folder: folder, install: true)
+    }
+
+    /// Removes only the handlers MiniBox wrote. Missing settings, or a missing folder, are not an error.
+    public func uninstallHooks(for host: HookHost, folder: URL? = nil) throws {
+        do { try editHooks(for: host, folder: folder, install: false) } catch POSIXError.ENOENT { return }
     }
 
     /// The listener, the hook script and the host's hooks, together.
@@ -751,23 +770,22 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
     }
 
     /// Whether the host's settings hold at least one MiniBox handler. A missing file holds none.
-    public func hasHooks(for host: HookHost) -> Bool {
-        let path = host.settingsPath
+    public func hasHooks(for host: HookHost, folder: URL? = nil) -> Bool {
         let settings: Data?
         do {
-            settings = try withDirectory(.claude, relativePath: (path as NSString).deletingLastPathComponent,
-                                         create: false) { _, directory in
-                try readFile(directory, name: (path as NSString).lastPathComponent)
+            let file = try hookFile(host, folder: folder)
+            settings = try withDirectory(file.target, relativePath: file.directory, create: false) { _, directory in
+                try readFile(directory, name: file.name)
             }
         } catch { return false }
         return (try? Self.mergingHooks(into: settings, host: host, hookPath: hookPath,
                                        serverPort: serverPort, install: false)) != nil
     }
 
-    private func editHooks(for host: HookHost, install: Bool) throws {
-        let path = host.settingsPath
-        let name = (path as NSString).lastPathComponent
-        try withDirectory(.claude, relativePath: (path as NSString).deletingLastPathComponent, create: install) { _, directory in
+    private func editHooks(for host: HookHost, folder: URL?, install: Bool) throws {
+        let file = try hookFile(host, folder: folder)
+        let name = file.name
+        try withDirectory(file.target, relativePath: file.directory, create: install) { _, directory in
             let existing = try readFile(directory, name: name)
             if existing == nil && !install { return }
             guard let updated = try Self.mergingHooks(into: existing, host: host, hookPath: hookPath,

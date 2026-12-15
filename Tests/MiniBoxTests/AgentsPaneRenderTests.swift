@@ -48,5 +48,11 @@ struct AgentsPaneRender {
         try? desk.press("Cancelar", in: "session-agente-demo")
         try? desk.flip("agents-wake")
         try shot("3-on")
+        try? desk.flip("agents-wake")
+        let project = desk.home.appendingPathComponent("projetos/meu-app")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        desk.context.pickFolderOverride = { _ in project }
+        try? desk.press("Escolher pasta…", in: "agents-wake-folders")
+        try shot("4-folder")
     }
 }

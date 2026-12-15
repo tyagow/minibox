@@ -191,7 +191,7 @@ extension SettingsContext {
                 if let failure = agents.failure { note("agents-wake", .init(kind: .off, text: "Não deu certo. \(failure)")) }
                 touch()
             }])
-        return [receive, wake] + MiniBoxAgentTarget.agents.map { agentEntry($0, here) } + sessionEntries + computerAccessEntries + [
+        return [receive, wake] + wakeFolderEntries(here) + MiniBoxAgentTarget.agents.map { agentEntry($0, here) } + sessionEntries + computerAccessEntries + [
             .init(id: "agents-note", pane: .agents, group: "O que todas as IAs devem saber", title: "Recado fixo",
                   words: "instruções preset regras idioma estilo studio prompt", isWide: true,
                   state: .plain("Vai junto com as instruções de cada IA conectada."),
@@ -206,6 +206,52 @@ extension SettingsContext {
         return agents.wakeHooksOn
             ? .good("Ligado. Sua resposta chega na hora, mesmo com a IA parada. Grava em \(files); o resto desses arquivos fica igual.\(codex)")
             : .off("Desligado. Ao ligar, grava em \(files); o resto desses arquivos fica igual.\(codex)")
+    }
+
+    /// "Only in some folders": a picker, then one row per chosen folder with its own remove button.
+    private func wakeFolderEntries(_ group: String) -> [SettingEntry] {
+        let words = "pasta pastas folder projeto hooks ganchos acordar settings.local.json só algumas"
+        let file = MiniBoxAgentSkillInstaller.folderSettingsPath
+        let count = agents.wakeFolders.count
+        let state: SettingState = count == 0
+            ? .off("Nenhuma pasta. Cada pasta escolhida acorda só as conversas do Claude Code abertas nela. Grava em <pasta>/\(file) e em ~/.minibox/bin; o resto fica igual. O Codex só tem a opção para todas as pastas.")
+            : .plain("\(count == 1 ? "1 pasta" : "\(count) pastas"). Fora delas, nada muda.")
+        let picker = SettingEntry(
+            id: "agents-wake-folders", pane: .agents, group: group, title: "Acordar só em algumas pastas",
+            words: words, state: notes["agents-wake-folders"] ?? state,
+            controls: [.button("Escolher pasta…", symbol: "folder.badge.plus", help: "Liga o gancho só nesta pasta") { [self] in
+                guard let folder = pickFolder("Acordar nesta pasta") else { return nil }
+                agents.addWakeFolder(folder)
+                note("agents-wake-folders", agents.failure.map { .init(kind: .off, text: "Não deu certo. \($0)") }
+                     ?? .good("Ligado em \(Self.short(folder))."))
+                touch()
+                return nil
+            }])
+        return [picker] + agents.wakeFolders.map { folder in
+            let id = "wake-folder-" + folder.path
+            let on = agents.wakeFoldersOn.contains(folder.path)
+            var controls: [SettingControl] = []
+            if !on {
+                controls.append(.button("Religar", style: .fix, help: "Grava o gancho de novo nesta pasta") { [self] in
+                    agents.addWakeFolder(folder)
+                    if let failure = agents.failure { note(id, .init(kind: .off, text: "Não deu certo. \(failure)")) }
+                    touch()
+                    return nil
+                })
+            }
+            controls.append(.button("Remover", style: .quiet, help: "Tira o gancho desta pasta; o resto do arquivo fica igual") { [self] in
+                agents.removeWakeFolder(folder)
+                note("agents-wake-folders", agents.failure.map { .init(kind: .off, text: "Não deu certo. \($0)") }
+                     ?? .plain("Removido de \(Self.short(folder))."))
+                touch()
+                return nil
+            })
+            return SettingEntry(
+                id: id, pane: .agents, group: group, title: Self.short(folder), words: words,
+                state: notes[id] ?? (on ? .good("Ligado. Grava em \(file) desta pasta.")
+                                        : .problem("O gancho saiu de \(file). Religue ou remova.")),
+                controls: controls)
+        }
     }
 
     /// One row per local session that can lock itself out (a key or a bound T3 thread). Reset asks twice.
