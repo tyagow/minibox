@@ -2,6 +2,7 @@
 # Leave this command running in the background. Its first nonempty result resumes the caller.
 #
 # Usage: minibox-listen --session-id ID [--url URL] [--timeout-s N] [--until EPOCH] [--key-file PATH]
+#                       [--parent-pid PID]
 #
 # The session key comes from $MINIBOX_SESSION_KEY or from --key-file (a file only you can
 # read, mode 0600 or 0400). It is sent as the X-MiniBox-Session-Key header through curl's
@@ -11,7 +12,7 @@
 #   0    a reply or question arrived; the server's JSON is on stdout
 #   2    usage error
 #   22   the server refused the request (HTTP 4xx/5xx, for example a wrong session key)
-#   69   the parent process is gone, so nobody is left to resume
+#   69   the parent process (or --parent-pid) is gone, so nobody is left to resume
 #   75   superseded: a newer listener or a newer wait took over this session (quiet)
 #   78   the key file is missing, a link, not yours, or readable by others
 #   124  --timeout-s or --until passed without a reply
@@ -28,10 +29,11 @@ timeout=0
 until_epoch=0
 session=
 key_file=
+watch_pid=0
 run_dir=${MINIBOX_RUN_DIR:-${HOME:-}/.minibox/run}
 
 usage() {
-    echo "Usage: $0 --session-id ID [--url URL] [--timeout-s N] [--until EPOCH] [--key-file PATH]" >&2
+    echo "Usage: $0 --session-id ID [--url URL] [--timeout-s N] [--until EPOCH] [--key-file PATH] [--parent-pid PID]" >&2
     exit 2
 }
 while [[ $# -gt 0 ]]; do
@@ -42,11 +44,12 @@ while [[ $# -gt 0 ]]; do
         --timeout-s) timeout=$2 ;;
         --until) until_epoch=$2 ;;
         --key-file) key_file=$2 ;;
+        --parent-pid) watch_pid=$2 ;;
         *) usage ;;
     esac
     shift 2
 done
-[[ $session =~ ^[a-zA-Z0-9._-]{1,128}$ && $timeout =~ ^(0|[1-9][0-9]*)$ && $until_epoch =~ ^(0|[1-9][0-9]*)$ ]] || usage
+[[ $session =~ ^[a-zA-Z0-9._-]{1,128}$ && $timeout =~ ^(0|[1-9][0-9]*)$ && $until_epoch =~ ^(0|[1-9][0-9]*)$ && $watch_pid =~ ^(0|[1-9][0-9]*)$ ]] || usage
 [[ $url =~ ^https?://[^[:space:]]+$ ]] || usage
 url=${url%/}
 
@@ -129,10 +132,11 @@ if [[ $old =~ ^[0-9]+$ && $old != "$self" ]] && kill -0 "$old" 2>/dev/null; then
     fi
 fi
 
-# Exit when the parent goes away. Checked twice a second so an orphan never lingers.
+# Exit when the parent, or the process named by --parent-pid (a hook passes its host), goes
+# away. Checked twice a second so an orphan never lingers.
 (
     while kill -0 "$self" 2>/dev/null; do
-        if ! kill -0 "$parent" 2>/dev/null; then
+        if ! kill -0 "$parent" 2>/dev/null || { [[ $watch_pid != 0 ]] && ! kill -0 "$watch_pid" 2>/dev/null; }; then
             kill -HUP "$self" 2>/dev/null
             exit 0
         fi
