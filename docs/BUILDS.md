@@ -21,12 +21,23 @@ Formato de cada entrada: `### O que mudou` com itens `- `, e `### Como testar` c
 - Se as opções do texto não batem com as respostas do card, os botões do card aparecem logo embaixo, em "O card pede uma resposta".
 - Relatório que só compara opções agora diz "Opções no relatório · só leitura · não pede resposta", e nada nele parece botão.
 - Os botões de vista do card (Placar, Decisão, Passos, Frases) ficaram só com texto e cantos retos, sem a pílula redonda com ícone.
+- Teatro: responder agora mostra o que aconteceu. O clique numa resposta vira "Enviando … · envia em 4 s · Desfazer" no lugar do botão, igual ao Radar; Esc ou Desfazer cancela sem enviar nada. Depois aparece o recibo (enviado, entregue, a resposta do agente).
+- Teatro: num card que pede decisão, os botões do próprio card (por exemplo "Publicar" e "Adiar") ficam visíveis embaixo. Antes eles sumiam atrás da linha "Escreva para sua IA…".
+- Teatro: um relatório tem "OK, li" e "Arquivar" no canto de baixo. Return é OK; E ou ⌫ arquiva e passa para o próximo item; ⌘Z traz de volta.
+- Teatro: "Itens do Radar". Na barra de cima, uma bolinha por item do Radar, com a cor do estado (precisa de resposta, enviando, respondido, relatório) e "3 de 6". O ícone de lista ao lado de "10 s" troca a coluna da esquerda: em vez do ROTEIRO, a lista completa, "Precisa de você" primeiro e "Vale saber" depois. Clique num item ou use ↑ ↓ para trocar de item sem fechar o Teatro. O Teatro lembra a escolha.
+- Teatro: acabou o botão "Instalar" (ou outro nome inventado pela IA) no cartão "Sua IA cortou". Num relatório que não pede nada, o cartão sugere uma linha só: Perguntar ao agente: "Como eu testo isso?", escrita como você perguntaria ao agente. Um clique manda só essa pergunta, sem nome de botão na frente, com os 4 segundos para desfazer, e a sugestão some depois de enviada. O ✕ ao lado ("Esconder sugestão") tira a linha. Quando o card pede uma resposta, a sugestão não aparece.
+- Teatro: um relatório sem decisão não diz mais "Os botões ficam fixos embaixo até você responder.".
 
 ### Como testar
 
 1. Abra "Exemplo Decisão: Hostinger ou Vercel" no Radar: o card diz "Opções no relatório" e "só leitura", sem botão.
 2. Abra um card que pede uma decisão entre opções e clique em "Decisão": cada opção tem "Escolher"; clique numa e veja o Desfazer de 4 segundos.
 3. Aperte Desfazer: o card fica e nada é enviado.
+4. Abra no Teatro (⌘⇧T) um relatório que tem perguntas, escolha uma opção no "Precisa de você" e clique "Enviar": aparece "Enviando … Desfazer" por 4 s. Aperte Esc: nada vai. Repita e espere: aparece "Enviado".
+5. Abra no Teatro um card com botões (ex.: Publicar / Adiar): os botões estão embaixo; clique num e veja o Desfazer.
+6. Abra um relatório sem pergunta no Teatro: aperte Return e veja "OK · marcado como lido". Aperte E: o Teatro passa ao próximo item; ⌘Z traz o relatório de volta.
+7. No Teatro, aperte ↓ e ↑: o item troca sem fechar a janela. Clique no ícone de lista ao lado de "10 s": a coluna mostra "Itens do Radar". Feche e abra o Teatro de novo: a lista continua aberta.
+8. Abra no Teatro um relatório que não pede nada: no cartão "Sua IA cortou" há uma linha "Perguntar ao agente: …" e um ✕, sem "Instalar" e sem "Não precisa". Clique na linha: aparece o Desfazer de 4 s; espere e veja que o agente recebeu só a pergunta. Clique no ✕ num outro relatório: a linha some.
 
 ## Build 483 · 15/12/2026 11:08
 
