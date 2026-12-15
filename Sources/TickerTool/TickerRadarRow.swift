@@ -337,7 +337,9 @@ struct TickerRadarRow: View {
                     .foregroundStyle(RadarGlass.orange)
             }
             if reader.isReading(item) { Text("· lendo…") }
-            else if current.interaction?.response != nil { Text("· " + TickerAILayerEngine.statusLabel(for: current)) }
+            else if current.interaction?.response != nil, controller.inlineSends[item.id] != .sent {
+                Text("· " + TickerAILayerEngine.statusLabel(for: current))
+            }
         }
         .lineLimit(1)
         .font(metrics.font(layout == .front ? (tight ? 13 : 16) : layout == .standard ? 11 : 12))
@@ -367,8 +369,19 @@ extension TickerRadarRow {
     private var front: Bool { layout == .front }
     private var wing: Bool { layout == .wing }
     private var filtered: Bool { reader.placement(item) == .filtered }
-    private var decision: Bool { reader.placement(item) == .needsYou }
-    private var facts: [MiniBoxReading.Fact] { details.contains(.summary) ? reader.digest(for: item)?.metrics ?? [] : [] }
+    private var decision: Bool { controller.listPlacement(item) == .needsYou }
+    private var isList: Bool { if case .list = layout { true } else { false } }
+    private var narrowList: Bool { layout == .list(wide: false) }
+    /// Summary, numbers and gaps, all from the item and its reading. The Lista shows at most three numbers.
+    private var content: TickerListRowContent {
+        TickerListRowContent(title: cardTitle, news: controller.news(item), reading: reader.reading(for: item),
+                             digest: reader.digest(for: item), showsSummary: details.contains(.summary),
+                             showsMissing: details.contains(.missing))
+    }
+    private var facts: [MiniBoxReading.Fact] {
+        if isList { return content.facts }
+        return details.contains(.summary) ? reader.digest(for: item)?.metrics ?? [] : []
+    }
     private var showsTools: Bool { !wing && (showingTools || (isHovered && (layout != .compact || filtered))) }
     private var current: TickerItem { store.items.first { $0.id == item.id } ?? item }
     private var compactRow: some View {
@@ -453,15 +466,17 @@ extension TickerRadarRow {
         let highlighted = isHovered || controller.state.selectedItemID == item.id
         return HStack(spacing: metrics.space(20)) {
             VStack(alignment: .leading, spacing: small ? 12 : front ? 18 : metrics.space(wing ? 14 : 4)) {
-                glassHeadline
+                glassHeadline()
                 summary
                 if front && !decision {
                     singleMetric.padding(.leading, metrics.space(small ? 4 : 11))
                 } else if !wing && !facts.isEmpty {
                     numbers.padding(.vertical, small ? 4 : front ? 11 : metrics.space(6))
                 }
-                if !wide { answers }
+                // A narrow Lista row keeps its text together and wraps the answers under it.
+                if !wide && !isList { answers }
                 metadata.padding(.top, metrics.space(small ? 2 : front ? 6 : 3))
+                if !wide && isList { answers.padding(.leading, metrics.space(18)).padding(.top, metrics.space(6)) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if wide {
@@ -470,8 +485,9 @@ extension TickerRadarRow {
                     .padding(.top, facts.isEmpty ? 0 : metrics.space(28))
             }
         }
-        .padding(.leading, small ? 22 : front ? 38 : metrics.space(wing ? 16 : 26) + max(0, wingOverlap))
-        .padding(.trailing, small ? 20 : front ? 34 : metrics.space(wing ? 16 : 32) + max(0, -wingOverlap))
+        // A narrow Lista row gives its side padding to the text and the answers.
+        .padding(.leading, small ? 22 : front ? 38 : metrics.space(wing ? 16 : narrowList ? 18 : 26) + max(0, wingOverlap))
+        .padding(.trailing, small ? 20 : front ? 34 : metrics.space(wing ? 16 : narrowList ? 18 : 32) + max(0, -wingOverlap))
         .padding(.vertical, small ? 22 : front ? 32 : metrics.space(wing ? 26 : 12))
         .frame(minHeight: small ? 0 : front ? 432 : wing ? 366 : metrics.space(100))
         .background {
@@ -508,11 +524,15 @@ extension TickerRadarRow {
     }
 
     private var cardTitle: String {
-        if front || wing { return controller.engine.cleanLayer1Title(for: item, followsThread: false) }
+        // A row answered from the Lista keeps its question while it says it was sent.
+        if front || wing || controller.inlineSends[item.id] == .sent {
+            return controller.engine.cleanLayer1Title(for: item, followsThread: false)
+        }
         return controller.line(item)
     }
 
-    private var glassHeadline: some View {
+    /// `oneLine` keeps a "Vale saber" sentence on one line; the row falls back to two lines when it does not fit.
+    private func glassHeadline(oneLine: Bool = false) -> some View {
         let line = cardTitle
         let small = front && tight
         let size: CGFloat = small ? 23 : front ? 32 : wing ? 19 : layout == .chip ? 14 : decision ? 21 : 16
@@ -529,8 +549,8 @@ extension TickerRadarRow {
                     TickerFocusHeadline(title: title)
                 } else {
                     // A narrow front card wraps the whole title onto up to 3 lines instead of cutting it.
-                    Text(title).lineLimit(small ? 3 : front || wing ? 2 : nil).minimumScaleFactor(small ? 0.82 : 1)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(title).lineLimit(oneLine ? 1 : small ? 3 : front || wing ? 2 : nil).minimumScaleFactor(small ? 0.82 : 1)
+                        .fixedSize(horizontal: oneLine, vertical: true)
                 }
             }
             .font(metrics.font(size, weight: decision ? .bold : .semibold, design: controller.config.fontStyle.fontDesign))
@@ -540,24 +560,25 @@ extension TickerRadarRow {
     }
 
     @ViewBuilder private var summary: some View {
-        let reading = reader.reading(for: item)
-        let news = controller.news(item)
-        let sentence = news ?? reading?.sentence ?? reader.digest(for: item)?.sentence
+        let content = content
         Group {
-            if let sentence, !sentence.isEmpty, sentence != cardTitle, news != nil || details.contains(.summary) {
+            if let sentence = content.summary {
                 Text(sentence).font(metrics.font(front && tight ? 16 : front ? 21 : wing ? 16 : 15))
                     .foregroundStyle(RadarGlass.secondary).lineLimit(wing || (front && tight) ? 4 : front ? 3 : nil)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if details.contains(.missing), let gaps = reading?.missing, !gaps.isEmpty {
-                Text("Falta: " + gaps.joined(separator: " · ")).foregroundStyle(RadarGlass.orange)
+            if !content.missing.isEmpty {
+                Text("Falta: " + content.missing.joined(separator: " · ")).foregroundStyle(RadarGlass.orange)
                     .font(metrics.font(front && tight ? 15 : front ? 18 : 14, weight: .medium)).lineLimit(2)
             }
         }.padding(.leading, metrics.space(front && tight ? 4 : front ? 11 : 18))
     }
 
     @ViewBuilder private var numbers: some View {
-        if front && tight { tightNumbers } else { flowNumbers }
+        // A narrow Lista row uses the even grid too, so a divider never hangs alone at the start of a line.
+        if front && tight { tightNumbers }
+        else if layout == .list(wide: false) { tightNumbers.padding(.leading, metrics.space(14)) }
+        else { flowNumbers }
     }
 
     /// One row when every number fits, else two per row in even columns. A number never sits alone on a short last row.
@@ -610,7 +631,12 @@ extension TickerRadarRow {
     }
 
     @ViewBuilder private var answers: some View {
-        if details.contains(.answers), front || wing || item.isAnswerablePendingInteraction, controller.state.selectedItemID != item.id {
+        if isList {
+            if details.contains(.answers), controller.state.selectedItemID != item.id,
+               item.isAnswerablePendingInteraction || controller.inlineSends[item.id] != nil {
+                TickerListAnswerBar(controller: controller, item: item, trailing: layout == .list(wide: true))
+            }
+        } else if details.contains(.answers), front || wing || item.isAnswerablePendingInteraction, controller.state.selectedItemID != item.id {
             TickerCardActionFlowLayout(spacing: metrics.space(front && tight ? 12 : 16), lineSpacing: 10) {
                 TickerQuickAnswers(controller: controller, item: item, glass: layout, tight: front && tight)
             }
@@ -682,34 +708,40 @@ extension TickerRadarRow {
         .help(reason)
     }
 
-    /// A plain row: the title on top, where it came from under it, and at most one number that means something.
+    /// A "Vale saber" row of the Lista: dot and sentence, at most one number that means something, and where it came from
+    /// on the right, all on one line. When the line does not fit, the origin and the number go under the sentence.
     private var brief: some View {
         let selected = controller.state.selectedItemID == item.id
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(14), style: .continuous)
-        return HStack(alignment: .center, spacing: metrics.space(16)) {
-            VStack(alignment: .leading, spacing: metrics.space(4)) {
-                glassHeadline
-                metadata.padding(.leading, metrics.space(18))
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: metrics.space(16)) {
+                glassHeadline(oneLine: true).layoutPriority(1)
+                Spacer(minLength: metrics.space(16))
+                singleMetric
+                metadata.fixedSize()
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if layout == .list(wide: true) { singleMetric }
+            VStack(alignment: .leading, spacing: metrics.space(4)) {
+                glassHeadline()
+                HStack(alignment: .firstTextBaseline, spacing: metrics.space(12)) {
+                    metadata
+                    Spacer(minLength: 0)
+                    singleMetric
+                }.padding(.leading, metrics.space(18))
+            }
         }
         .padding(.leading, metrics.space(16)).padding(.trailing, metrics.space(20))
-        .padding(.vertical, metrics.space(12))
-        .frame(minHeight: metrics.controlHeight(56))
-        .background(RadarGlass.row, in: shape)
+        .padding(.vertical, metrics.space(10))
+        .frame(minHeight: metrics.controlHeight(46))
         .background(Color.white.opacity(selected ? 0.10 : isHovered ? 0.05 : 0), in: shape)
-        .overlay {
-            if selected { shape.strokeBorder(RadarGlass.hairline, lineWidth: 1) }
-            else { shape.strokeBorder(MiniBoxTheme.GlassShell.specularRim, lineWidth: 0.5) }
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(MiniBoxTheme.GlassShell.specularRim).frame(height: 0.5).padding(.horizontal, metrics.space(8))
         }
-        .padding(.bottom, metrics.space(Self.rowGap))
     }
 
     private var chip: some View {
         let shape = RoundedRectangle(cornerRadius: metrics.corner(22), style: .continuous)
         return VStack(alignment: .leading, spacing: 4) {
-            glassHeadline
+            glassHeadline()
             singleMetric.padding(.leading, metrics.space(18))
             Spacer(minLength: 0)
             metadata.padding(.leading, metrics.space(18))

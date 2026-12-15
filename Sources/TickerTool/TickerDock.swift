@@ -691,13 +691,8 @@ struct TickerDock: View {
             return
         }
         guard let result = store.decisions.commit(draft, actionID: action.id, explicitClick: true, store: store) else { return }
-        switch result {
-        case .committed, .alreadyResponded: controller.didRespond(to: item.id)
-        case .conflict(let existing): draft.commitFeedback = "Já respondido com “\(existing.actionLabel)”."
-        case .closed(.expired): draft.commitFeedback = "Esta pergunta expirou."
-        case .closed, .invalidAction, .notFound: draft.commitFeedback = "Esta pergunta já foi encerrada."
-        case .persistenceFailed(let reason): draft.commitFeedback = "Não consegui salvar: \(reason)"
-        }
+        if let problem = TickerDecisionSession.problem(result) { draft.commitFeedback = problem }
+        else { controller.didRespond(to: item.id) }
     }
 
     private func sendRemote(_ action: TickerCardAction) {
