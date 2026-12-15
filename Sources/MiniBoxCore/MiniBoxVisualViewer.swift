@@ -55,8 +55,8 @@ public final class MiniBoxVisualViewer {
         MiniBoxWindowDragInstaller.install(on: panel)
         panel.setFrame(frame, display: true)
         self.panel = panel
-        NSApp.activate()
-        panel.makeKeyAndOrderFront(nil)
+        // The one way to the front: on the desktop in use, then MiniBox becomes active (MiniBoxWindowFront).
+        panel.showHere()
         installMonitor()
     }
 
@@ -142,6 +142,11 @@ public final class MiniBoxVisualViewer {
 final class MiniBoxVisualViewerPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    /// A moved or resized viewer stays on a real screen (R11).
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        MiniBoxWindowPlacement.constrain(frameRect, in: self) { super.constrainFrameRect(frameRect, to: screen) }
+    }
 }
 
 /// The window a SwiftUI view lives in, read when it is needed.
