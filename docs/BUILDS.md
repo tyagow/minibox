@@ -19,6 +19,35 @@ Formato de cada entrada: `### O que mudou` com itens `- `, e `### Como testar` c
 
 ### Como testar
 
+## Build 557 · 15/12/2026 17:59
+
+### O que mudou
+- Zoom em página HTML no visualizador grande: o ponto sob o cursor fica parado mesmo com o Mac ocupado. Antes, num Mac carregado, a página às vezes "escorregava" uns 30 pt um instante depois do pinch.
+- Se você rolar, clicar ou digitar logo depois do zoom, a página fica onde você deixou: o MiniBox nunca puxa de volta.
+- Todo cartão do Foco (o da frente, os laterais e os pequenos de baixo) agora diz **quem mandou, de onde veio e quando**: "Agente Exemplo · T3 Code · Projeto Horta · há 12 min". A mesma linha aparece no topo do cartão aberto. Quando falta alguma parte, aparece só o que existe; sem nada, aparece "Origem desconhecida".
+- O horário é em palavras: "agora", "há 12 min", "há 3 h", "ontem 18:40", depois a data.
+- Em cartão estreito a linha tira partes inteiras (primeiro o app, depois o projeto), nunca corta uma palavra no meio.
+- Abrir um cartão agora mostra **só o resumo** (até 60 palavras): "O que aconteceu", "O que precisa de você" (ou "Nada para fazer.") e até 3 linhas de contexto que dizem o projeto e o assunto.
+- Embaixo do resumo há dois botões: **Mais contexto** (capítulos fechados, um toque abre cada um, e as ferramentas Resumo, Passo a passo, Perguntar, Original) e **Texto original** (o texto inteiro, só quando você pede).
+- Corrigido: um clique em "Original" fazia todo relatório seguinte do mesmo agente abrir como texto inteiro. Agora cada cartão abre sempre no resumo.
+- Ao **Arquivar** no Foco, o cartão sai com um movimento curto para cima e o próximo da fila entra na frente com a etiqueta "Próximo · 2 de 5 · de Agente Compras" por 1,5 s. Antes o Foco voltava para o primeiro cartão sem aviso.
+- Quando a fila acaba, o Foco mostra "Tudo lido" com uma frase calma.
+- Desfazer continua funcionando: o cartão arquivado volta para a frente e a etiqueta some.
+- Com "Reduzir movimento" ligado no Mac, os cartões só aparecem e somem, sem deslizar.
+
+### Como testar
+1. No Chat, abra uma página HTML no visualizador grande e faça a pinça sobre uma palavra: ela fica embaixo do cursor, mesmo com o Mac ocupado.
+2. Logo depois do zoom, role a página: ela fica onde você deixou.
+3. Abra o Radar no modo Foco com pelo menos 3 cartões que pedem resposta.
+4. Olhe o cartão da frente: acima do título deve aparecer "agente · app · projeto · há N min".
+5. Passe para o segundo cartão com → e clique em Arquivar (ou tecla E).
+6. Confira: o cartão sai para cima, o seguinte entra e mostra "Próximo · 2 de N · de <agente>" por um instante; o contador no topo diz o mesmo número.
+7. Clique em Desfazer: o cartão arquivado volta para a frente.
+8. Abra um relatório longo: deve aparecer só o resumo com "O que aconteceu", "O que precisa de você" e "Contexto".
+9. Clique em "Mais contexto": aparecem os capítulos fechados; clique em um para abrir.
+10. Clique em "Texto original": aparece o texto inteiro. Abra outro relatório do mesmo agente: ele abre de novo no resumo.
+11. Arquive todos os cartões do Foco: deve aparecer "Tudo lido".
+
 ## Build 545 · 15/12/2026 17:32
 
 ### O que mudou
