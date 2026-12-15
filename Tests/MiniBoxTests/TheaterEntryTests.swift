@@ -68,7 +68,7 @@ struct TheaterEntryTests {
         let surface = try Self.source("Sources/TickerTool/TickerSurfaceView.swift")
         let header = try #require(surface.components(separatedBy: "private func windowHeader(").last?.components(separatedBy: "\n    }\n").first)
         #expect(header.contains("TickerTheaterButton(controller: controller)"), "detached Radar header")
-        let bar = try #require(surface.components(separatedBy: "private var bar: some View").last?.components(separatedBy: "\n    }\n").first)
+        let bar = try #require(surface.components(separatedBy: "private func barContent(now: Date) -> some View").last?.components(separatedBy: "\n    }\n").first)
         #expect(bar.contains("TickerTheaterButton(controller: controller)"), "thin bar")
         // The main window's Radar puts the same tool in the glass bar; the card tools no longer repeat it.
         #expect(surface.contains(".miniBoxPlaceTool(floating ? nil : controller.theaterPlaceTool)"))

@@ -294,7 +294,7 @@ struct TickerLayered2WayTests {
         let badBody = String(data: badResp.body, encoding: .utf8) ?? ""
         #expect(badBody.contains("Forbidden"))
 
-        // Omitting response_id when replying to a responded human turn MUST return 409 Conflict!
+        // An explicit follow-up requires the current response_id.
         let missingRespID = await handler.handleAsync(
             TickerHTTPRequest(
                 method: "POST",
@@ -302,7 +302,7 @@ struct TickerLayered2WayTests {
                 headers: ["Authorization": "Bearer \(owner.rawToken)"],
                 body: try JSONSerialization.data(withJSONObject: [
                     "message": "Missing response_id",
-                    "resolve": false
+                    "mode": "ask"
                 ])
             )
         )
@@ -348,25 +348,24 @@ struct TickerLayered2WayTests {
         #expect(reopened.interaction?.threadMessages[1].role == .agent)
         #expect(reopened.fullContent?.contains("LRU 500") == true)
 
-        // Owner resolves an OPEN card with NO human response -> transitions to `.cancelled`, NEVER fake `.responded`!
-        let resolveBody = try JSONSerialization.data(withJSONObject: [
-            "message": "Fechado sem precisar de mais input!",
-            "resolve": true
-        ])
-        let resolveResp = await handler.handleAsync(
-            TickerHTTPRequest(
-                method: "POST",
-                path: "/api/interactions/\(ixID)/reply",
-                headers: ["Authorization": "Bearer \(owner.rawToken)"],
-                body: resolveBody
-            )
-        )
-        #expect(resolveResp.statusCode == 200)
+        // Closing an unanswered follow-up requires cancellation. An old response cannot resolve it.
+        let resolveResp = await handler.handleAsync(TickerHTTPRequest(
+            method: "POST", path: "/api/interactions/\(ixID)/reply",
+            headers: ["Authorization": "Bearer \(owner.rawToken)"],
+            body: try JSONSerialization.data(withJSONObject: [
+                "response_id": turn1Resp.id.uuidString, "message": "Fechado", "resolve": true
+            ])
+        ))
+        #expect(resolveResp.statusCode == 409)
+        let cancel = await handler.handleAsync(TickerHTTPRequest(
+            method: "POST", path: "/api/interactions/\(ixID)/cancel",
+            headers: ["Authorization": "Bearer \(owner.rawToken)"]
+        ))
+        #expect(cancel.statusCode == 200)
         let finalIx = try #require(store.item(interactionID: ixID)?.interaction)
         #expect(finalIx.status == .cancelled)
-        #expect(finalIx.response == nil)
-        #expect(finalIx.agentReceipt?.phase == .completed)
-        #expect(finalIx.threadMessages.count == 3)
+        #expect(finalIx.response == nil && finalIx.agentReceipt == nil)
+        #expect(finalIx.threadMessages.count == 2)
 
         // Subsequent poll on cancelled/completed card must NOT stamp delivery!
         let afterClosePoll = await handler.handleAsync(TickerHTTPRequest(
@@ -382,7 +381,7 @@ struct TickerLayered2WayTests {
                 method: "POST",
                 path: "/api/interactions/\(ixID)/reply",
                 headers: ["Authorization": "Bearer \(owner.rawToken)"],
-                body: try JSONSerialization.data(withJSONObject: ["message": "Reopen attempt", "resolve": false])
+                body: try JSONSerialization.data(withJSONObject: ["message": "Reopen attempt", "mode": "ask"])
             )
         )
         #expect(reopenClosed.statusCode == 409)
@@ -402,7 +401,7 @@ struct TickerLayered2WayTests {
                 method: "POST",
                 path: "/api/interactions/ix_single_turn/reply",
                 headers: ["Authorization": "Bearer \(owner.rawToken)"],
-                body: try JSONSerialization.data(withJSONObject: ["message": "Try reopen", "resolve": false])
+                body: try JSONSerialization.data(withJSONObject: ["message": "Try reopen", "mode": "ask"])
             )
         )
         #expect(singleReopen.statusCode == 409)

@@ -64,7 +64,8 @@ struct ConnectedConversationTests {
         let defaults = try #require(UserDefaults(suiteName: dir.lastPathComponent))
         defer { defaults.removePersistentDomain(forName: dir.lastPathComponent) }
         let broker = TickerResponseBroker()
-        let handler = TickerMCPHandler(store: store, config: .init(defaults: defaults), broker: broker)
+        let handler = TickerMCPHandler(store: store, config: .init(defaults: defaults), broker: broker,
+            principalStore: .init(defaults: defaults, secretStore: TickerInMemoryPrincipalSecretStore(), responseBroker: broker))
         let args: [String: Any] = ["text": "Revisar?", "full_content": radarPostContext, "source": "Norte",
             "origin": ["app": "t3code", "environment_id": "desk", "thread_id": "mcp:test"],
             "session_id": "norte", "multi_turn": true, "actions": [["id": "ok", "label": "Revisar"]]]
@@ -93,6 +94,7 @@ struct ConnectedConversationTests {
             return Data(#"{"thread":{"threadId":"mcp:test","link":"[Demo](t3-thread://v2/desk/mcp:test)","pendingRequestCount":1}}"#.utf8)
         }
         await blocked.forward(sent, responseID: reply.id, store: store)
+        #expect(store.items.first?.interaction?.wakeResult == "refused_pending_request")
         #expect(store.history.timeline(item.id.uuidString).last?.text.contains("Não consegui") == true)
         #expect(store.items.first?.interaction?.deliveredToAgentAt == nil)
         #expect(try TickerResponseInboxStore(board: store).entries(owner: "local:norte").first?.acknowledgedAt == nil)

@@ -41,21 +41,32 @@ struct TickerDynamic2WayUIQualityTests {
     }
 
     @Test func receiptSaysReceivedOnlyWhenTheAgentDeclaresIt() {
-        let now = Date()
-        func line(_ receipt: TickerAgentReceipt? = nil, read: Double? = 10, listening: Bool = false, action: String = "ok") -> TickerReceiptLine? {
+        let now = Date(timeIntervalSince1970: 1_797_284_938)
+        func line(_ receipt: TickerAgentReceipt? = nil, read: Double? = 10, respondedAgo: Double = 12,
+                  listening: Bool = false, action: String = "ok") -> TickerReceiptLine? {
             .evaluate(for: TickerInteractionState(
                 status: .responded, actions: [TickerCardAction(id: "ok", label: "OK", style: .primary)],
-                response: .init(actionID: action, actionLabel: "OK"), agentReceipt: receipt,
+                response: .init(actionID: action, actionLabel: "OK", respondedAt: now.addingTimeInterval(-respondedAgo)),
+                agentReceipt: receipt,
                 deliveredToAgentAt: read.map { now.addingTimeInterval(-$0) }), sender: "Codex", isListening: listening, now: now)
         }
-        #expect(line(read: nil)?.text == "Não entregue. Codex não está ouvindo agora")
-        #expect(line(read: nil, listening: true)?.tone == .live)
-        #expect(line()?.text == "Entregue a Codex há 10 s. Leitura pendente")
-        #expect(line(action: "need_more_context")?.text == "Entregue a Codex há 10 s. Leitura pendente")
-        #expect(line(read: 300)?.tone == .waiting)
-        #expect(line(TickerAgentReceipt(phase: .received, declaredByAgent: true, updatedAt: now))?.text == "Codex confirmou leitura · agora")
+        let queued = line(read: nil)
+        #expect(queued?.tone == .waiting)
+        #expect(queued?.text == "Na fila · guardada, leitura ainda não confirmada · há 12 s")
+        #expect(queued?.text.contains("Não entregue") == false)
+        #expect(queued?.text.contains("a IA ainda não leu") == false)
+        let delivered = line()
+        #expect(delivered?.tone == .waiting)
+        #expect(delivered?.tone != .live)
+        #expect(delivered?.text.hasPrefix("Entregue ao ouvinte · leitura pendente há ") == true)
+        #expect(line(action: "need_more_context")?.text.hasPrefix("Entregue ao ouvinte · leitura pendente há ") == true)
+        #expect(line(TickerAgentReceipt(phase: .received, declaredByAgent: false, updatedAt: now))?.tone == .waiting)
+        #expect(line(TickerAgentReceipt(phase: .received, declaredByAgent: false, updatedAt: now))?.text.hasPrefix("Entregue ao ouvinte · leitura pendente há ") == true)
+        let received = line(TickerAgentReceipt(phase: .received, declaredByAgent: true, updatedAt: now))
+        #expect(received?.tone == .live)
+        #expect(received?.text.hasPrefix("Codex confirmou leitura · ") == true)
         #expect(line(TickerAgentReceipt(phase: .completed, declaredByAgent: true))?.tone == .done)
         let failed = line(TickerAgentReceipt(phase: .failed, declaredByAgent: true, detail: "Timeout"))
-        #expect(failed?.tone == .failed && failed?.text == "Falhou: Timeout")
+        #expect(failed?.tone == .failed && failed?.text == "Falhou · Timeout")
     }
 }

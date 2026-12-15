@@ -76,15 +76,18 @@ struct TickerDecisionSafetyTests {
         }
     }
 
-    @Test("A failed action is never shown as answered")
+    @Test("A failed or unconfirmed action is never shown as confirmed delivered")
     func failureLabel() {
+        let t0 = Date(timeIntervalSince1970: 1_797_284_926)
         var interaction = TickerInteractionState(status: .responded, actions: [publish])
-        interaction.response = .init(actionID: "yes", actionLabel: "Publicar")
+        interaction.response = .init(actionID: "yes", actionLabel: "Publicar", respondedAt: t0)
         var item = TickerItem(text: "Publicar agora?", source: "Codex", interaction: interaction)
-        #expect(TickerAILayerEngine.statusLabel(for: item) == "Resposta salva")
-        item.interaction?.deliveredToAgentAt = Date()
-        #expect(TickerAILayerEngine.statusLabel(for: item) == "Resposta entregue")
-        item.interaction?.agentReceipt = .init(phase: .failed, declaredByAgent: true)
-        #expect(TickerAILayerEngine.statusLabel(for: item) == "Falhou")
+        #expect(TickerAILayerEngine.statusLabel(for: item, now: t0.addingTimeInterval(12)) == "Na fila · leitura pendente")
+        item.interaction?.deliveredToAgentAt = t0.addingTimeInterval(2)
+        #expect(TickerAILayerEngine.statusLabel(for: item, now: t0.addingTimeInterval(12)) == "Entregue ao ouvinte · leitura pendente")
+        item.interaction?.agentReceipt = .init(phase: .received, declaredByAgent: true, updatedAt: t0.addingTimeInterval(15))
+        #expect(TickerAILayerEngine.statusLabel(for: item, now: t0.addingTimeInterval(20)) == "Recebido")
+        item.interaction?.agentReceipt = .init(phase: .failed, declaredByAgent: true, updatedAt: t0.addingTimeInterval(25))
+        #expect(TickerAILayerEngine.statusLabel(for: item, now: t0.addingTimeInterval(30)) == "Falhou")
     }
 }

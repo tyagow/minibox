@@ -327,7 +327,7 @@ struct TickerTests {
         let updatedDict = try #require(mcpUpdate.payload["item"] as? [String: Any])
         #expect(updatedDict["text"] as? String == "Deploy #412 verified")
         #expect(updatedDict["pinned"] as? Bool == true)
-        #expect(updatedDict["read"] as? Bool == true)
+        #expect(updatedDict["read"] as? Bool == false) // New agent text must be visible.
         #expect(updatedDict["priority"] as? String == "breaking")
 
         // Missing item returns isError == true
@@ -337,9 +337,13 @@ struct TickerTests {
         ])
         #expect(missingUpdate.isError == true)
 
-        // 5. MCP ticker_dismiss removes by dedupe_key
-        let mcpDismiss = try callMCPTool(handler: handler, id: 15, name: "ticker_dismiss", arguments: [
+        // 5. Even the owner must explicitly include pinned cards when dismissing by dedupe_key.
+        let skipped = try callMCPTool(handler: handler, id: 15, name: "ticker_dismiss", arguments: [
             "dedupe_key": "deploy-412"
+        ])
+        #expect(skipped.isError && store.activeItems.count == 2)
+        let mcpDismiss = try callMCPTool(handler: handler, id: 16, name: "ticker_dismiss", arguments: [
+            "dedupe_key": "deploy-412", "include_pinned": true
         ])
         #expect(mcpDismiss.isError == false)
         #expect(mcpDismiss.payload["dismissed"] as? Bool == true)
@@ -378,7 +382,7 @@ struct TickerTests {
         let patchedItem = try #require(restPatchJSON["item"] as? [String: Any])
         #expect(patchedItem["text"] as? String == "BTC alert patched")
         #expect(patchedItem["priority"] as? String == "urgent")
-        #expect(patchedItem["read"] as? Bool == true)
+        #expect(patchedItem["read"] as? Bool == false)
 
         // 7. REST GET /api/channels & POST/GET /api/feeds
         let restChannels = handler.handle(TickerHTTPRequest(method: "GET", path: "/api/channels"))

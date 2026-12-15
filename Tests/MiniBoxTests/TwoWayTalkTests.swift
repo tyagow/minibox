@@ -137,16 +137,16 @@ struct TwoWayTalkTests {
             #expect(try w.item(item.id).interaction?.deliveredToAgentAt != nil)
 
             let id = question.id.uuidString
-            _ = try await w.call("ticker_reply", ["interaction_id": state.interactionID, "response_id": id, "message": "Ninguém desde setembro."])
+            _ = try await w.call("ticker_reply", ["interaction_id": state.interactionID, "response_id": id, "mode": "ask", "message": "Ninguém desde setembro."])
             let current = try w.item(item.id)
             #expect(current.hasPendingInteraction && current.interaction?.actions.map(\.id) == ["approve", "wait"])
             #expect(w.hud.conversation(current).map(\.speaker) == [.user, .sender])
             #expect(w.hud.engine.cleanLayer1Title(for: current, followsThread: false) == "Apagar a tabela?")
 
-            // The receipt comes after the reply, and a second thought comes with the same ID.
+            // The receipt comes after the reply, and a progress note leaves the new question open.
             let late = try await w.call("ticker_update", ["id": item.id.uuidString, "response_id": id, "agent_receipt_phase": "received"])
             #expect(late["ok"] as? Bool == true && (late["next"] as? JSON)?["tool"] as? String == "ticker_get_response")
-            _ = try await w.call("ticker_reply", ["interaction_id": state.interactionID, "response_id": id, "message": "Conferi nos registros também."])
+            _ = try await w.call("ticker_reply", ["interaction_id": state.interactionID, "mode": "inform", "message": "Conferi nos registros também."])
             #expect(try w.item(item.id).interaction?.threadMessages.count == 3)
         }
     }

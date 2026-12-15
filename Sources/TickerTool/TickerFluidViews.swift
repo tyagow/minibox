@@ -96,13 +96,28 @@ struct TickerFluidStripView: View {
     }
 
     var body: some View {
+        Group {
+            if controller.hasPendingDeliveryTicks {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    stripBody(now: context.date)
+                }
+            } else {
+                stripBody(now: Date())
+            }
+        }
+    }
+
+    private func stripBody(now: Date) -> some View {
         let waiting = items.filter { controller.reader.placement($0) == .needsYou }
         let incoming = controller.incomingDecision
         let lead = incoming.flatMap { $0.hasPendingInteraction ? $0 : nil } ?? waiting.first ?? incoming
-        let answered = lead == nil ? controller.store.items.first { $0.id == controller.answeredID } : nil
+        let overdue = controller.overdueAnsweredItems(now: now)
+        let firstOverdue = overdue.first
+        let answered = (lead == nil && firstOverdue == nil) ? controller.store.items.first { $0.id == controller.answeredID } : nil
+        let answeredEvaluation = answered.flatMap { controller.barDeliveryEvaluation(for: $0, now: now) }
         let unread = items.filter { !$0.isRead && controller.reader.placement($0) == .goodToKnow }.count
         let urgent = lead.map { controller.reader.placement($0) == .needsYou || controller.reader.reading(for: $0) == nil } == true
-        HStack(spacing: metrics.space(6)) {
+        return HStack(spacing: metrics.space(6)) {
             if controller.archiveNoticeCount > 0 {
                 HStack(spacing: metrics.space(8)) {
                     Image(systemName: "archivebox").foregroundStyle(palette.secondaryText)
@@ -113,6 +128,18 @@ struct TickerFluidStripView: View {
                         _ = controller.undoArchive()
                     }
                 }
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(1)
+            } else if lead == nil, let overdueItem = firstOverdue,
+                      let eval = controller.barDeliveryEvaluation(for: overdueItem, now: now) {
+                TickerOverdueAttentionRow(
+                    source: overdueItem.source,
+                    evaluation: eval,
+                    extraCount: overdue.count - 1,
+                    compact: false,
+                    onOpen: { controller.open(overdueItem) },
+                    onDismiss: { controller.dismissOverdueAttention(for: overdueItem) }
+                )
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .layoutPriority(1)
             } else if let slots = spatialSlotsLayout(lead: lead) {
@@ -126,20 +153,40 @@ struct TickerFluidStripView: View {
                 // even with long quick-answer labels or when resizing down to 340pt at 1.44× XL.
                 ViewThatFits(in: .horizontal) {
                     if let lead {
-                        stripTier(lead: lead, answered: answered, waitingCount: waiting.count, unread: unread, urgent: urgent,
+                        stripTier(lead: lead, answered: answered, answeredEvaluation: answeredEvaluation,
+                                  waitingCount: waiting.count, unread: unread, urgent: urgent,
                                   showQuickAnswers: true, showSource: true, showExtraCount: true)
                     }
-                    stripTier(lead: lead, answered: answered, waitingCount: waiting.count, unread: unread, urgent: urgent,
+                    stripTier(lead: lead, answered: answered, answeredEvaluation: answeredEvaluation,
+                              waitingCount: waiting.count, unread: unread, urgent: urgent,
                               showQuickAnswers: false, showSource: true, showExtraCount: true)
-                    stripTier(lead: lead, answered: answered, waitingCount: waiting.count, unread: unread, urgent: urgent,
+                    stripTier(lead: lead, answered: answered, answeredEvaluation: answeredEvaluation,
+                              waitingCount: waiting.count, unread: unread, urgent: urgent,
                               showQuickAnswers: false, showSource: true, showExtraCount: false)
-                    stripTier(lead: lead, answered: answered, waitingCount: waiting.count, unread: unread, urgent: urgent,
+                    stripTier(lead: lead, answered: answered, answeredEvaluation: answeredEvaluation,
+                              waitingCount: waiting.count, unread: unread, urgent: urgent,
                               showQuickAnswers: false, showSource: false, showExtraCount: false)
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .background(widthReader)
                 .clipped()
                 .layoutPriority(1)
+            }
+
+            if controller.archiveNoticeCount == 0,
+               lead != nil,
+               let overdueItem = firstOverdue,
+               let eval = controller.barDeliveryEvaluation(for: overdueItem, now: now) {
+                TickerOverdueAttentionRow(
+                    source: overdueItem.source,
+                    evaluation: eval,
+                    extraCount: overdue.count - 1,
+                    compact: true,
+                    onOpen: { controller.open(overdueItem) },
+                    onDismiss: { controller.dismissOverdueAttention(for: overdueItem) }
+                )
+                .fixedSize()
+                .layoutPriority(2)
             }
 
             HStack(spacing: metrics.space(2)) {
@@ -192,6 +239,7 @@ struct TickerFluidStripView: View {
     private func stripTier(
         lead: TickerItem?,
         answered: TickerItem?,
+        answeredEvaluation: TickerDeliveryPhase.Evaluation?,
         waitingCount: Int,
         unread: Int,
         urgent: Bool,
@@ -200,6 +248,22 @@ struct TickerFluidStripView: View {
         showExtraCount: Bool
     ) -> some View {
         let minHeadlineWidth: CGFloat = showQuickAnswers ? 120 : (showSource ? 96 : 0)
+        let dotColor: Color = {
+            if urgent { return TickerTheme.radar }
+            if let answeredEvaluation {
+                return MiniBoxTheme.VetoGlass.deliveryToneStyle(for: answeredEvaluation.tone).dotColor
+            }
+            return MiniBoxTheme.signalGreen
+        }()
+        let headlineColor: Color = {
+            guard let answeredEvaluation else { return palette.primaryText }
+            switch answeredEvaluation.tone {
+            case .attention, .failed:
+                return MiniBoxTheme.VetoGlass.deliveryToneStyle(for: answeredEvaluation.tone).inkColor
+            default:
+                return palette.primaryText
+            }
+        }()
         HStack(spacing: metrics.space(7)) {
             Button {
                 if let item = lead ?? answered {
@@ -212,7 +276,7 @@ struct TickerFluidStripView: View {
             } label: {
                 HStack(spacing: metrics.space(7)) {
                     Circle()
-                        .fill(urgent ? TickerTheme.radar : MiniBoxTheme.signalGreen)
+                        .fill(dotColor)
                         .frame(width: metrics.icon(8.5), height: metrics.icon(8.5))
                         .overlay {
                             if urgent {
@@ -232,9 +296,9 @@ struct TickerFluidStripView: View {
                                 .fixedSize(horizontal: true, vertical: false)
                                 .frame(maxWidth: 120 * max(1.0, metrics.text), alignment: .leading)
                         }
-                        Text(answered != nil ? TickerAILayerEngine.statusLabel(for: item) : controller.news(item) ?? controller.line(item))
+                        Text(answeredEvaluation?.shortLabel ?? controller.news(item) ?? controller.line(item))
                             .font(metrics.font(13, weight: .semibold))
-                            .foregroundStyle(palette.primaryText)
+                            .foregroundStyle(headlineColor)
                             .lineLimit(1)
                             .truncationMode(.tail)
                             .frame(minWidth: minHeadlineWidth, alignment: .leading)

@@ -37,7 +37,15 @@ public struct MiniBoxCapability: Codable, Equatable, Hashable, Sendable, Identif
 }
 
 public enum MiniBoxCapabilityRegistry: Sendable {
-    public static let currentGeneration: Int = 4
+    public static let currentGeneration: Int = 5
+    public static let listenerRule = """
+    Reuse a unique local session_id or agent_id. Keys are optional. If you cannot persist a key across turns, omit request_session_key and keep using the same ID.
+    To opt in, set request_session_key=true on a post, ask or ticker_heartbeat, or request_session_key=1 on GET /api/inbox/wait. Save the returned session_key and pass it as session_key or X-MiniBox-Session-Key. Give the listener MINIBOX_SESSION_KEY through its environment, never argv.
+    Lost the key? Omit it and call ticker_heartbeat with the same session_id and request_session_key=true. Replacement is logged and requires no waiter, active claim or unreceipted hand-off. Otherwise ask Tiago to reset the session in the Radar. After a rename, finish pending work and stop the previous listener before reusing its T3 origin, or request a Radar reset.
+    Before ending a turn with an open card, supply a t3code origin or run next.listen in the background (source checkout: scripts/minibox-listen.sh). Restart after handling replies if cards remain open. Stop on superseded. ticker_wait and GET /api/inbox/wait wait up to 55000 ms. Use ticker_inbox for recovery. Confirm each response_id after reading. Without receipt, delivery repeats after 30 seconds.
+    Use ticker_reply mode=inform for progress without question fields, mode=ask for a follow-up, mode=resolve to close. Ask and resolve require the current response_id. Without mode, actions, input or a request for context imply ask. Otherwise a received receipt implies inform.
+    Address a local agent with to_session_id and optional to_origin. Read questions_for_you and use ticker_answer with interaction_id, question_revision, action_id and optional note. Check expired_questions and responder_kind. Agent answers never grant human approval.
+    """
     public static let contextRule = "Use a short human headline in text. Put the full, unabridged prose in full_content with what changed, evidence, cost or risk, and what you need. Include at least 280 characters and at least 80 more than text after collapsing whitespace (64 KiB maximum)."
     public static let postingRule = "ticker_post, ticker_ask and ticker_post_interactive reject thin posts. \(contextRule) Only a tiny ticker_post status (template=progress, up to 90 characters, no extra payload) may omit full_content. Use ticker_heartbeat for liveness."
     public static let replyRule = "Keep the same authenticated identity or reuse a unique local session_id on every call. Check ticker_inbox even for plain updates and whenever pending_human_replies appears. need_more_context is a message, never approval. Answer the note with ticker_reply using its interaction_id and response_id, even without multi_turn."
@@ -90,6 +98,11 @@ public enum MiniBoxCapabilityRegistry: Sendable {
         .init(
             id: "required_context_and_replies", sinceGeneration: 4, title: "Full context and replies on every card",
             summary: postingRule, howToUse: replyRule
+        ),
+        .init(
+            id: "session_delivery", sinceGeneration: 5, title: "Session delivery and agent questions",
+            summary: "Receive replies while idle and preserve answered cards during progress updates.",
+            howToUse: listenerRule
         )
     ]
 

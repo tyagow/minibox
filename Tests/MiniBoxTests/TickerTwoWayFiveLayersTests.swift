@@ -173,7 +173,7 @@ struct TickerTwoWayFiveLayersTests {
             f.board.post(text: "Board update \(index)")
             if index.isMultiple(of: 10) { await Task.yield() }
         }
-        #expect(f.board.item(interactionID: id) == nil)
+        #expect(f.board.item(interactionID: id)?.interaction?.response?.id == response.id)
         #expect(f.board.clear() == TickerStore.maxStoredItems)
         f.board = TickerStore(storageURL: f.board.storageURL)
         f.broker = TickerResponseBroker()
@@ -229,6 +229,16 @@ struct TickerTwoWayFiveLayersTests {
         let answered = try json(f.rest("GET", "/api/interactions/\(id)"))
         let received = try await f.mcp("ticker_update", next(answered, "ticker_update"))
         var reply = try next(received, "ticker_reply")
+        let answeredState = try #require(f.board.item(interactionID: id)?.interaction)
+        for message in ["Received", "Checking", "Still working"] {
+            reply["message"] = message
+            _ = try await f.mcp("ticker_reply", reply)
+        }
+        let informed = try #require(f.board.item(interactionID: id)?.interaction)
+        #expect(informed.status == .responded && informed.response == first)
+        #expect(informed.agentReceipt == answeredState.agentReceipt && informed.deliveredToAgentAt == answeredState.deliveredToAgentAt)
+        #expect(informed.threadMessages.count == answeredState.threadMessages.count + 3)
+        reply["mode"] = "ask"
         reply["message"] = "Which environment?"
         #expect(reply["response_id"] as? String == first.id.uuidString)
         let before = try #require(f.board.item(interactionID: id)?.interaction?.expiresAt)
@@ -246,7 +256,7 @@ struct TickerTwoWayFiveLayersTests {
         let page = try await f.mcp("ticker_inbox", ["include_acknowledged": true, "since": first.id.uuidString])
         #expect(page["count"] as? Int == 1)
         reply["response_id"] = second.id.uuidString
-        reply["resolve"] = true
+        reply["mode"] = "resolve"
         reply["message"] = "Closed as requested."
         let closed = try await f.mcp("ticker_reply", reply)
         #expect(closed["next"] is NSNull)

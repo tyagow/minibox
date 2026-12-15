@@ -441,16 +441,14 @@ public final class TickerAILayerEngine {
         return s.isEmpty ? "Atualização do agente" : s
     }
 
-    public static func statusLabel(for item: TickerItem) -> String {
-        if item.hasPendingInteraction { return "Sua decisão" }
+    public static func statusLabel(for item: TickerItem, now: Date = Date()) -> String {
         if let interaction = item.interaction {
-            guard interaction.response != nil else { return "Encerrado" }
-            switch interaction.agentReceipt?.phase {
-            case .failed: return "Falhou"
-            case .completed: return "Concluído"
-            case .received where interaction.agentReceipt?.declaredByAgent == true: return "IA recebeu"
-            default: return interaction.deliveredToAgentAt == nil ? "Resposta salva" : "Resposta entregue"
-            }
+            return TickerDeliveryPhase.evaluate(
+                state: interaction,
+                sender: item.source,
+                hasLiveListener: false,
+                now: now
+            ).shortLabel
         }
         let text = item.text.uppercased()
         switch item.incidentStatus {

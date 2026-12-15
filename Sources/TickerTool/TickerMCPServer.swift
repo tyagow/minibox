@@ -222,6 +222,7 @@ public final class TickerMCPServer {
                     let response = await self.handler.handleAsync(parsed)
 
                     guard !Task.isCancelled, !self.taskRegistry.isClosed(id: connectionID) else {
+                        response.onTransportFailed?()
                         return
                     }
 
@@ -236,10 +237,8 @@ public final class TickerMCPServer {
                         let raw = response.serializedHTTP()
                         let onDelivered = response.onTransportDelivered
                         connection.send(content: raw, completion: .contentProcessed { [weak self] sendError in
-                            if sendError == nil, let onDelivered {
-                                Task { @MainActor in
-                                    onDelivered()
-                                }
+                            if let finish = sendError == nil ? onDelivered : response.onTransportFailed {
+                                Task { @MainActor in finish() }
                             }
                             self?.taskRegistry.cleanup(id: connectionID, cancelConnection: true)
                         })
