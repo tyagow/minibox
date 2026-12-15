@@ -1,11 +1,8 @@
 name: Release
 
+# Releases are published from a Mac with scripts/release-local.sh (2026-12-15): the hosted macOS
+# runners kept cancelling jobs for lack of capacity. This job stays available by hand only.
 on:
-  push:
-    branches:
-      - main
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       version:

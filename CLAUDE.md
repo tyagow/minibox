@@ -96,7 +96,7 @@ Every PR is checked by `./scripts/validate-structure.sh`, `MiniAppContractTests`
 - **R15 — Small, Frequent Atomic Commits & Sync-First Hygiene:** ALWAYS run `git fetch origin && git pull --rebase origin main` before starting work. Ship **one cohesive feature or fix per commit/PR** and commit immediately once `./scripts/ai-verify.sh` passes — NEVER pile up large multi-feature branches that cause merge conflicts with other contributors/agents.
 - **R16 — Auto-Update & Release Integrity:**
   - Never break `CFBundleIdentifier` (`com.tiago.minibox`), `CFBundleShortVersionString` (read from `VERSION`), or `Sources/MiniBoxCore/MiniBoxUpdater.swift`.
-  - Every push/merge to `main` touching app code (`Sources/`, `Package.swift`, `VERSION`, `scripts/build-app.sh`) **automatically builds and publishes a new GitHub Release** (`v<major>.<minor>.<next-patch>`) via `.github/workflows/release.yml`, which users receive automatically in MiniBox's Auto-Updater.
+  - Releases (`v<major>.<minor>.<next-patch>`) are published from a Mac with `./scripts/release-local.sh` after app code reaches `main`; it builds `origin/main`, runs `verify-release-artifact.sh` and creates the GitHub Release that users receive in MiniBox's Auto-Updater. `.github/workflows/release.yml` runs only by hand.
   - For intentional minor/major bumps (e.g. `2.2.0`), update `VERSION` or run `./scripts/release.sh <version> --push`. To skip a binary release on a non-shippable commit, include `[skip release]` in the commit message.
 - **R17 — Protected Files:** A mini-app PR MUST NOT weaken or modify `.github/workflows/*`, `scripts/validate-structure.sh`, `scripts/ai-verify.sh`, or `Sources/MiniBoxCore/MiniAppContractValidator.swift`.
 - **R18 — Obsidian Style Guide & Button Contrast (`UI-CONTRAST-001`):** Read `docs/STYLE_GUIDE.md` before changing or generating any UI. Every text label, badge, and button MUST pass WCAG 2.1 `>= 4.5:1` (`>= 5.3:1` on primary/destructive). Always use `MiniBoxTheme.actionToken(for:)` in SwiftUI and `MiniBoxTheme.obsidianCSSVariables` (`--mb-*`) in WebKit/HTML/SVG previews. **NEVER** pair `.white` text with `.mint`, `.yellow`, `.orange`, `signalAmber`, `signalGreen`, or bright coral red fills.
@@ -174,7 +174,7 @@ MiniBox ships a zero-dependency native auto-updater (`Sources/MiniBoxCore/MiniBo
 | Action | Exact Command / Rule for AI Agents |
 |--------|------------------------------------|
 | Start any new task | `git fetch origin && git pull --rebase origin main` |
-| Ship a normal feature / fix | Run `./scripts/ai-verify.sh` → commit small immediately → open PR (or push to `main`). Merging to `main` automatically publishes the next patch release (`v2.1.x`) for all users' Auto-Updater. |
+| Ship a normal feature / fix | Run `./scripts/ai-verify.sh` → commit small immediately → open PR (or push to `main`) → after the merge run `./scripts/release-local.sh` on a Mac: it builds `origin/main`, verifies the zip and publishes the next patch release (`v5.2.x`) for all users' Auto-Updater. GitHub's hosted runners no longer publish releases. |
 | Bump minor / major version | Update `VERSION` (e.g. `2.2.0`) in your PR **or** run `./scripts/release.sh 2.2.0 --push`. |
 | Skip release on a WIP/docs commit | Docs-only commits skip automatically; for code commits that should not ship a release, add `[skip release]` to the commit message. |
 | Rebuild & install locally on macOS | `./scripts/build-app.sh --install` (auto-signs with `MiniBox Local Dev` when installed so macOS TCC preserves Screen Recording permission). |
