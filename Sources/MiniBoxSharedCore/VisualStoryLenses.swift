@@ -118,7 +118,7 @@ enum ProseStory {
 
     static func tone(_ text: String) -> SourcePhrase.Tone {
         let key = text.evidenceKey
-        if key.contains(/\b(?:nao foi necessari[oa]|sem (?:erros?|falhas?)|no errors?)\b/) { return .positive }
+        if key.contains(/\b(?:nao foi necessari[oa]|(?:sem|nenhum|nenhuma|zero|nao houve|nao teve) (?:\w+ )?(?:erros?|falhas?|problemas?|bugs?)|no (?:new )?(?:errors?|failures?))\b/) { return .positive }
         if key.contains(/\b(?:falh\w*|erros?|timeouts?|bloquead\w*|quebr\w*|fail\w*|errors?|blocked|broken|crash\w*)\b/) { return .negative }
         if key.contains(/\b(?:conclui\w*|passaram|passou|aprovad\w*|sucesso|ok|succeeded|passed|done)\b/) { return .positive }
         return .neutral

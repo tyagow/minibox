@@ -69,4 +69,11 @@ struct VisualStoryLensTests {
     @Test func datesAreNotScores() {
         #expect(ProseStory.score(IndexedSourceDocument(text: "Entrega em 14/12.")) == nil)
     }
+
+    @Test("A sentence that says no error happened reads as good news, not as an alert")
+    func negatedErrorsArePositive() {
+        #expect(ProseStory.tone("nenhum erro novo apareceu") == .positive)
+        #expect(ProseStory.tone("sem falhas no deploy") == .positive)
+        #expect(ProseStory.tone("2 testes falharam") == .negative)
+    }
 }

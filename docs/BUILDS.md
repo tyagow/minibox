@@ -19,12 +19,16 @@ Formato de cada entrada: `### O que mudou` com itens `- `, e `### Como testar` c
 
 - Novidades agora mostra cada build instalado neste Mac: o que mudou e como testar, o mais novo em cima.
 - A partir deste build, toda instalação registra a sua entrada sozinha e manda o resumo no Radar.
+- Os cards animados (Placar, Decisão, Passos) agora aparecem logo ao abrir um relatório, em cima do Resumo. Antes só apareciam no fim do Original.
+- "Nenhum erro" e "sem falhas" aparecem como notícia boa, não como alerta vermelho.
 
 ### Como testar
 
 1. Abra o menu do Veto e clique em Novidades.
 2. Em "Builds neste Mac", o build de cima tem a marca "instalado".
 3. Leia "Como testar" desse build e siga os passos.
+4. No Radar, abra "Teste dos cards: Placar, Decisão e Passos": o anel 38 de 40 aparece em cima, sem clicar em nada.
+5. Clique em Decisão e em Passos, nos botões logo acima do card.
 
 ## Build 469 · 15/12/2026 09:46
 

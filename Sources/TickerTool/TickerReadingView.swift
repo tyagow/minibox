@@ -520,7 +520,9 @@ struct TickerReadingView: View {
         }
         .task(id: TickerReader.key(item)) {
             await reader.prepare(item)
-            guard !Task.isCancelled, !reader.hasFailed(item) else { return }
+            guard !Task.isCancelled else { return }
+            compileVisualSceneIfNeeded()
+            guard !reader.hasFailed(item) else { return }
             let items = controller.displayItems
             guard let current = items.firstIndex(where: { $0.id == item.id }) else { return }
             for next in items.dropFirst(current + 1).prefix(2) {
@@ -557,15 +559,20 @@ struct TickerReadingView: View {
             } else {
                 segments = []
             }
-            let key = TickerReader.key(item)
-            // A document table already has its own complete, navigable rendering.
-            if compiledSceneKey != key, !richBody.isEmpty, digest?.hasTable != true, !reader.index(item).chapters.contains(where: { $0.compactCode != nil }) {
-                let initial = VisualSceneCompiler.compileTier0(title: headlineText, body: richBody)
-                compiledSceneKey = key
-                sceneHistory = VisualSceneReframeHistory(current: initial)
-            }
+            compileVisualSceneIfNeeded()
             if mode == .original { applyPerspective(perspective) }
         }
+    }
+
+    /// Builds the visual canvas once per report version, so the Resumo can show it without opening the Original.
+    private func compileVisualSceneIfNeeded() {
+        let key = TickerReader.key(item)
+        guard compiledSceneKey != key, !richBody.isEmpty else { return }
+        // A document table already has its own complete, navigable rendering.
+        guard reader.digest(for: item)?.hasTable != true,
+              !reader.index(item).chapters.contains(where: { $0.compactCode != nil }) else { return }
+        compiledSceneKey = key
+        sceneHistory = VisualSceneReframeHistory(current: VisualSceneCompiler.compileTier0(title: headlineText, body: richBody))
     }
 
     private var highlights: some View {
@@ -574,6 +581,8 @@ struct TickerReadingView: View {
                 .contentShape(Rectangle())
                 .onHover { hoveringSummary = $0 }
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hoveringSummary)
+            // The animated cards (Placar, Decisão, Passos and the other lenses) are the default view of a report.
+            if mode == .summary { livingVisualCanvasSection }
             if TickerReadingMode.summary.available(for: item) {
                 TickerReadingLayers(item: item, controller: controller, proxy: scrollProxy, desktop: desktop)
                     .id(TickerReader.key(item))
