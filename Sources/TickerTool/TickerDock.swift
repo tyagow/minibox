@@ -34,6 +34,20 @@ struct TickerDock: View {
     /// A template may also offer a separate, explicit submit action.
     private var replyAction: TickerCardAction? { TickerDecisionSession.Draft.replyAction(in: actions) }
     private var prepared: TickerCardAction? { actions.first { $0.id == draft.preparedActionID } }
+    /// A choice waiting in its undo window: it takes the place of the buttons until it is sent or undone.
+    private var waiting: TickerPendingChoice? { controller.choiceUndo.pending[item.id] }
+    /// In a card with A/B/C/D options: which option each action chooses (`pick_b` ↔ `b`).
+    private var variantMap: [String: String] {
+        TickerVariantActionMatch.map(actions: actions, variants: TickerVariantActionMatch.variants(of: item))
+    }
+    private var shownVariantID: String? {
+        draft.selectedVisualVariantID ?? item.visual?.visualMock?.variants.first?.id
+    }
+    /// The action of the option on screen: tab B lights "B · …".
+    private var highlightedActionID: String? {
+        guard let shown = shownVariantID else { return nil }
+        return variantMap.first { $0.value == shown }?.key
+    }
 
     var body: some View {
         if controller.sentID == item.id { sent.transition(.scale(scale: 0.9).combined(with: .opacity)) } else { dock }
@@ -101,10 +115,14 @@ struct TickerDock: View {
                 }
             } else if let prepared {
                 confirmation(prepared)
+            } else if let waiting {
+                TickerUndoChoiceBar(choice: waiting) { controller.choiceUndo.cancel(item.id) }
+                    .transition(.opacity)
             } else {
                 decisionRow
             }
         }
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.fade, value: waiting)
     }
 
     /// Row 2: decisions lead, a quiet status caption trails. An error takes the caption's place, in amber.
@@ -197,6 +215,9 @@ struct TickerDock: View {
                 }
             } else if let prepared {
                 confirmation(prepared)
+            } else if let waiting {
+                TickerUndoChoiceBar(choice: waiting, large: true) { controller.choiceUndo.cancel(item.id) }
+                    .transition(.opacity)
             } else {
                 calmActionRow
             }
@@ -615,9 +636,11 @@ struct TickerDock: View {
         return (n == 1 ? "Enviar 1 resposta" : "Enviar \(n) respostas", false)
     }
 
-    /// Only the first eligible action gets the high-contrast primary treatment.
+    /// Only the first eligible action gets the high-contrast primary treatment. In a card with options, the action of the
+    /// option on screen gets it, so tab B lights "B · …" and never another option's button.
     private var primaryActionID: String? {
-        actions.first { $0.style == .primary }?.id ?? actions.first { $0.style != .destructive }?.id
+        if !variantMap.isEmpty { return highlightedActionID }
+        return actions.first { $0.style == .primary }?.id ?? actions.first { $0.style != .destructive }?.id
     }
 
     private var showsSuggestions: Bool {
@@ -656,7 +679,8 @@ struct TickerDock: View {
         }
         .background {
             Button("") {
-                if item.streamID == nil, text.isEmpty, let action = draft.keyboardAction(in: actions, command: true) {
+                if item.streamID == nil, text.isEmpty, waiting == nil,
+                   let action = keyboardHighlighted ?? draft.keyboardAction(in: actions, command: true) {
                     send(action)
                 } else {
                     submit()
@@ -665,6 +689,12 @@ struct TickerDock: View {
             .buttonStyle(.plain)
             .keyboardShortcut(.return, modifiers: .command).opacity(0).accessibilityHidden(true)
         }
+    }
+
+    /// ⌘Return in a card with options sends the action of the option on screen (through the undo window).
+    private var keyboardHighlighted: TickerCardAction? {
+        guard draft.pendingInputActionID == nil, !draft.hasUnconfirmedObserverDraft, let id = highlightedActionID else { return nil }
+        return actions.first { $0.id == id }
     }
 
     private var hasInput: Bool {
@@ -697,9 +727,9 @@ struct TickerDock: View {
             sendRemote(action)
             return
         }
-        guard let result = store.decisions.commit(draft, actionID: action.id, explicitClick: true, store: store) else { return }
-        if let problem = TickerDecisionSession.problem(result) { draft.commitFeedback = problem }
-        else { controller.didRespond(to: item.id) }
+        if controller.scheduleChoice(action, for: item, draft: draft, confirmed: confirmed,
+                                     animation: reduceMotion ? nil : MiniBoxTheme.Motion.settle) { return }
+        controller.commitChoice(action, for: item, draft: draft)
     }
 
     private func sendRemote(_ action: TickerCardAction) {

@@ -181,7 +181,9 @@ struct RadarRailOptionBTests {
         _ = await radar.reader.waitForReading(item, seconds: 60)
         let answer = try #require(TickerRadarLineRow.answer(radar.floating.listAnswers(item)))
         #expect(answer.kind == .send && answer.label == "Aprovar")
-        #expect(radar.floating.answerInline(item, answer) == .sent)
+        #expect(radar.floating.answerInline(item, answer) == .pending)
+        radar.floating.choiceUndo.fire(item.id)
+        #expect(radar.floating.inlineSends[item.id] == .sent)
         #expect(radar.floating.listPlacement(item) == .needsYou)
         radar.floating.releaseInlineSend(item.id, after: .milliseconds(10))
         for _ in 0..<200 where radar.floating.inlineSends[item.id] != nil { try await Task.sleep(for: .milliseconds(20)) }

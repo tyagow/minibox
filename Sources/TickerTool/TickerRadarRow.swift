@@ -99,7 +99,9 @@ struct TickerQuickAnswers: View {
     var body: some View {
         if item.isAnswerablePendingInteraction {
             let actions = controller.quickActions(item)
-            if actions.isEmpty {
+            if let waiting = controller.choiceUndo.pending[item.id] {
+                TickerUndoChoiceBar(choice: waiting, large: glass == .front) { controller.choiceUndo.cancel(item.id) }
+            } else if actions.isEmpty {
                 pill("Responder", primary: glass == nil) { controller.open(item) }
             } else {
                 ForEach(actions) { action in
@@ -132,12 +134,20 @@ struct TickerQuickAnswers: View {
         }
     }
 
+    /// The click waits in its undo window ("Enviando “Sim”… Desfazer"); the same commit as before runs when it ends.
     private func answer(_ action: TickerCardAction) {
-        let store = controller.store
-        let draft = store.decisions.draft(for: item)
-        if case .committed = store.decisions.commit(draft, actionID: action.id, explicitClick: true, store: store) {
-            controller.didRespond(to: item.id)
-        } else { controller.open(item) }
+        let controller = controller, item = item
+        let undo = controller.choiceUndo
+        let choice = TickerPendingChoice(itemID: item.id, actionID: action.id, label: action.label, variantID: nil,
+                                         variantLetter: nil, previousVariantID: nil, startedAt: undo.now(),
+                                         duration: TickerChoiceUndo.window)
+        undo.schedule(choice) {
+            let store = controller.store
+            let draft = store.decisions.draft(for: item)
+            if case .committed = store.decisions.commit(draft, actionID: action.id, explicitClick: true, store: store) {
+                controller.didRespond(to: item.id)
+            } else { controller.open(item) }
+        }
     }
 }
 

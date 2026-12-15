@@ -54,6 +54,8 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     /// Answers sent from a row of the Lista. A sent row confirms in place for a moment, then moves to "Vale saber".
     var inlineSends: [UUID: TickerInlineSend] = [:]
     @ObservationIgnored var inlineSendTasks: [UUID: Task<Void, Never>] = [:]
+    /// Choices waiting in their undo window (open card, Teatro, Lista rows). Nothing is sent before the window ends.
+    let choiceUndo = TickerChoiceUndo()
     @ObservationIgnored private var leaveTask: Task<Void, Never>?
     /// Where the window is going while it moves by itself.
     @ObservationIgnored private var movingTo: NSRect?
