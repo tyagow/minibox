@@ -17,7 +17,16 @@ Formato de cada entrada: `### O que mudou` com itens `- `, e `### Como testar` c
 
 ### O que mudou
 
+- Decisão de verdade: quando um card pede resposta, cada opção do card Decisão ganha um botão "Escolher". Clicar envia a resposta com os 4 segundos para desfazer, igual aos outros botões.
+- Se as opções do texto não batem com as respostas do card, os botões do card aparecem logo embaixo, em "O card pede uma resposta".
+- Relatório que só compara opções agora diz "Opções no relatório · só leitura · não pede resposta", e nada nele parece botão.
+- Os botões de vista do card (Placar, Decisão, Passos, Frases) ficaram só com texto e cantos retos, sem a pílula redonda com ícone.
+
 ### Como testar
+
+1. Abra "Exemplo Decisão: Hostinger ou Vercel" no Radar: o card diz "Opções no relatório" e "só leitura", sem botão.
+2. Abra um card que pede uma decisão entre opções e clique em "Decisão": cada opção tem "Escolher"; clique numa e veja o Desfazer de 4 segundos.
+3. Aperte Desfazer: o card fica e nada é enviado.
 
 ## Build 483 · 15/12/2026 11:08
 
