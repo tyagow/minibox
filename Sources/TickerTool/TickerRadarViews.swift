@@ -361,9 +361,16 @@ struct TickerDecisionBar: View {
                 }
             }.accessibilityHidden(true)
             Text("\(index + 1) de \(queue.count)").monospacedDigit().foregroundStyle(palette.secondaryText)
-            if let answered {
-                Text("✓ \(answered.source): \(TickerAILayerEngine.statusLabel(for: answered))").lineLimit(1)
-                    .foregroundStyle(RadarGlass.metric)
+            if let answered, let interaction = answered.interaction {
+                let eval = TickerDeliveryPhase.evaluate(state: interaction, sender: answered.source)
+                let style = MiniBoxTheme.VetoGlass.deliveryToneStyle(for: eval.tone)
+                HStack(spacing: metrics.space(5)) {
+                    Image(systemName: eval.symbolName)
+                        .font(.system(size: metrics.icon(11), weight: .semibold))
+                        .accessibilityHidden(true)
+                    Text("\(answered.source): \(eval.shortLabel)").lineLimit(1)
+                }
+                .foregroundStyle(style.inkColor)
             }
             Spacer(minLength: 0)
             step("chevron.left", "Anterior", -1, isOn: index > 0)

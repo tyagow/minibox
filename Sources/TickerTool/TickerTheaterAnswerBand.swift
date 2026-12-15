@@ -1,37 +1,34 @@
 import MiniBoxCore
 import SwiftUI
 
-/// What happened after the user answered in the Theater: sent, read by the agent, done or failed.
-/// Never a silent close and never the same buttons again.
+/// What happened after the user answered in the Theater, derived directly from `TickerDeliveryPhase`.
+/// Never duplicates status wording, never turns green on listener hand-off, and never invents timestamps.
 struct TickerTheaterAnswerState: Equatable {
-    enum Phase: Int, Equatable { case sent, delivered, received, done, failed }
-
-    let phase: Phase
-    /// "Enviado · 17:11", "Recebido pelo agente · 17:12", "Feito · 17:14".
-    let title: String
-    let detail: String
+    let evaluation: TickerDeliveryPhase.Evaluation
+    let facts: TickerDeliveryFacts
+    let timeZone: TimeZone
+    let escalateAfter: TimeInterval
     /// What the user sent, in words: "Sua resposta: Escolher · variante A".
     let answer: String
     /// The agent's newest message after the answer.
     let reply: TickerThreadMessage?
 
-    /// 0 sent, 1 read by the agent, 2 finished, for the three-step line.
-    var step: Int {
-        switch phase {
-        case .sent, .delivered: 0
-        case .received: 1
-        case .done, .failed: 2
-        }
-    }
+    var phase: TickerDeliveryPhase { evaluation.phase }
+    var tone: MiniBoxTheme.DeliveryTone { evaluation.tone }
+    /// Exact delivery sentence from `TickerDeliveryPhase.evaluate`.
+    var title: String { evaluation.text }
+    /// Concise status label from `TickerDeliveryPhase.evaluate`.
+    var shortLabel: String { evaluation.shortLabel }
 
-    static func evaluate(_ state: TickerInteractionState?, sender: String, timeZone: TimeZone = .current) -> Self? {
+    static func evaluate(
+        _ state: TickerInteractionState?,
+        sender: String,
+        hasLiveListener: Bool = false,
+        now: Date = Date(),
+        escalateAfter: TimeInterval = 60,
+        timeZone: TimeZone = .current
+    ) -> Self? {
         guard let state, state.effectiveStatus == .responded, let response = state.response else { return nil }
-        let clock = { (date: Date) -> String in
-            var calendar = Calendar(identifier: .gregorian)
-            calendar.timeZone = timeZone
-            let parts = calendar.dateComponents([.hour, .minute], from: date)
-            return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
-        }
         var said = [response.actionLabel]
         if let variant = response.selectedVariantID, !variant.isEmpty { said.append("variante " + variant.uppercased()) }
         if !response.decisionAnswers.isEmpty {
@@ -42,35 +39,30 @@ struct TickerTheaterAnswerState: Equatable {
         }
         let answer = "Sua resposta: " + said.filter { !$0.isEmpty }.joined(separator: " · ")
         let reply = state.threadMessages.last { $0.role == .agent && $0.timestamp >= response.respondedAt }
-        let receiptDetail = state.agentReceipt?.detail?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let given = receiptDetail?.isEmpty == false ? receiptDetail : nil
+        let facts = TickerDeliveryFacts(state: state, hasLiveListener: hasLiveListener, sender: sender)
+        let evaluation = TickerDeliveryPhase.evaluate(
+            facts,
+            now: now,
+            escalateAfter: escalateAfter,
+            timeZone: timeZone
+        )
+        return Self(
+            evaluation: evaluation,
+            facts: facts,
+            timeZone: timeZone,
+            escalateAfter: escalateAfter,
+            answer: answer,
+            reply: reply
+        )
+    }
 
-        switch state.agentReceipt?.phase {
-        case .completed:
-            let at = state.agentReceipt?.updatedAt ?? response.respondedAt
-            return .init(phase: .done, title: "Feito · " + clock(at), detail: given ?? "\(sender) concluiu o que você pediu.",
-                         answer: answer, reply: reply)
-        case .failed:
-            let at = state.agentReceipt?.updatedAt ?? response.respondedAt
-            return .init(phase: .failed, title: "Falhou · " + clock(at), detail: given ?? "\(sender) não conseguiu concluir.",
-                         answer: answer, reply: reply)
-        case .received where state.agentReceipt?.declaredByAgent == true:
-            let at = state.agentReceipt?.updatedAt ?? response.respondedAt
-            return .init(phase: .received, title: "Recebido pelo agente · " + clock(at),
-                         detail: given ?? "\(sender) leu sua resposta.", answer: answer, reply: reply)
-        default:
-            if let reply {
-                return .init(phase: .received, title: "\(sender) respondeu · " + clock(reply.timestamp),
-                             detail: "A resposta está na conversa.", answer: answer, reply: reply)
-            }
-            if let delivered = state.deliveredToAgentAt {
-                return .init(phase: .delivered, title: "Enviado · " + clock(response.respondedAt),
-                             detail: "Entregue a \(sender) às \(clock(delivered)). Esperando a leitura.", answer: answer, reply: nil)
-            }
-            let error = state.deliveryError.map { " (\($0))" } ?? ""
-            return .init(phase: .sent, title: "Enviado · " + clock(response.respondedAt),
-                         detail: "Salvo no Radar. \(sender) recebe quando voltar a ouvir" + error + ".", answer: answer, reply: nil)
-        }
+    func evaluated(at now: Date) -> TickerDeliveryPhase.Evaluation {
+        TickerDeliveryPhase.evaluate(
+            facts,
+            now: now,
+            escalateAfter: escalateAfter,
+            timeZone: timeZone
+        )
     }
 }
 
@@ -95,7 +87,7 @@ enum TickerTheaterConversation {
     }
 }
 
-/// The pinned band under the stage once the user answered.
+/// The pinned band under the stage once the user answered, backed by the single `TickerDeliveryPhase` evaluator.
 struct TickerTheaterAnswerBand: View {
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -104,47 +96,51 @@ struct TickerTheaterAnswerBand: View {
     let palette: TickerHUDPalette
     var onOpenConversation: (() -> Void)?
 
-    private var tint: Color {
-        switch state.phase {
-        case .failed: TickerTheme.breaking
-        case .sent, .delivered: RadarGlass.amber
-        case .received, .done: RadarGlass.metric
-        }
-    }
-
-    private var symbol: String {
-        switch state.phase {
-        case .sent, .delivered: "paperplane.fill"
-        case .received: "tray.and.arrow.down.fill"
-        case .done: "checkmark.seal.fill"
-        case .failed: "exclamationmark.triangle.fill"
-        }
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: metrics.space(10)) {
+        if state.evaluation.needsPeriodicRefresh {
+            TimelineView(.periodic(from: .now, by: max(1, state.evaluation.refreshInterval))) { context in
+                bandContent(evaluation: state.evaluated(at: context.date))
+            }
+        } else {
+            bandContent(evaluation: state.evaluation)
+        }
+    }
+
+    private func bandContent(evaluation: TickerDeliveryPhase.Evaluation) -> some View {
+        let style = MiniBoxTheme.VetoGlass.deliveryToneStyle(for: evaluation.tone)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
+        return VStack(alignment: .leading, spacing: metrics.space(10)) {
             HStack(alignment: .center, spacing: metrics.space(14)) {
-                Image(systemName: symbol)
-                    .font(.system(size: metrics.icon(18), weight: .semibold))
-                    .foregroundStyle(tint)
+                Image(systemName: evaluation.symbolName)
+                    .font(.system(size: metrics.icon(17), weight: .semibold))
+                    .foregroundStyle(style.badgeInkColor)
                     .frame(width: metrics.space(36), height: metrics.space(36))
-                    .background(tint.opacity(0.14), in: Circle())
+                    .background(style.badgeFillColor, in: Circle())
+                    .overlay(Circle().strokeBorder(style.borderColor, lineWidth: 1))
                     .contentTransition(.symbolEffect(.replace))
-                VStack(alignment: .leading, spacing: metrics.space(3)) {
-                    Text(state.title)
-                        .font(metrics.font(16, weight: .semibold))
-                        .foregroundStyle(palette.primaryText)
-                    Text(state.detail)
-                        .font(metrics.font(.callout))
-                        .foregroundStyle(state.phase == .failed ? tint : palette.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: metrics.space(4)) {
+                    HStack(alignment: .center, spacing: metrics.space(8)) {
+                        if evaluation.tone == .attention {
+                            Text("Atenção")
+                                .font(metrics.font(.micro).weight(.bold))
+                                .foregroundStyle(style.badgeInkColor)
+                                .padding(.horizontal, metrics.space(7))
+                                .padding(.vertical, metrics.space(3))
+                                .background(style.badgeFillColor, in: Capsule())
+                                .fixedSize()
+                        }
+                        Text(evaluation.text)
+                            .font(metrics.font(15, weight: .semibold))
+                            .foregroundStyle(evaluation.tone == .info ? palette.primaryText : style.inkColor)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     Text(state.answer)
                         .font(metrics.font(.caption))
                         .foregroundStyle(palette.tertiaryText)
                         .lineLimit(1)
                 }
                 Spacer(minLength: metrics.space(12))
-                steps
+                stepsRail(evaluation: evaluation, style: style)
                 if let onOpenConversation, state.reply != nil {
                     TickerPill(title: "Ver conversa", isPrimary: true, action: onOpenConversation)
                 }
@@ -166,28 +162,42 @@ struct TickerTheaterAnswerBand: View {
         }
         .padding(.horizontal, metrics.space(18))
         .padding(.vertical, metrics.space(12))
-        .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
-            .fill(MiniBoxTheaterGlass.card))
-        .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
-            .strokeBorder(tint.opacity(0.45), lineWidth: 1))
-        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.settle, value: state)
+        .background(shape.fill(MiniBoxTheaterGlass.card))
+        .overlay(shape.strokeBorder(style.borderColor, lineWidth: 1))
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.settle, value: evaluation.phase)
         .accessibilityElement(children: .combine)
     }
 
-    /// Enviado → Recebido → Feito, the reached steps lit.
-    private var steps: some View {
-        let names = ["Enviado", "Recebido", state.phase == .failed ? "Falhou" : "Feito"]
-        return HStack(spacing: metrics.space(6)) {
-            ForEach(Array(names.enumerated()), id: \.offset) { index, name in
+    private func stepsRail(
+        evaluation: TickerDeliveryPhase.Evaluation,
+        style: MiniBoxTheme.DeliveryToneStyle
+    ) -> some View {
+        HStack(spacing: metrics.space(6)) {
+            ForEach(Array(evaluation.steps.enumerated()), id: \.element.id) { index, step in
                 if index > 0 {
-                    Rectangle().fill(index <= state.step ? tint : palette.divider).frame(width: metrics.space(16), height: 1.5)
+                    Rectangle()
+                        .fill(step.isReached ? style.dotColor : palette.divider)
+                        .frame(width: metrics.space(12), height: 1.5)
                 }
-                HStack(spacing: metrics.space(5)) {
-                    Circle().fill(index <= state.step ? tint : palette.divider)
-                        .frame(width: metrics.space(8), height: metrics.space(8))
-                    Text(name)
-                        .font(metrics.font(.caption).weight(index == state.step ? .semibold : .regular))
-                        .foregroundStyle(index <= state.step ? palette.primaryText : palette.tertiaryText)
+                VStack(spacing: 2) {
+                    HStack(spacing: metrics.space(4)) {
+                        Circle()
+                            .fill(step.isReached ? style.dotColor : palette.divider)
+                            .frame(width: metrics.space(7), height: metrics.space(7))
+                        Text(step.label)
+                            .font(metrics.font(.caption).weight(step.state == .current ? .semibold : .regular))
+                            .foregroundStyle(
+                                step.state == .current
+                                    ? style.inkColor
+                                    : (step.isReached ? palette.secondaryText : palette.tertiaryText)
+                            )
+                    }
+                    if let time = step.formattedTime {
+                        Text(time)
+                            .font(metrics.font(9, weight: .medium, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(step.state == .current ? style.inkColor : palette.tertiaryText)
+                    }
                 }
             }
         }

@@ -211,13 +211,13 @@ public struct TickerDeliveryTrack: View {
                     .monospacedDigit()
                     .foregroundStyle(step.state == .current ? style.inkColor : MiniBoxTheme.VetoGlass.tertiary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.76)
-                    .padding(.horizontal, 2)
+                    .minimumScaleFactor(0.68)
+                    .padding(.horizontal, 1)
             } else {
                 Text("00:00:00")
                     .font(metrics.font(9, weight: .medium, design: .monospaced))
                     .monospacedDigit()
-                    .padding(.horizontal, 2)
+                    .padding(.horizontal, 1)
                     .hidden()
                     .accessibilityHidden(true)
             }
@@ -240,14 +240,18 @@ public struct TickerDeliveryTrack: View {
     }
 
     private var markerSymbolName: String {
+        if evaluation.tone == .attention {
+            return "exclamationmark.triangle.fill"
+        }
         switch evaluation.phase {
-        case .sent, .waking: "paperplane.fill"
-        case .queued: "clock"
-        case .unclaimed: "exclamationmark.triangle.fill"
-        case .delivered: "arrow.down"
-        case .received, .completed: "checkmark"
-        case .failed: "xmark"
-        case .pending, .expired, .cancelled: evaluation.symbolName
+        case .sent: return "paperplane.fill"
+        case .waking: return evaluation.symbolName == MiniBoxTheme.DeliveryTone.queued.symbolName ? "clock" : "paperplane.fill"
+        case .queued: return "clock"
+        case .unclaimed: return "exclamationmark.triangle.fill"
+        case .delivered: return "arrow.down"
+        case .received, .completed: return "checkmark"
+        case .failed: return "xmark"
+        case .pending, .expired, .cancelled: return evaluation.symbolName
         }
     }
 
@@ -289,7 +293,7 @@ public struct TickerDeliveryTrack: View {
 
     private var trackAccessibilitySummary: String {
         evaluation.steps.filter(\.isReached).map { step in
-            if let time = step.formattedTime {
+            if step.timestamp != nil, let time = step.formattedTime {
                 return "\(step.label) às \(time)"
             }
             return step.label
