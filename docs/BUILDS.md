@@ -17,7 +17,19 @@ Formato de cada entrada: `### O que mudou` com itens `- `, e `### Como testar` c
 
 ### O que mudou
 
+- Radar no modo Foco: um relatório novo só aparece depois que a IA privada termina de ler. Antes ele aparecia e sumia um segundo depois, quando a IA o julgava ruído. Perguntas com botões continuam aparecendo na hora.
+- Chat: cada visual (gráfico, diagrama, página, SVG, imagem) tem um único botão "Expandir", no canto. Ele abre o mesmo visualizador em tela cheia do Radar, com zoom.
+- No visualizador do Chat: zoom com − % +, ⌘+ / ⌘− / ⌘0, arrastar a imagem, e as setas ← → passam para o próximo visual da conversa. Esc fecha o visualizador antes de qualquer outra coisa.
+- No Chat estreito, o botão de expandir da página não some mais da barra. Um clique duplo no visual também abre em tela cheia.
+- Respostas longas: o botão que antes também se chamava "Expandir" agora se chama "Ler em página grande".
+
 ### Como testar
+
+1. Deixe o Radar no Foco e peça a um agente um relatório. Ele aparece uma vez e fica, ou não aparece se a IA achar que é ruído. Não pisca mais.
+2. No Chat, peça "monte uma página com um gráfico". Passe o mouse no canto do visual e clique no botão de expandir.
+3. No visualizador, use ⌘+ e ⌘−, depois aperte Esc: ele fecha e o Chat volta como estava.
+4. Com dois visuais na mesma conversa, abra um e use as setas ← → para trocar.
+5. Estreite a janela do Chat: o botão de expandir continua visível.
 
 ## Build 473 · 15/12/2026 10:56
 
