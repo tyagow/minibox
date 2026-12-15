@@ -250,6 +250,8 @@ public final class TickerMCPHandler {
         self.onHUDCommand = onHUDCommand
         self.hudPresentation = hudPresentation
         self.onIncomingItem = onIncomingItem
+        do { try TickerResponseInboxStore(board: store).reconcile() }
+        catch { config.recordMCPActivity(toolName: "ticker_inbox", summary: "Inbox reconciliation failed", isError: true) }
         config.addAuthTokenRotationObserver { [weak broker] in
             broker?.closeSSEStreams(forPrincipalID: "legacy")
         }
@@ -880,6 +882,21 @@ public final class TickerMCPHandler {
 
         if cleanPath.hasPrefix("/api/interactions/") {
             let remainder = String(cleanPath.dropFirst("/api/interactions/".count))
+            if remainder.hasSuffix("/reroute") {
+                let id = String(remainder.dropLast("/reroute".count))
+                guard request.method == "POST" else {
+                    return .json(["error": "POST required"], statusCode: 405, statusText: "Method Not Allowed")
+                }
+                guard let state = store.item(interactionID: id)?.interaction, principal.canAccessInteraction(state) else {
+                    return .json(["error": "Only the owner may reroute"], statusCode: 403, statusText: "Forbidden")
+                }
+                guard let rawID = request.json?["response_id"] as? String, let responseID = UUID(uuidString: rawID),
+                      let target = request.json?["to_session_id"] as? String, state.response?.id == responseID,
+                      broker.reroute(responseID: responseID, toPrincipalID: "local:" + target, store: store) else {
+                    return .json(["error": "Use the pending response and a live session"], statusCode: 409, statusText: "Conflict")
+                }
+                return .json(["ok": true, "rerouted_from": rawID, "to_session_id": target])
+            }
             if remainder.hasSuffix("/cancel") {
                 let interactionID = String(remainder.dropLast("/cancel".count))
                 if request.method == "POST" {
@@ -930,6 +947,9 @@ public final class TickerMCPHandler {
 
         if cleanPath.hasPrefix("/api/interactions/") {
             let remainder = String(cleanPath.dropFirst("/api/interactions/".count))
+            if remainder.hasSuffix("/reroute") {
+                return routeRESTInteractionsSync(request, cleanPath: cleanPath, principal: principal)
+            }
             if remainder.hasSuffix("/cancel") {
                 let interactionID = String(remainder.dropLast("/cancel".count))
                 if request.method == "POST" {
@@ -1060,7 +1080,7 @@ public final class TickerMCPHandler {
                 return failure("Unknown or expired since cursor. Retry without since.", code: 400)
             }
         }
-        let matches = candidates.filter { (history || $0.acknowledgedAt == nil) && (!waiting || $0.deliveredAt == nil) }
+        let matches = candidates.filter { (history || ($0.acknowledgedAt == nil && $0.supersededBy == nil)) && (!waiting || $0.deliveredAt == nil) }
         let page = Array(matches.prefix(limit))
         let rows = page.map { entry in
             entry.dictionary(canReply: store.item(interactionID: entry.interactionID)?.interaction?.response?.id == entry.responseID)
@@ -2249,13 +2269,13 @@ public final class TickerMCPHandler {
     }
 
     private func waitingReplies(owner: String) -> [TickerInboxResponseEntry] {
-        ((try? TickerResponseInboxStore(board: store).entries(owner: owner)) ?? []).filter { $0.acknowledgedAt == nil }
+        ((try? TickerResponseInboxStore(board: store).entries(owner: owner)) ?? []).filter { $0.acknowledgedAt == nil && $0.supersededBy == nil }
     }
 
     private static func waitingRow(_ entry: TickerInboxResponseEntry) -> [String: Any] {
         ["interaction_id": entry.interactionID, "item_id": entry.itemID.uuidString, "response_id": entry.responseID.uuidString,
          "action_id": entry.actionID, "action_label": entry.actionLabel, "input_text": entry.note as Any? ?? NSNull(),
-         "responder": entry.responder as Any? ?? NSNull(),
+         "responder": entry.responder as Any? ?? NSNull(), "responder_kind": entry.responderKind ?? "human",
          "responded_at": iso8601String(entry.respondedAt)]
     }
 
@@ -2263,7 +2283,7 @@ public final class TickerMCPHandler {
                                 item: TickerItem? = nil, replay: Bool = false) -> [String: Any] {
         var result: [String: Any] = [:]
         if let entries = try? TickerResponseInboxStore(board: store).entries(for: principal) {
-            let pending = entries.filter { $0.acknowledgedAt == nil }
+            let pending = entries.filter { $0.acknowledgedAt == nil && $0.supersededBy == nil }
             if !pending.isEmpty {
                 result["pending_human_replies"] = pending.map(Self.waitingRow)
                 result["protocol_warning"] = "You have \(pending.count) unacknowledged replies. Read ticker_inbox. Confirm receipt with ticker_update(id, response_id, agent_receipt_phase: 'received'). For need_more_context, answer with ticker_reply. Nothing was approved by that message."
@@ -3310,7 +3330,9 @@ public final class TickerMCPHandler {
         let updatedFullContent = Self.nonEmptyString(json["full_content"]) ?? Self.nonEmptyString(json["raw_dump"])
         let idempotencyKey = Self.nonEmptyString(json["idempotency_key"])
 
-        let answersHim = store.item(interactionID: interactionID)?.interaction?.response?.asksForContext == true
+        if mode == .inform, json["actions"] != nil || json["input"] != nil || expiresIn != nil {
+            return .json(["error": "Remove question fields or use mode=ask."], statusCode: 400, statusText: "Bad Request")
+        }
         if !resolve, let item = store.item(interactionID: interactionID),
            item.interaction?.ownerPrincipalID == principal.id,
            TickerProtocolContract.requiresEvidence(for: item),
@@ -3350,8 +3372,7 @@ public final class TickerMCPHandler {
         if let err = outcome.errorMessage {
             return .json(["error": err], statusCode: 400, statusText: "Bad Request")
         }
-        if !resolve || answersHim,
-           !outcome.idempotentReplay,
+        if !outcome.idempotentReplay,
            let itemID = outcome.itemID,
            let refreshedItem = store.items.first(where: { $0.id == itemID }) {
             // A follow-up updates the existing interaction without going through store.post.
@@ -3505,7 +3526,12 @@ public final class TickerMCPHandler {
     }
 
     private func update(uuid: UUID, json: [String: Any], principal: TickerAuthenticatedPrincipal) -> ProtocolResult {
-        let existing = store.items.first(where: { $0.id == uuid })
+        let receiptID = Self.nonEmptyString(json["response_id"]).flatMap(UUID.init(uuidString:))
+        let routed = receiptID != nil && json["agent_receipt_phase"] != nil &&
+            (try? TickerResponseInboxStore(board: store).entries(for: principal).contains {
+                $0.itemID == uuid && $0.responseID == receiptID && $0.reroutedFrom != nil
+            }) == true
+        let existing = routed ? nil : store.items.first(where: { $0.id == uuid })
         if let existing,
            let interaction = existing.interaction,
            !Self.canPrincipal(principal, accessInteraction: interaction) {

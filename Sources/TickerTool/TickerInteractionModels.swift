@@ -1027,6 +1027,7 @@ public struct TickerUserResponse: Identifiable, Codable, Equatable, Sendable {
     public let decisionAnswers: [String: TickerDecisionItemAnswer]
     public let respondedAt: Date
     public let responder: String
+    public let responderKind: String
 
     public init(
         id: UUID = UUID(),
@@ -1040,7 +1041,8 @@ public struct TickerUserResponse: Identifiable, Codable, Equatable, Sendable {
         visualPins: [TickerParsedVisualPin] = [],
         decisionAnswers: [String: TickerDecisionItemAnswer] = [:],
         respondedAt: Date = Date(),
-        responder: String = "Tiago"
+        responder: String = "Tiago",
+        responderKind: String = "human"
     ) {
         self.id = id
         self.actionID = actionID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1056,13 +1058,14 @@ public struct TickerUserResponse: Identifiable, Codable, Equatable, Sendable {
         self.decisionAnswers = decisionAnswers
         self.respondedAt = respondedAt
         let cleanedResponder = responder.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.responderKind = responderKind
         self.responder = cleanedResponder.isEmpty ? "Tiago" : cleanedResponder
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, actionID, actionLabel, inputText, formValues, checkedIDs, selectedChoices
         case selectedVariantID, visualPins, decisionAnswers
-        case respondedAt, responder
+        case respondedAt, responder, responderKind
     }
 
     public init(from decoder: Decoder) throws {
@@ -1079,6 +1082,7 @@ public struct TickerUserResponse: Identifiable, Codable, Equatable, Sendable {
         self.decisionAnswers = try c.decodeIfPresent([String: TickerDecisionItemAnswer].self, forKey: .decisionAnswers) ?? [:]
         self.respondedAt = try c.decodeIfPresent(Date.self, forKey: .respondedAt) ?? Date()
         self.responder = try c.decodeIfPresent(String.self, forKey: .responder) ?? "Tiago"
+        self.responderKind = try c.decodeIfPresent(String.self, forKey: .responderKind) ?? "human"
     }
 
     public func toDictionary() -> [String: Any] {
@@ -1090,7 +1094,8 @@ public struct TickerUserResponse: Identifiable, Codable, Equatable, Sendable {
             "checked_ids": checkedIDs,
             "selected_choices": selectedChoices,
             "responded_at": TickerInteractionRuntime.iso8601String(from: respondedAt),
-            "responder": responder
+            "responder": responder,
+            "responder_kind": responderKind
         ]
         if let inputText { dict["input_text"] = inputText }
         if let selectedVariantID { dict["selected_variant_id"] = selectedVariantID }
@@ -1283,6 +1288,21 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
     public var nextRecoveryAt: Date?
     /// Generation 5.1: how many times the same response was handed to a listener again.
     public var redeliveryCount: Int = 0
+
+    var hasReceipt: Bool { agentReceipt?.declaredByAgent == true }
+
+    mutating func resetRecovery() {
+        wakeRequestedAt = nil
+        wakeResult = nil
+        wakeAttempts = 0
+        nextRecoveryAt = nil
+        redeliveryCount = 0
+        deliveredVia = nil
+        deliveredToAgentAt = nil
+        deliveryError = nil
+        agentReceipt = nil
+    }
+
     public var deliveryError: String?
     public var multiTurn: Bool
     public var requiresEvidence: Bool
@@ -2344,10 +2364,26 @@ public final class TickerResponseBroker {
     }
 
     /// Generation 5.1 contract (spec 4.8): copy a stored answer to another live session's inbox.
-    /// Returns false until the server lane implements it; the UI hides the action when no session is offered.
     @discardableResult
     public func reroute(responseID: UUID, toPrincipalID: String, store: TickerStore = .shared) -> Bool {
-        false
+        guard toPrincipalID.hasPrefix("local:"), liveSessions().contains(where: { $0.principalID == toPrincipalID }),
+              let item = store.items.first(where: { $0.interaction?.response?.id == responseID }),
+              item.streamID == nil, var state = item.interaction,
+              state.ownerPrincipalID != toPrincipalID, !state.hasReceipt else { return false }
+        let inbox = TickerResponseInboxStore(board: store)
+        do {
+            guard let original = try inbox.entries(owner: state.ownerPrincipalID).first(where: {
+                $0.itemID == item.id && $0.responseID == responseID && $0.acknowledgedAt == nil
+            }) else { return false }
+            state.resetRecovery()
+            state.ownerPrincipalID = toPrincipalID
+            state.multiTurn = false
+            var copy = TickerInboxResponseEntry(itemID: item.id, interaction: state, response: original.response(id: UUID()))
+            copy.reroutedFrom = responseID
+            try inbox.record(copy)
+            notifyInbox(toPrincipalID)
+            return true
+        } catch { return false }
     }
 
     public func liveSessions() -> [(principalID: String, lastSeen: Date)] {
@@ -2561,7 +2597,7 @@ public final class TickerResponseBroker {
             visualPins: visualPins,
             decisionAnswers: decisionAnswers,
             respondedAt: now,
-            responder: responder
+            responder: responder, responderKind: answeringSession == nil ? "human" : "agent"
         )
 
         let persisted = store.updateInteraction(interactionID: interactionID, indexHistory: item.streamID != nil) { state in
@@ -2569,8 +2605,8 @@ public final class TickerResponseBroker {
             // The agent must be able to reopen the question with the facts the user asked for.
             if response.asksForContext { state.multiTurn = true }
             state.viewedAt = state.viewedAt ?? now
+            state.resetRecovery()
             state.response = response
-            state.deliveryError = nil
             // Keep the responder visible on both human and session-addressed turns.
             let note = response.inputText ?? ""
             let values = response.selectedChoices.sorted { $0.key < $1.key }.flatMap(\.value)
@@ -2607,7 +2643,7 @@ public final class TickerResponseBroker {
                 return .persistenceFailed("Falha ao salvar resposta na caixa de entrada.")
             }
         }
-        store.markRead(id: item.id, isRead: true)
+        store.markRead(id: item.id, isRead: answeringSession == nil)
 
         let outcome = TickerWaitOutcome(
             status: .responded,
@@ -2713,21 +2749,26 @@ public final class TickerResponseBroker {
     private func amend(_ earlier: TickerUserResponse, with words: String, in item: TickerItem,
                        state: TickerInteractionState, store: TickerStore) -> TickerCommitResult {
         let both = TickerUserResponse(
-            id: earlier.id, actionID: earlier.actionID, actionLabel: earlier.actionLabel,
+            actionID: earlier.actionID, actionLabel: earlier.actionLabel,
             inputText: [earlier.inputText, words].compactMap { $0 }.joined(separator: "\n"), formValues: earlier.formValues,
             checkedIDs: earlier.checkedIDs, selectedChoices: earlier.selectedChoices,
-            respondedAt: earlier.respondedAt, responder: earlier.responder)
+            selectedVariantID: earlier.selectedVariantID, visualPins: earlier.visualPins,
+            decisionAnswers: earlier.decisionAnswers, responder: earlier.responder)
         let saved = store.updateInteraction(interactionID: state.interactionID, indexHistory: false) { next in
+            next.resetRecovery()
             next.response = both
             next.threadMessages.append(.init(role: .human, author: both.responder, text: words))
         }
-        guard saved != nil else { return .persistenceFailed(store.lastPersistenceError ?? "") }
+        guard let saved, let updated = saved.interaction else { return .persistenceFailed(store.lastPersistenceError ?? "") }
         do {
-            try TickerResponseInboxStore(board: store).record(.init(itemID: item.id, interaction: state, response: both))
+            try TickerResponseInboxStore(board: store).record(.init(itemID: item.id, interaction: updated, response: both),
+                                                              replacing: earlier.id)
         } catch {
             store.restore(item)
             return .persistenceFailed("Falha ao salvar resposta na caixa de entrada.")
         }
+        store.wake.autoWake(saved, store: store, broker: self)
+        notifyInbox(state.ownerPrincipalID)
         return .committed(both)
     }
 
@@ -2871,8 +2912,9 @@ public final class TickerResponseBroker {
             ? author!.trimmingCharacters(in: .whitespacesAndNewlines)
             : interaction.provenance
         let normalizedExpectedResponseID = expectedResponseID?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let received = interaction.response != nil && (interaction.agentReceipt != nil || interaction.deliveredToAgentAt != nil)
-        let effectiveMode = mode ?? (resolve ? .resolve : received ? .inform : .ask)
+        let questionFields = actions != nil || input != nil || blocks?.contains(where: \.isInput) == true
+        let asks = questionFields || interaction.response?.asksForContext == true
+        let effectiveMode = mode ?? (resolve ? .resolve : asks ? .ask : .inform)
         let resolve = effectiveMode == .resolve
         let replyHash = Self.computeReplyPayloadHash(
             mode: mode,
@@ -2920,27 +2962,24 @@ public final class TickerResponseBroker {
             )
         }
 
-        // Enforce explicit response_id binding whenever replying to a responded human turn,
-        // and reject any supplied response_id that does not match an active human response.
-        if interaction.status == .responded {
-            guard let currentResponse = interaction.response,
-                  let suppliedID = normalizedExpectedResponseID,
-                  !suppliedID.isEmpty,
-                  UUID(uuidString: suppliedID) == currentResponse.id else {
+        if effectiveMode != .inform || normalizedExpectedResponseID != nil {
+            guard let current = interaction.response, interaction.status == .responded,
+                  normalizedExpectedResponseID.flatMap(UUID.init(uuidString:)) == current.id else {
                 return AgentReplyOutcome(
                     itemID: item.id, interactionID: interactionID, status: interaction.effectiveStatus,
                     turnCount: interaction.threadMessages.count, resolved: false, idempotentReplay: false,
                     notFound: false, forbidden: false, conflict: true,
-                    errorMessage: "Conflict: 'response_id' is required and must match the current human response."
+                    errorMessage: "Conflict: supply the current response_id. Use ticker_cancel_interaction for an unanswered question."
                 )
             }
-        } else if let supplied = normalizedExpectedResponseID,
-                  !TickerResponseInboxStore(board: store).contains(supplied, itemID: item.id) {
+        }
+        if effectiveMode == .inform && (questionFields || (mode == nil &&
+            !(interaction.hasReceipt && interaction.agentReceipt?.phase == .received && interaction.response != nil))) {
             return AgentReplyOutcome(
                 itemID: item.id, interactionID: interactionID, status: interaction.effectiveStatus,
                 turnCount: interaction.threadMessages.count, resolved: false, idempotentReplay: false,
-                notFound: false, forbidden: false, conflict: true,
-                errorMessage: "Conflict: response_id does not match any active human response."
+                notFound: false, forbidden: false, conflict: false,
+                errorMessage: "Use mode=inform for a progress note without question fields, or mode=ask with the current response_id."
             )
         }
 
@@ -3030,10 +3069,9 @@ public final class TickerResponseBroker {
 
         var finalStatus: TickerInteractionStatus = interaction.status
         var finalTurns = interaction.threadMessages.count
-        var closedOpenCardWithoutHumanResponse = false
 
         // Single atomic write mutating item (`fullContent`, `isRead`) AND `interaction` together!
-        let persistedItem = store.updateItemAndInteraction(interactionID: interactionID, indexHistory: interaction.response == nil) { itemState, state in
+        let persistedItem = store.updateItemAndInteraction(interactionID: interactionID, indexHistory: effectiveMode == .inform) { itemState, state in
             state.threadMessages.append(
                 TickerThreadMessage(
                     role: .agent,
@@ -3058,35 +3096,16 @@ public final class TickerResponseBroker {
                 state.input = input
             }
 
+            itemState.isRead = false
             if resolve {
-                if state.response?.asksForContext == true { itemState.isRead = false }
-                if state.status == .responded && state.response != nil {
-                    state.agentReceipt = TickerAgentReceipt(
-                        phase: .completed, declaredByAgent: true,
-                        detail: trimmedMessage,
-                        updatedAt: now
-                    )
-                } else {
-                    // Closing an open card with no human response must transition to `.cancelled`, NEVER fake `.responded`!
-                    state.status = .cancelled
-                    state.agentReceipt = TickerAgentReceipt(
-                        phase: .completed, declaredByAgent: true,
-                        detail: trimmedMessage,
-                        updatedAt: now
-                    )
-                    closedOpenCardWithoutHumanResponse = true
-                }
+                state.agentReceipt = TickerAgentReceipt(phase: .completed, declaredByAgent: true,
+                                                        detail: trimmedMessage, updatedAt: now)
+                state.nextRecoveryAt = nil
             } else if effectiveMode == .ask {
                 state.multiTurn = true
                 state.status = .pending
                 state.response = nil
-                state.deliveredToAgentAt = nil
-                state.deliveredVia = nil
-                state.wakeRequestedAt = nil
-                state.wakeResult = nil
-                state.deliveryError = nil
-                state.agentReceipt = nil
-                itemState.isRead = false
+                state.resetRecovery()
                 if state.actions.isEmpty {
                     state.actions = [
                         TickerCardAction(id: "reply", label: "Responder", style: .primary, requiresInput: true, closesCard: false),
@@ -3151,19 +3170,6 @@ public final class TickerResponseBroker {
         }
         if let persistedItem { TickerReader.shared.read(persistedItem) }
         if effectiveMode == .ask, let recipient = interaction.toSessionID { notifyInbox("local:" + recipient) }
-        if closedOpenCardWithoutHumanResponse {
-            let cancelOutcome = TickerWaitOutcome(
-                status: .cancelled,
-                interactionID: interactionID,
-                itemID: item.id,
-                response: nil,
-                timedOut: false,
-                notFound: false,
-                forbidden: false
-            )
-            _ = resumeAllWaiters(for: interactionID, outcome: cancelOutcome)
-        }
-
         return AgentReplyOutcome(
             itemID: item.id,
             interactionID: interactionID,

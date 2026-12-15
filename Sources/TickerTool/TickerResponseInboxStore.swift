@@ -6,6 +6,16 @@ struct TickerInboxResponseEntry: Codable, Sendable {
     let itemID: UUID
     let ownerPrincipalID: String
     let responder: String?
+    // Optional additions keep earlier flat inbox files decodable.
+    var version: Int?
+    var responderKind: String?
+    var selectedVariantID: String?
+    var visualPins: [TickerParsedVisualPin]?
+    var decisionAnswers: [String: TickerDecisionItemAnswer]?
+    var reroutedFrom: UUID?
+    var redeliveryCount: Int?
+    var lastRedeliveryAt: Date?
+    var supersededBy: UUID?
     let actionID: String
     let actionLabel: String
     let note: String?
@@ -27,7 +37,13 @@ struct TickerInboxResponseEntry: Codable, Sendable {
         ownerPrincipalID = interaction.ownerPrincipalID
         multiTurn = interaction.multiTurn
         responseID = response.id
+        version = 1
         responder = response.responder
+        responderKind = response.responderKind
+        selectedVariantID = response.selectedVariantID
+        visualPins = response.visualPins
+        decisionAnswers = response.decisionAnswers
+        redeliveryCount = interaction.redeliveryCount
         actionID = response.actionID
         actionLabel = response.actionLabel
         note = response.inputText
@@ -37,6 +53,13 @@ struct TickerInboxResponseEntry: Codable, Sendable {
         respondedAt = response.respondedAt
         deliveredVia = interaction.deliveredVia
         deliveredAt = interaction.deliveredToAgentAt
+    }
+
+    func response(id: UUID) -> TickerUserResponse {
+        .init(id: id, actionID: actionID, actionLabel: actionLabel, inputText: note, formValues: formValues,
+              checkedIDs: checkedIDs, selectedChoices: selectedOptionIDs, selectedVariantID: selectedVariantID,
+              visualPins: visualPins ?? [], decisionAnswers: decisionAnswers ?? [:], respondedAt: respondedAt,
+              responder: responder ?? "Tiago", responderKind: responderKind ?? "human")
     }
 
     mutating func acknowledge(phase: String, detail: String?, at date: Date) {
@@ -56,7 +79,11 @@ struct TickerInboxResponseEntry: Codable, Sendable {
             "selected_option_ids": selectedOptionIDs, "checked_ids": checkedIDs,
             "responded_at": TickerInteractionRuntime.iso8601String(from: respondedAt), "multi_turn": multiTurn
         ]
-        payload["responder"] = responder
+        payload.merge(response(id: responseID).toDictionary()) { _, new in new }
+        payload["response_version"] = version ?? 0
+        payload["rerouted_from"] = reroutedFrom?.uuidString
+        payload["superseded_by"] = supersededBy?.uuidString
+        payload["redelivery_count"] = redeliveryCount ?? 0
         payload["note"] = note
         payload["delivered_via"] = deliveredVia
         payload["delivered_at"] = deliveredAt.map(TickerInteractionRuntime.iso8601String)
@@ -106,8 +133,42 @@ struct TickerResponseInboxStore {
         return (try? load().contains { $0.responseID == id && $0.itemID == itemID }) == true
     }
 
-    func record(_ entry: TickerInboxResponseEntry, update: ((inout TickerInboxResponseEntry) -> Void)? = nil) throws {
+    /// Repair the board-first crash window, including receipts saved just before a restart.
+    func reconcile() throws {
         var entries = try load()
+        var changed = false
+        for item in board.items + board.archivedItems where item.streamID == nil {
+            guard let state = item.interaction, let response = state.response else { continue }
+            let index = entries.firstIndex { $0.responseID == response.id }
+            var entry = index.map { entries[$0] } ?? .init(itemID: item.id, interaction: state, response: response)
+            guard entry.itemID == item.id, entry.ownerPrincipalID == state.ownerPrincipalID else { continue }
+            if entry.version == nil {
+                entry.version = 1
+                entry.responderKind = state.threadMessages.last(where: { $0.id == response.id })?.role == .agent
+                    ? "agent" : response.responderKind
+                entry.selectedVariantID = response.selectedVariantID
+                entry.visualPins = response.visualPins
+                entry.decisionAnswers = response.decisionAnswers
+                changed = true
+            }
+            if state.hasReceipt, let receipt = state.agentReceipt,
+               (entry.terminalPhase ?? (entry.acknowledgedAt == nil ? nil : "received")) != receipt.phase.rawValue {
+                entry.acknowledge(phase: receipt.phase.rawValue, detail: receipt.detail, at: receipt.updatedAt)
+                changed = true
+            }
+            if let index { entries[index] = entry } else { entries.append(entry); changed = true }
+        }
+        if changed {
+            try save(entries)
+            board.history.record(entries)
+        }
+    }
+
+    func record(_ entry: TickerInboxResponseEntry, replacing previous: UUID? = nil, update: ((inout TickerInboxResponseEntry) -> Void)? = nil) throws {
+        var entries = try load()
+        if let previous, let i = entries.firstIndex(where: { $0.responseID == previous }) {
+            entries[i].supersededBy = entry.responseID
+        }
         if let index = entries.firstIndex(where: { $0.responseID == entry.responseID }) {
             guard entries[index].ownerPrincipalID == entry.ownerPrincipalID,
                   entries[index].itemID == entry.itemID,
