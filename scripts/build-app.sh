@@ -85,6 +85,11 @@ for helper in minibox-listen.sh minibox-hook.sh; do
   install -m 0755 "$ROOT_DIR/scripts/$helper" "$APP_BUNDLE/Contents/Resources/$helper"
 done
 
+# Builds do Veto (docs/BUILDS.md): what changed and how to test, shown in Ajustes → Versão → O que mudou.
+BUILD_DATE="$(date '+%d/%m/%Y %H:%M')"
+BUILD_NOTES_STATE="$(python3 "$ROOT_DIR/scripts/build-notes.py" "$ROOT_DIR/docs/BUILDS.md" \
+  "$APP_BUNDLE/Contents/Resources/BUILDS.md" "$BUILD_NUMBER" "$BUILD_DATE")"
+
 echo "==> Generating AppIcon.icns..."
 ICONSET_DIR="$DIST_DIR/AppIcon.iconset"
 rm -rf "$ICONSET_DIR"
@@ -209,4 +214,11 @@ if [[ "$INSTALL_TO_APPLICATIONS" == "true" ]]; then
     mv "$STAGED_APP" "$TARGET_APP"
   fi
   echo "==> Installed: ${TARGET_APP}"
+  if [[ "$BUILD_NOTES_STATE" == "stamped" ]]; then
+    python3 "$ROOT_DIR/scripts/build-notes.py" "$ROOT_DIR/docs/BUILDS.md" "$ROOT_DIR/docs/BUILDS.md" \
+      "$BUILD_NUMBER" "$BUILD_DATE" --fresh >/dev/null
+    echo "==> docs/BUILDS.md: build ${BUILD_NUMBER} recorded. Commit it and post the entry on the Radar."
+  else
+    echo "WARNING: docs/BUILDS.md has nothing under 'Próximo build'. Write what changed and how to test, then reinstall." >&2
+  fi
 fi

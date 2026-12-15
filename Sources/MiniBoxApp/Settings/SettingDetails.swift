@@ -244,6 +244,8 @@ struct ReleaseNotes: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: scale.space(14)) {
+            BuildNotesList()
+            if !MiniBoxBuildNotes.bundled().isEmpty { DetailTitle(text: "Versões publicadas") }
             if updater.releaseHistory.isEmpty {
                 StateLine(state: updater.isLoadingChangelog ? .busy("Buscando as novidades…") : .off("Não achei as novidades agora. Veja a internet."))
             }
@@ -274,6 +276,40 @@ struct ReleaseNotes: View {
             let text = line.dropFirst(2).replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
             return text.hasPrefix("http") || text.isEmpty ? nil : text
         }.prefix(6).map { $0 }
+    }
+}
+
+/// The builds installed on this Mac, from the `BUILDS.md` inside the app: what changed and how to test it.
+struct BuildNotesList: View {
+    @Environment(\.miniboxScale) private var scale
+    private let notes = Array(MiniBoxBuildNotes.bundled().prefix(8))
+    private let installed = MiniBoxBuildNotes.installedBuild()
+
+    var body: some View {
+        if !notes.isEmpty {
+            VStack(alignment: .leading, spacing: scale.space(16)) {
+                DetailTitle(text: "Builds neste Mac")
+                ForEach(notes) { note in
+                    VStack(alignment: .leading, spacing: scale.space(6)) {
+                        HStack(spacing: 8) {
+                            Text("Build \(note.build)").font(scale.font(13, weight: .semibold))
+                            if note.build == installed { Text("instalado").font(scale.font(11.5)).foregroundStyle(SettingsLook.good) }
+                            if !note.date.isEmpty { Text(note.date).font(scale.font(11.5)).foregroundStyle(SettingsLook.muted) }
+                        }
+                        ForEach(Array(note.changes.enumerated()), id: \.offset) { _, line in
+                            Text("•  \(line)").font(scale.font(12.5)).foregroundStyle(SettingsLook.muted).fixedSize(horizontal: false, vertical: true)
+                        }
+                        if !note.steps.isEmpty {
+                            Text("Como testar").font(scale.font(12, weight: .medium)).padding(.top, scale.space(4))
+                            ForEach(Array(note.steps.enumerated()), id: \.offset) { index, step in
+                                Text("\(index + 1).  \(step)").font(scale.font(12.5)).foregroundStyle(SettingsLook.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

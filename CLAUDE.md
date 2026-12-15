@@ -178,6 +178,7 @@ MiniBox ships a zero-dependency native auto-updater (`Sources/MiniBoxCore/MiniBo
 | Bump minor / major version | Update `VERSION` (e.g. `2.2.0`) in your PR **or** run `./scripts/release.sh 2.2.0 --push`. |
 | Skip release on a WIP/docs commit | Docs-only commits skip automatically; for code commits that should not ship a release, add `[skip release]` to the commit message. |
 | Rebuild & install locally on macOS | `./scripts/build-app.sh --install` (auto-signs with `MiniBox Local Dev` when installed so macOS TCC preserves Screen Recording permission). |
+| Record what a local install changes | Before `./scripts/build-app.sh --install`, write under **Próximo build** in `docs/BUILDS.md`: what changed for Tiago and how to test it, in plain Portuguese. The install stamps it as `Build N`, ships it in the app (Ajustes → Versão → O que mudou) and leaves a fresh section; commit `docs/BUILDS.md`, then post the entry on the Radar as a report. |
 | Package a local release archive | `./scripts/build-app.sh --release-zip` → writes `dist/MiniBox-v<VERSION>-macos-arm64.zip` + `.sha256`. |
 
 ---
