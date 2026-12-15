@@ -90,7 +90,7 @@ struct TickerHUDWindowTests {
 
     @Test func everyViewKeepsItsOwnSizeAndTheWindowKeepsOneFrame() throws {
         try isolated { hud, defaults in
-            let width = NSApp == nil ? 1440 : NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }?.visibleFrame.width ?? 1440
+            let width = hud.pointerScreenFrameOverride?.width ?? 1440
             let before = Set(defaults.dictionaryRepresentation().keys)
             hud.present(.bar, userInitiated: false)
             #expect(hud.presentation == .bar)
