@@ -35,26 +35,26 @@ struct PrismWorkspacePopover: View {
             }
 
             if let path = activePath {
-                Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+                Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(height: 1)
                 explorerSection(for: path)
             }
 
             if !store.savedProjects.isEmpty {
-                Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+                Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(height: 1)
                 pinnedProjectsSection
             }
 
             if !store.recentFolders.isEmpty {
-                Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+                Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(height: 1)
                 recentFoldersSection
             }
 
-            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+            Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(height: 1)
 
             Toggle(isOn: $store.autoActivatePiOnFolderAttach) {
                 Text("Auto-ativar Pi Full Power ao anexar pasta")
                     .font(metrics.font(12, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.76))
+                    .foregroundStyle(MiniBoxTheme.Obsidian.muted)
             }
             .toggleStyle(.switch)
             .controlSize(.small)
@@ -85,7 +85,7 @@ struct PrismWorkspacePopover: View {
                         Text("Escolher…")
                             .font(metrics.font(12, weight: .semibold))
                     }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                     .padding(.horizontal, metrics.space(10))
                     .padding(.vertical, metrics.space(5))
                     .background(Capsule().fill(prismAccent.opacity(0.28)))
@@ -105,15 +105,15 @@ struct PrismWorkspacePopover: View {
                         HStack(spacing: metrics.space(4)) {
                             Image(systemName: pinned ? "star.fill" : "star")
                                 .font(.system(size: metrics.icon(12), weight: .semibold))
-                                .foregroundStyle(pinned ? MiniBoxTheme.signalAmber : .white.opacity(0.72))
+                                .foregroundStyle(pinned ? MiniBoxTheme.signalAmber : MiniBoxTheme.Obsidian.muted)
                             Text(pinned ? "Fixado" : "Fixar")
                                 .font(metrics.font(12, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.86))
+                                .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                         }
                         .padding(.horizontal, metrics.space(9))
                         .padding(.vertical, metrics.space(5))
-                        .background(Capsule().fill(Color.white.opacity(0.07)))
-                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.65))
+                        .background(Capsule().fill(MiniBoxTheme.Obsidian.pressed))
+                        .overlay(Capsule().strokeBorder(MiniBoxTheme.Obsidian.lineStrong, lineWidth: 0.65))
                     }
                     .buttonStyle(.plain)
                 }
@@ -128,9 +128,9 @@ struct PrismWorkspacePopover: View {
                     } label: {
                         Image(systemName: "arrow.up")
                             .font(.system(size: metrics.icon(10), weight: .bold))
-                            .foregroundStyle(parent != nil ? .white.opacity(0.86) : .white.opacity(0.24))
+                            .foregroundStyle(parent != nil ? MiniBoxTheme.Obsidian.ink : MiniBoxTheme.Obsidian.faint.opacity(0.5))
                             .frame(width: 22, height: 22)
-                            .background(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).fill(Color.white.opacity(0.08)))
+                            .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.small), style: .continuous).fill(MiniBoxTheme.Obsidian.pressed))
                     }
                     .buttonStyle(.plain)
                     .disabled(parent == nil)
@@ -141,9 +141,9 @@ struct PrismWorkspacePopover: View {
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: metrics.icon(12), weight: .bold))
-                            .foregroundStyle(.white.opacity(0.66))
+                            .foregroundStyle(MiniBoxTheme.Obsidian.muted)
                             .frame(width: 22, height: 22)
-                            .background(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).fill(Color.white.opacity(0.08)))
+                            .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.small), style: .continuous).fill(MiniBoxTheme.Obsidian.pressed))
                     }
                     .buttonStyle(.plain)
                     .miniBoxIconLabel(name: "Desanexar pasta", side: .bottom)
@@ -172,11 +172,11 @@ struct PrismWorkspacePopover: View {
                 .padding(.vertical, metrics.space(7))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
+                    RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                         .fill(MiniBoxTheme.signalGreen.opacity(0.13))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
+                    RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                         .strokeBorder(MiniBoxTheme.signalGreen.opacity(0.36), lineWidth: 0.7)
                 )
             } else {
@@ -202,7 +202,7 @@ struct PrismWorkspacePopover: View {
                                 .font(metrics.font(12, weight: .bold))
                                 .lineLimit(1)
                         }
-                        .foregroundStyle(.white)
+                        .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                         .padding(.horizontal, metrics.space(8.5))
                         .padding(.vertical, metrics.space(4.5))
                         .background(Capsule().fill(MiniBoxTheme.signalGreen.opacity(isPiInstalled ? 0.34 : 0.14)))
@@ -218,11 +218,11 @@ struct PrismWorkspacePopover: View {
                 .padding(.vertical, metrics.space(7))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
+                    RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                         .fill(MiniBoxTheme.signalAmber.opacity(0.11))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
+                    RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                         .strokeBorder(MiniBoxTheme.signalAmber.opacity(0.32), lineWidth: 0.7)
                 )
             }
@@ -237,18 +237,18 @@ struct PrismWorkspacePopover: View {
                 HStack(spacing: metrics.space(5)) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: metrics.icon(12)))
-                        .foregroundStyle(.white.opacity(0.45))
+                        .foregroundStyle(MiniBoxTheme.Obsidian.faint)
                     TextField("Filtrar arquivos e subpastas…", text: $filterText)
                         .textFieldStyle(.plain)
                         .font(metrics.font(12))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                     if !filterText.isEmpty {
                         Button {
                             filterText = ""
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.system(size: metrics.icon(10)))
-                                .foregroundStyle(.white.opacity(0.45))
+                                .foregroundStyle(MiniBoxTheme.Obsidian.faint)
                         }
                         .buttonStyle(.plain)
                         .miniBoxIconLabel(name: "Limpar filtro", side: .bottom)
@@ -256,14 +256,14 @@ struct PrismWorkspacePopover: View {
                 }
                 .padding(.horizontal, metrics.space(7))
                 .padding(.vertical, metrics.space(4.5))
-                .background(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).fill(Color.white.opacity(0.06)))
-                .overlay(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
+                .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.small), style: .continuous).fill(MiniBoxTheme.Obsidian.pressed))
+                .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.small), style: .continuous).strokeBorder(MiniBoxTheme.Obsidian.lineStrong, lineWidth: 0.6))
             }
 
             if filteredEntries.isEmpty {
                 Text(entries.isEmpty ? "Pasta vazia" : "Nenhum item corresponde ao filtro")
                     .font(metrics.font(12))
-                    .foregroundStyle(.white.opacity(0.42))
+                    .foregroundStyle(MiniBoxTheme.Obsidian.faint)
                     .padding(.vertical, metrics.space(6))
             } else {
                 ScrollView {
@@ -279,12 +279,12 @@ struct PrismWorkspacePopover: View {
                                 HStack(spacing: metrics.space(7)) {
                                     Image(systemName: entry.isDirectory ? "folder.fill" : "doc.text")
                                         .font(.system(size: metrics.icon(10.5), weight: .medium))
-                                        .foregroundStyle(entry.isDirectory ? MiniBoxTheme.signalAmber.opacity(0.88) : .white.opacity(0.58))
+                                        .foregroundStyle(entry.isDirectory ? MiniBoxTheme.signalAmber.opacity(0.88) : MiniBoxTheme.Obsidian.muted)
                                         .frame(width: metrics.icon(14))
 
                                     Text(entry.isDirectory ? "\(entry.name)/" : entry.name)
                                         .font(metrics.font(12, weight: entry.isDirectory ? .semibold : .regular, design: .monospaced))
-                                        .foregroundStyle(.white.opacity(entry.isDirectory ? 0.92 : 0.80))
+                                        .foregroundStyle(entry.isDirectory ? MiniBoxTheme.Obsidian.ink : MiniBoxTheme.Obsidian.muted)
                                         .lineLimit(1)
                                         .truncationMode(.middle)
 
@@ -293,7 +293,7 @@ struct PrismWorkspacePopover: View {
                                     if entry.isDirectory {
                                         Image(systemName: "chevron.right")
                                             .font(.system(size: metrics.icon(11), weight: .semibold))
-                                            .foregroundStyle(.white.opacity(0.36))
+                                            .foregroundStyle(MiniBoxTheme.Obsidian.faint)
                                     } else {
                                         Text("@")
                                             .font(metrics.font(11, weight: .bold, design: .monospaced))
@@ -304,8 +304,8 @@ struct PrismWorkspacePopover: View {
                                 .padding(.vertical, metrics.space(4.5))
                                 .contentShape(Rectangle())
                                 .background(
-                                    RoundedRectangle(cornerRadius: metrics.corner(5), style: .continuous)
-                                        .fill(Color.white.opacity(0.035))
+                                    RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.small), style: .continuous)
+                                        .fill(MiniBoxTheme.Obsidian.hover)
                                 )
                             }
                             .buttonStyle(.plain)
@@ -333,11 +333,11 @@ struct PrismWorkspacePopover: View {
                             VStack(alignment: .leading, spacing: 0.5) {
                                 Text(project.name)
                                     .font(metrics.font(12, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.92))
+                                    .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                                     .lineLimit(1)
                                 Text(PrismWorkspaceStore.shortDisplayPath(project.path))
                                     .font(metrics.font(11, design: .monospaced))
-                                    .foregroundStyle(.white.opacity(0.42))
+                                    .foregroundStyle(MiniBoxTheme.Obsidian.faint)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                             }
@@ -352,9 +352,9 @@ struct PrismWorkspacePopover: View {
                     } label: {
                         Image(systemName: "plus.bubble")
                             .font(.system(size: metrics.icon(10), weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.70))
+                            .foregroundStyle(MiniBoxTheme.Obsidian.muted)
                             .frame(width: 22, height: 22)
-                            .background(RoundedRectangle(cornerRadius: metrics.corner(5), style: .continuous).fill(Color.white.opacity(0.07)))
+                            .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.small), style: .continuous).fill(MiniBoxTheme.Obsidian.pressed))
                     }
                     .buttonStyle(.plain)
                     .miniBoxIconLabel(name: "Abrir uma nova conversa em \(project.name)")
@@ -364,7 +364,7 @@ struct PrismWorkspacePopover: View {
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: metrics.icon(11), weight: .bold))
-                            .foregroundStyle(.white.opacity(0.45))
+                            .foregroundStyle(MiniBoxTheme.Obsidian.faint)
                             .frame(width: metrics.controlHeight(18), height: metrics.controlHeight(18))
                     }
                     .buttonStyle(.plain)
@@ -373,8 +373,8 @@ struct PrismWorkspacePopover: View {
                 .padding(.horizontal, metrics.space(6))
                 .padding(.vertical, metrics.space(4))
                 .background(
-                    RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous)
-                        .fill(isCurrent ? MiniBoxTheme.signalGreen.opacity(0.11) : Color.white.opacity(0.04))
+                    RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.small), style: .continuous)
+                        .fill(isCurrent ? MiniBoxTheme.signalGreen.opacity(0.11) : MiniBoxTheme.Obsidian.hover)
                 )
             }
         }
@@ -391,15 +391,15 @@ struct PrismWorkspacePopover: View {
                     HStack(spacing: metrics.space(6)) {
                         Image(systemName: isCurrent ? "checkmark.circle.fill" : "clock")
                             .font(.system(size: metrics.icon(12), weight: .medium))
-                            .foregroundStyle(isCurrent ? MiniBoxTheme.signalGreen : .white.opacity(0.46))
+                            .foregroundStyle(isCurrent ? MiniBoxTheme.signalGreen : MiniBoxTheme.Obsidian.faint)
                             .frame(width: metrics.icon(13))
                         Text(name.isEmpty ? "/" : name)
                             .font(metrics.font(12, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.88))
+                            .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                             .lineLimit(1)
                         Text(PrismWorkspaceStore.shortDisplayPath(path))
                             .font(metrics.font(11, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.40))
+                            .foregroundStyle(MiniBoxTheme.Obsidian.faint)
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Spacer(minLength: 4)
@@ -408,8 +408,8 @@ struct PrismWorkspacePopover: View {
                     .padding(.vertical, metrics.space(3.5))
                     .contentShape(Rectangle())
                     .background(
-                        RoundedRectangle(cornerRadius: metrics.corner(5), style: .continuous)
-                            .fill(isCurrent ? MiniBoxTheme.signalGreen.opacity(0.09) : Color.white.opacity(0.03))
+                        RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.small), style: .continuous)
+                            .fill(isCurrent ? MiniBoxTheme.signalGreen.opacity(0.09) : MiniBoxTheme.Obsidian.hover)
                     )
                 }
                 .buttonStyle(.plain)

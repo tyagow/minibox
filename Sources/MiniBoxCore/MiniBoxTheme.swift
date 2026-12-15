@@ -561,7 +561,9 @@ public extension MiniBoxTheme {
         public static let selectedSRGB = SRGB(r: 0.065, g: 0.09, b: 0.14)
         public static let selectedOpacity = 0.92
         public static let selected = selectedSRGB.color.opacity(selectedOpacity)
-        public static let column = cardSRGB.color.opacity(0.85)
+        /// The Chat's conversation list and rail: the card navy, a little more see-through than a card.
+        public static let columnOpacity = 0.85
+        public static let column = cardSRGB.color.opacity(columnOpacity)
         public static let columnLine = Color.white.opacity(0.11)
         public static let hairline = Color.white.opacity(0.06)
         public static var cardRim: LinearGradient {

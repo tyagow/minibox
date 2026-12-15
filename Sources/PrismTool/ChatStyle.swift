@@ -17,22 +17,96 @@ enum ChatStyle {
 
     static let void = voidSRGB.color
     static let canvas = MiniBoxTheme.Obsidian.canvas
-    static let panel = Color(red: 14 / 255, green: 17 / 255, blue: 23 / 255)
+    static let panel = MiniBoxTheme.Obsidian.glass
     /// The conversation list and the rail: a solid panel alone, a frosted column on the main window's glass.
     static let column = MiniBoxGlassAwareFill(solid: panel, glass: MiniBoxTheme.GlassShell.column)
-    static let columnLine = MiniBoxGlassAwareFill(solid: Color.white.opacity(0.07), glass: MiniBoxTheme.GlassShell.columnLine)
+    static let columnLine = MiniBoxGlassAwareFill(solid: MiniBoxTheme.Obsidian.line, glass: MiniBoxTheme.GlassShell.columnLine)
     /// The composer: a solid elevated card alone, a floating capsule of lighter glass on the main window.
     static let elevated = MiniBoxGlassAwareFill(solid: elevatedSRGB.color, glass: MiniBoxTheme.GlassShell.composer)
     static let raised = raisedSRGB.color
     /// A raised control inside the composer: solid alone, a lighter glass pill on the main window's glass.
     static let raisedOnGlass = MiniBoxGlassAwareFill(solid: raisedSRGB.color, glass: MiniBoxTheme.GlassShell.selected)
-    static let control = Color(red: 0.102, green: 0.118, blue: 0.157)
+    static let control = MiniBoxTheme.Obsidian.raised
     static let hairline = MiniBoxTheme.Obsidian.line
     static let hover = MiniBoxTheme.Obsidian.hover
     static let specularTop = Color.white.opacity(0.09)
     static let specularBottom = Color.white.opacity(0.03)
     /// Dark text on bright accents (#071013): >9:1 on violet, amber, coral, and mint.
     static let ink = MiniBoxTheme.Obsidian.darkInk
+
+    /// The conversation list, the rail and the drawer: one rounded glass column with the same rows in each.
+    /// Every number is a token, so the list, the rail and the drawer cannot drift apart (docs/DESIGN_SYSTEM.md §6.1).
+    enum Sidebar {
+        /// The column: a floating panel, never a square strip against the window edge.
+        static let radius = MiniBoxTheme.Radius.panel
+        /// A two-line row (title and detail).
+        static let rowRadius = MiniBoxTheme.Radius.card
+        /// Height of a two-line row at 1.0×: two lines of text and a 4 pt margin above and below.
+        static let rowHeight: CGFloat = 44
+        /// Space between the column and the window edges.
+        static let margin = MiniBoxTheme.Space.s3
+        /// Space between the column edge and a row, a field or a tool.
+        static let inset = MiniBoxTheme.Space.s2
+        /// Space between a row edge and its text. Column inset + text inset = 20 pt, the same for rows, headers and the field.
+        static let textInset = MiniBoxTheme.Space.s3
+        /// Row title, row detail and group header.
+        static let title = MiniBoxTheme.Obsidian.ink
+        static let detail = MiniBoxTheme.Obsidian.muted
+        static let header = MiniBoxTheme.Obsidian.faint
+        /// The selected row: an accent wash of 20% (docs/DESIGN_SYSTEM.md §6, Row).
+        static let selectedOpacity = 0.2
+        /// The same values as sRGB, for the contrast tests.
+        static let inks: [(name: String, color: MiniBoxTheme.SRGB)] = [
+            ("title", MiniBoxTheme.Obsidian.RGB.ink), ("detail", MiniBoxTheme.Obsidian.RGB.muted), ("header", MiniBoxTheme.Obsidian.RGB.faint)
+        ]
+    }
+}
+
+/// Popover glass for a panel that floats over the conversation (the drawer, the model switcher). The opaque floor
+/// under the 96% glass keeps answer text from ghosting through the panel's rows.
+struct ChatFloatingGlass: View {
+    var body: some View {
+        ZStack {
+            MiniBoxTheme.VetoGlass.popoverStops[1].color
+            MiniBoxGlassBackdrop(.popover, blurs: false)
+        }
+    }
+}
+
+/// The surface of the list, the rail and the drawer: the frosted column in a rounded panel with the card rim.
+/// `floats` is the drawer over the conversation: it takes the floating glass, so no text mixes under it.
+struct ChatSidebarSurface: ViewModifier {
+    @Environment(\.miniboxScale) private var metrics
+    var floats = false
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(ChatStyle.Sidebar.radius), style: .continuous)
+        content
+            .background {
+                if floats {
+                    ChatFloatingGlass()
+                } else {
+                    Rectangle().fill(ChatStyle.column)
+                }
+            }
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 0.75).allowsHitTesting(false))
+    }
+}
+
+extension View {
+    func chatSidebarSurface(floats: Bool = false) -> some View { modifier(ChatSidebarSurface(floats: floats)) }
+}
+
+/// Pressed feedback for plain icon and row buttons: a short dip in opacity, no movement under Reduce Motion.
+struct ChatPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.72 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
+            .animation(reduceMotion ? nil : MiniBoxTheme.Motion.pop, value: configuration.isPressed)
+    }
 }
 
 /// A single visible, tooltipped control inside the composer action bar or message action row.
@@ -83,8 +157,8 @@ struct ChatGhostActionBar: View {
             }
         }
         .fixedSize()
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovered)
-        .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.78), value: groups.joined().filter(\.isOn).map(\.id))
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.fade, value: hovered)
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.pop, value: groups.joined().filter(\.isOn).map(\.id))
     }
 
     private func button(_ item: ChatActionItem, groupIndex: Int) -> some View {
@@ -117,9 +191,9 @@ struct ChatGhostActionBar: View {
                         shape.fill(ChatStyle.hover)
                     }
                 }
-                .contentShape(Rectangle())
+                .contentShape(shape)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ChatPressStyle())
         .disabled(item.isDisabled)
         .opacity(item.isDisabled ? 0.38 : 1)
         .miniBoxIconLabel(name: item.helpText, shortcut: item.hint)
@@ -182,9 +256,10 @@ struct ChatPrimaryButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(metrics.font(.callout).weight(.semibold)).foregroundStyle(ChatStyle.ink).lineLimit(1)
-            .padding(.horizontal, metrics.space(13)).frame(minHeight: metrics.controlHeight(30))
-            .background(prismAccent.opacity(configuration.isPressed ? 0.8 : 1), in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control)))
-            .contentShape(Rectangle())
+            .padding(.horizontal, metrics.space(12)).frame(minHeight: metrics.controlHeight(30))
+            .background(prismAccent.opacity(configuration.isPressed ? 0.8 : 1),
+                        in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous))
     }
 }
 
@@ -193,13 +268,13 @@ struct ChatActionButton: ButtonStyle {
     var role = MiniBoxTheme.ActionRole.secondary
     func makeBody(configuration: Configuration) -> some View {
         let token = MiniBoxTheme.actionToken(for: role)
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control))
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
         configuration.label
             .font(metrics.font(.callout).weight(.semibold)).foregroundStyle(token.foregroundColor).lineLimit(1)
             .padding(.horizontal, metrics.space(12)).frame(minHeight: metrics.controlHeight(30))
             .background(token.backgroundColor.opacity(configuration.isPressed ? 0.75 : 1), in: shape)
             .overlay(shape.strokeBorder(token.borderColor))
-            .contentShape(Rectangle())
+            .contentShape(shape)
     }
 }
 
@@ -231,26 +306,26 @@ struct ChatIconButton: View {
         let side = metrics.controlHeight(30)
         let shape = RoundedRectangle(cornerRadius: side * 0.32, style: .continuous)
         Button(action: action) {
-            HStack(spacing: metrics.space(5)) {
+            HStack(spacing: metrics.space(4)) {
                 Image(systemName: symbol).font(.system(size: metrics.icon(13) * min(1.2, metrics.text), weight: .semibold))
                     .symbolEffect(.bounce, value: bounces)
                     .scaleEffect(isHovering && !reduceMotion ? 1.14 : 1)
                 if let title { Text(title).font(metrics.font(.callout).weight(.semibold)) }
             }
-            .foregroundStyle(isOn || isHovering ? color : .white.opacity(0.78))
-            .padding(.horizontal, title == nil ? 0 : metrics.space(10))
+            .foregroundStyle(isOn || isHovering ? color : MiniBoxTheme.Obsidian.muted)
+            .padding(.horizontal, title == nil ? 0 : metrics.space(12))
             .frame(minWidth: side, minHeight: side)
-            .background(isOn ? color.opacity(0.17) : .white.opacity(isHovering ? 0.1 : title == nil ? 0 : 0.07), in: shape)
-            .contentShape(Rectangle())
+            .background(isOn ? color.opacity(0.17) : isHovering ? MiniBoxTheme.Obsidian.lineStrong : title == nil ? .clear : MiniBoxTheme.Obsidian.pressed, in: shape)
+            .contentShape(shape)
         }
-        .buttonStyle(.plain).fixedSize()
+        .buttonStyle(ChatPressStyle()).fixedSize()
         .miniBoxIconLabel(name: help, shortcut: shortcut, side: .bottom)
         .accessibilityAddTraits(isOn ? .isSelected : [])
         .onHover { inside in
             isHovering = inside
             if inside, !reduceMotion { bounces += 1 }
         }
-        .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.68), value: isHovering)
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.pop, value: isHovering)
     }
 }
 

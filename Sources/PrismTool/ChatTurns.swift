@@ -12,7 +12,7 @@ struct PrismThinkingDrawer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: metrics.space(8)) {
             Button { expanded.toggle() } label: {
-                HStack(spacing: 7) {
+                HStack(spacing: metrics.space(8)) {
                     if active {
                         TimelineView(.periodic(from: .now, by: 0.1)) { time in
                             Circle().fill(prismAccent).frame(width: 7, height: 7)
@@ -25,10 +25,13 @@ struct PrismThinkingDrawer: View {
                     }
                     Image(systemName: expanded ? "chevron.up" : "chevron.down").imageScale(.small)
                 }
-                .font(metrics.font(11, weight: .medium)).monospacedDigit()
-                .foregroundStyle(.white.opacity(0.69))
-                .padding(.horizontal, metrics.space(10)).padding(.vertical, metrics.space(5))
-                .background(.white.opacity(0.055), in: Capsule())
+                .font(metrics.font(.caption).weight(.medium)).monospacedDigit()
+                .foregroundStyle(MiniBoxTheme.Obsidian.muted)
+                .padding(.horizontal, metrics.space(12)).padding(.vertical, metrics.space(4))
+                .frame(minHeight: metrics.controlHeight(24))
+                .background(ChatStyle.hover, in: Capsule())
+                .overlay(Capsule().strokeBorder(MiniBoxTheme.GlassShell.hairline))
+                .contentShape(Capsule())
             }.buttonStyle(.plain)
             if expanded {
                 ScrollView {
@@ -38,7 +41,7 @@ struct PrismThinkingDrawer: View {
                 .defaultScrollAnchor(.bottom)
                 .frame(maxHeight: metrics.space(160))
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, 12).overlay(alignment: .leading) { Rectangle().fill(prismAccent.opacity(0.5)).frame(width: 2) }
+                .padding(.leading, metrics.space(12)).overlay(alignment: .leading) { Capsule().fill(prismAccent.opacity(0.5)).frame(width: 2) }
             }
         }
         .onChange(of: active) { if !active { expanded = false } }
@@ -95,19 +98,26 @@ extension ChatView {
                 Text(sourceLabel).font(metrics.font(.caption)).foregroundStyle(MiniBoxTheme.Obsidian.muted)
                 if let data = session.ingested.imagePNGData, let image = NSImage(data: data) {
                     Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
-                        .frame(maxHeight: metrics.space(130)).clipShape(RoundedRectangle(cornerRadius: metrics.corner(7)))
+                        .frame(maxHeight: metrics.space(130))
+                        .clipShape(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous))
                 }
                 if session.hasOriginalSourceText {
-                    Text(verbatim: session.ingested.text).font(metrics.font(.callout)).foregroundStyle(.white.opacity(0.8))
+                    Text(verbatim: session.ingested.text).font(metrics.font(.callout)).foregroundStyle(MiniBoxTheme.Obsidian.ink)
                         .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .frame(maxWidth: readingWidth, alignment: .leading)
-            .padding(.horizontal, metrics.space(22)).padding(.vertical, metrics.space(12))
+            .padding(.horizontal, metrics.space(16)).padding(.vertical, metrics.space(12))
             .frame(maxWidth: .infinity)
         }
         .frame(maxHeight: metrics.space(170))
-        .background(isGlassShell ? MiniBoxTheme.GlassShell.card : Color.black.opacity(0.24))
+        .fixedSize(horizontal: false, vertical: true)
+        // A rounded card like every other surface on the glass, never a full-width band.
+        .background(MiniBoxGlassAwareFill(solid: ChatStyle.control, glass: MiniBoxTheme.GlassShell.card),
+                    in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
+            .strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 0.75))
+        .padding(.horizontal, metrics.space(16)).padding(.bottom, metrics.space(8))
     }
 
     // MARK: - Conversation
@@ -119,7 +129,7 @@ extension ChatView {
                 welcome
             } else {
                 VStack(spacing: metrics.space(12)) {
-                    Text("Pronto para ler: " + sourceLabel).foregroundStyle(.white.opacity(0.75))
+                    Text("Pronto para ler: " + sourceLabel).foregroundStyle(MiniBoxTheme.Obsidian.muted)
                     Button("Resumir") { session.run(tier: .quickSummary, includeVault: true) }.buttonStyle(ChatPrimaryButton())
                 }.font(metrics.font(.body)).miniBoxGlassTile(accent: prismAccent)
             }
@@ -134,7 +144,7 @@ extension ChatView {
                 }
                 .frame(maxWidth: readingWidth, alignment: .leading)
                 .frame(maxWidth: .infinity)
-                .padding(.horizontal, metrics.space(22))
+                .padding(.horizontal, metrics.space(24))
                 .padding(.vertical, metrics.space(20))
             }
         }
@@ -147,9 +157,9 @@ extension ChatView {
                 Image(systemName: session.isEphemeral ? "theatermasks.fill" : "bubble.left.fill")
                     .font(.system(size: metrics.icon(26) * metrics.text)).foregroundStyle(session.isEphemeral ? PrismChatMode.web.color : prismAccent)
                 Text(session.isEphemeral ? "Conversa anônima" : "O que você quer saber?")
-                    .font(metrics.font(22, weight: .semibold)).foregroundStyle(.white).multilineTextAlignment(.center).miniBoxGlassLabel()
+                    .font(metrics.font(22, weight: .semibold)).foregroundStyle(MiniBoxTheme.Obsidian.ink).multilineTextAlignment(.center).miniBoxGlassLabel()
             }
-            .padding(metrics.space(18))
+            .padding(metrics.space(16))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         } else { Color.clear }
     }
@@ -172,14 +182,18 @@ extension ChatView {
                                                   onStudio: { session.studioID = .init(turn: turn.id, index: $0, inPrompt: true) },
                                                   selectedIndex: selected?.turn == turn.id && selected?.inPrompt == true ? selected?.index : nil)
                         } else {
-                            Text(visiblePrompt).font(metrics.font(.body)).foregroundStyle(.white.opacity(0.94)).lineSpacing(3)
+                            Text(visiblePrompt).font(metrics.font(.body)).foregroundStyle(MiniBoxTheme.Obsidian.ink).lineSpacing(3)
                                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    .padding(.horizontal, metrics.space(14)).padding(.vertical, metrics.space(9))
+                    .padding(.horizontal, metrics.space(16)).padding(.vertical, metrics.space(8))
                     .background(isGlassShell ? MiniBoxTheme.GlassShell.selected : (session.isEphemeral ? PrismChatMode.web.color : prismAccent).opacity(0.15),
-                                in: RoundedRectangle(cornerRadius: metrics.corner(14)))
+                                in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
+                        .strokeBorder(MiniBoxTheme.GlassShell.hairline))
                 }
+                // Side by side, the question's first line sits on the answer's first line: the card's inset less the bubble's.
+                .padding(.top, sideBySideTurn ? metrics.space(MiniBoxTheme.GlassShell.inset) - metrics.space(8) : 0)
             }
 
             response(turn, isLatest: isLatest, plain: plain)
@@ -212,7 +226,7 @@ extension ChatView {
                         HStack(spacing: metrics.space(9)) {
                             ProgressView().controlSize(.small)
                             Text(isStreamingJSON(turn) ? "Separando o que importa…" : turn.status.isEmpty ? "Pensando…" : turn.status)
-                                .font(metrics.font(.callout)).foregroundStyle(.white.opacity(0.65))
+                                .font(metrics.font(.callout)).foregroundStyle(MiniBoxTheme.Obsidian.muted)
                         }
                     }
                 } else if !turn.isRunning, plain, let report = turn.deSlopReport {
@@ -285,11 +299,11 @@ extension ChatView {
 
     private func failure(_ message: String, _ turn: PrismConversationTurn) -> some View {
         let token = MiniBoxTheme.actionToken(for: .destructive)
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(14), style: .continuous)
-        return VStack(alignment: .leading, spacing: metrics.space(10)) {
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
+        return VStack(alignment: .leading, spacing: metrics.space(8)) {
             Label("Não consegui responder", systemImage: "exclamationmark.triangle.fill")
                 .font(metrics.font(.headline)).foregroundStyle(token.foregroundColor)
-            Text(message).font(metrics.font(.body)).foregroundStyle(.white.opacity(0.88)).lineSpacing(3)
+            Text(message).font(metrics.font(.body)).foregroundStyle(MiniBoxTheme.Obsidian.ink).lineSpacing(3)
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: metrics.space(8)) {
                 Button { session.retryTurn(turn) } label: { Label("Tentar de novo", systemImage: "arrow.clockwise") }
@@ -303,7 +317,7 @@ extension ChatView {
 
     func retryButton(_ title: String, _ turn: PrismConversationTurn) -> some View {
         Button { session.retryTurn(turn) } label: { Label(title, systemImage: "arrow.clockwise") }
-            .buttonStyle(.plain).font(metrics.font(.callout).weight(.semibold)).foregroundStyle(.white.opacity(0.85))
+            .buttonStyle(ChatPressStyle()).font(metrics.font(.callout).weight(.semibold)).foregroundStyle(MiniBoxTheme.Obsidian.ink)
             .disabled(session.isRunning)
     }
 
@@ -314,22 +328,22 @@ extension ChatView {
                 let isLive = index == turn.steps.count - 1 && turn.markdown.isEmpty && turn.thinkingText.isEmpty
                 Label(step, systemImage: step.hasPrefix("Lendo") ? "doc.text.magnifyingglass" : "globe.americas.fill")
                     .symbolEffect(.pulse, isActive: isLive && !reduceMotion)
-                    .foregroundStyle(isLive ? PrismChatMode.web.color : .white.opacity(0.55))
+                    .foregroundStyle(isLive ? PrismChatMode.web.color : MiniBoxTheme.Obsidian.muted)
                     .transition(.move(edge: .leading).combined(with: .opacity))
             }
         }
         .font(metrics.font(.callout)).lineLimit(1)
-        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8), value: turn.steps.count)
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.settle, value: turn.steps.count)
     }
 
     func sources(_ sources: [PrismWebSource]) -> some View {
         var seen = Set<String>()
         let sites = sources.filter { seen.insert($0.domain).inserted }
-        return FlowWrapRow(spacing: metrics.space(10)) {
+        return FlowWrapRow(spacing: metrics.space(8)) {
             Text("Fontes").foregroundStyle(MiniBoxTheme.Obsidian.muted)
             ForEach(sites) { source in
                 Button(source.domain) { if let url = URL(string: source.url) { NSWorkspace.shared.open(url) } }
-                    .buttonStyle(.plain).underline().foregroundStyle(.white.opacity(0.8)).help(source.title + "\n" + source.url)
+                    .buttonStyle(ChatPressStyle()).underline().foregroundStyle(MiniBoxTheme.Obsidian.ink).help(source.title + "\n" + source.url)
             }
         }.font(metrics.font(.caption))
     }
@@ -415,7 +429,7 @@ extension ChatView {
                     followUps(restingColor: restingColor).padding(.leading, metrics.space(6))
                 }
             }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHovered)
+            .animation(reduceMotion ? nil : MiniBoxTheme.Motion.fade, value: isHovered)
             if isLatest, turn.fallbackNotice == nil, let timing = turn.metrics ?? turn.speedLabel {
                 Text(timing).font(metrics.font(.caption)).foregroundStyle(MiniBoxTheme.Obsidian.faint).lineLimit(1)
             }
@@ -459,7 +473,7 @@ private struct ChatFollowUpMenuButton: View {
     @State private var isHovering = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
         Menu {
             ForEach(items) { item in Button(item.title) { onSelect(item) } }
         } label: {
@@ -469,7 +483,7 @@ private struct ChatFollowUpMenuButton: View {
                 .padding(.horizontal, metrics.space(8))
                 .frame(minHeight: metrics.controlHeight(28))
                 .background(isHovering ? ChatStyle.hover : .clear, in: shape)
-                .contentShape(Rectangle())
+                .contentShape(shape)
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
@@ -485,7 +499,7 @@ private struct ChatFollowUpMenuButton: View {
 }
 
 struct FlowWrapRow: Layout {
-    var spacing: CGFloat = 7
+    var spacing: CGFloat = MiniBoxTheme.Space.s2
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let maxWidth = proposal.width ?? 520
