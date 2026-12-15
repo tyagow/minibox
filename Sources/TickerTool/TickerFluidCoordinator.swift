@@ -66,7 +66,7 @@ final class TickerFluidCoordinator {
         if userInitiated && !anchorOnPointerScreen {
             origin = CGPoint(x: (visible.midX - size.width / 2).rounded(), y: (visible.maxY - size.height - 14).rounded())
         } else if let saved = existingOrSavedAnchor?.origin,
-                  NSScreen.screens.contains(where: { $0.frame.contains(CGPoint(x: saved.x + size.width * 0.5, y: saved.y + size.height * 0.5)) }) {
+                  MiniBoxWindowPlacement.owner(of: CGRect(origin: saved, size: size), screens: MiniBoxWindowPlacement.screens) != nil {
             origin = saved
         } else {
             origin = CGPoint(x: (visible.midX - size.width / 2).rounded(), y: (visible.maxY - size.height - 14).rounded())
@@ -442,17 +442,9 @@ final class TickerFluidCoordinator {
 
     private func visibleFrame(anchoredTo rect: CGRect?) -> CGRect {
         guard NSApp != nil else { return CGRect(x: 0, y: 0, width: 1440, height: 900) }
-        if let rect {
-            let center = CGPoint(x: rect.midX, y: rect.midY)
-            if let match = NSScreen.screens.first(where: { $0.frame.contains(center) }) {
-                return match.visibleFrame
-            }
-            if let bestOverlap = NSScreen.screens
-                .map({ ($0, $0.frame.intersection(rect)) })
-                .filter({ !$0.1.isNull && !$0.1.isEmpty })
-                .max(by: { ($0.1.width * $0.1.height) < ($1.1.width * $1.1.height) })?.0 {
-                return bestOverlap.visibleFrame
-            }
+        // MiniBoxWindowPlacement: the monitor showing at least 40 % of it, else the pointer's monitor.
+        if let rect, let owner = MiniBoxWindowPlacement.owner(of: rect, screens: MiniBoxWindowPlacement.screens) {
+            return owner
         }
         return activeVisibleFrame()
     }

@@ -199,10 +199,13 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
 
     private func showWindow(_ id: String, title: String, size: NSSize, view: AnyView) {
         let window = otherWindows[id] ?? {
-            let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: MiniBoxWindowPolicy.style.subtracting(.fullSizeContentView),
-                                  backing: .buffered, defer: false)
+            // Centered on the pointer's monitor. A saved place then goes through MiniBoxWindowPlacement in install(_:).
+            let home = MiniBoxWindowPlacement.pointerScreen ?? MiniBoxWindowPlacement.screens.first
+                ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            let window = MiniBoxPlacedWindow(contentRect: MiniBoxWindowPlacement.centered(size, in: home),
+                                             styleMask: MiniBoxWindowPolicy.style.subtracting(.fullSizeContentView),
+                                             backing: .buffered, defer: false)
             window.title = title
-            window.center()
             MiniBoxWindowShellHost.prepare(window)
             let host = NSHostingView(rootView: view.miniBoxWindowShell(.system))
             host.sizingOptions = []

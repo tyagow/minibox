@@ -417,8 +417,8 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     private func frame(for presentation: TickerHUDPresentation) -> NSRect {
         let anchor = hudPanel?.frame ?? savedFrame
         let visible: NSRect = {
-            if let anchor, NSApp != nil, let matched = dominantScreen(for: anchor) {
-                return matched.visibleFrame
+            if let anchor, NSApp != nil, let home = MiniBoxWindowPlacement.homeOnScreens(for: anchor) {
+                return home
             }
             return visibleFrame
         }()
@@ -786,31 +786,13 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         TickerSurfaceGeometry.clampFrame(frame, minSize: Self.minimumSize(config.displayScale.metrics), maxSize: Self.maxSize, in: visible)
     }
 
-    private func dominantScreen(for frame: NSRect) -> NSScreen? {
-        guard NSApp != nil else { return nil }
-        let screens = NSScreen.screens
-        guard !screens.isEmpty else { return nil }
-        let center = NSPoint(x: frame.midX, y: frame.midY)
-        if let containing = screens.first(where: { $0.frame.contains(center) }) {
-            return containing
-        }
-        return screens.max { lhs, rhs in
-            let la = lhs.frame.intersection(frame)
-            let ra = rhs.frame.intersection(frame)
-            let lArea = (la.isNull || la.isEmpty) ? 0 : la.width * la.height
-            let rArea = (ra.isNull || ra.isEmpty) ? 0 : ra.width * ra.height
-            if lArea != rArea { return lArea < rArea }
-            let ld = hypot(lhs.frame.midX - frame.midX, lhs.frame.midY - frame.midY)
-            let rd = hypot(rhs.frame.midX - frame.midX, rhs.frame.midY - frame.midY)
-            return ld > rd
-        }
-    }
-
+    /// The shared rule (MiniBoxWindowPlacement): whole on the monitor that shows at least 40 % of it, else centered on
+    /// the pointer's monitor. A place on an unplugged monitor never comes back half off the screen.
     private func clamped(_ frame: NSRect) -> NSRect {
         guard NSApp != nil else { return clampFrame(frame, in: visibleFrame) }
-        let screen = dominantScreen(for: frame) ?? activeScreen()
-        guard let visible = screen?.visibleFrame else { return frame }
-        return clampFrame(frame, in: visible)
+        guard !MiniBoxWindowPlacement.screens.isEmpty else { return frame }
+        return MiniBoxWindowPlacement.fitOnScreens(frame, minimum: Self.minimumSize(config.displayScale.metrics),
+                                                   maximum: Self.maxSize, margin: 8)
     }
 
     public func resetFloatingPosition() {
@@ -1125,6 +1107,11 @@ private final class TickerQuickPostPanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    /// AppKit may not split this titled panel across monitors stacked one above the other (MiniBoxWindowPlacement).
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        MiniBoxWindowPlacement.constrain(frameRect, in: self) { super.constrainFrameRect(frameRect, to: screen) }
+    }
 
     override func cancelOperation(_ sender: Any?) {
         onEscape?()

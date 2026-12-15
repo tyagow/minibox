@@ -182,9 +182,9 @@ struct DesignSystemShellGuardTests {
         return files
     }()
 
-    /// Window and panel subclasses, so `PinnedPanel(` counts like `NSPanel(`.
+    /// Window and panel subclasses, so `PinnedPanel(` counts like `NSPanel(`. `MiniBoxPlacedWindow` is a window base too.
     static let windowSubclasses: [String] = {
-        let declaration = regex(#"\bclass\s+(\w+)\s*:\s*(?:NSPanel|NSWindow)\b"#)
+        let declaration = regex(#"\bclass\s+(\w+)\s*:\s*(?:NSPanel|NSWindow|MiniBoxPlacedWindow)\b"#)
         var names: Set<String> = []
         for line in sources.values.joined() {
             let range = NSRange(line.startIndex..., in: line)
