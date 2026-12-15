@@ -191,12 +191,19 @@ extension SettingsContext {
                 if let failure = agents.failure { note("agents-wake", .init(kind: .off, text: "Não deu certo. \(failure)")) }
                 touch()
             }])
-        return [receive, wake] + wakeFolderEntries(here) + MiniBoxAgentTarget.agents.map { agentEntry($0, here) } + sessionEntries + computerAccessEntries + [
-            .init(id: "agents-note", pane: .agents, group: "O que todas as IAs devem saber", title: "Recado fixo",
-                  words: "instruções preset regras idioma estilo studio prompt", isWide: true,
-                  state: .plain("Vai junto com as instruções de cada IA conectada."),
-                  controls: [.note(ticker.agentInstructions.customNotes) { [ticker] in ticker.agentInstructions.customNotes = $0 }])
-        ]
+        let fixedNote = SettingEntry(
+            id: "agents-note", pane: .agents, group: "O que todas as IAs devem saber", title: "Recado fixo",
+            words: "instruções preset regras idioma estilo studio prompt", isWide: true,
+            state: .plain("Vai junto com as instruções de cada IA conectada."),
+            controls: [.note(ticker.agentInstructions.customNotes) { [ticker] in ticker.agentInstructions.customNotes = $0 }])
+        // Appended step by step: one long `+` chain of arrays and closures is too slow for Swift 6.1 to type-check.
+        var entries: [SettingEntry] = [receive, wake]
+        entries.append(contentsOf: wakeFolderEntries(here))
+        entries.append(contentsOf: MiniBoxAgentTarget.agents.map { (agent: MiniBoxAgentTarget) -> SettingEntry in agentEntry(agent, here) })
+        entries.append(contentsOf: sessionEntries)
+        entries.append(contentsOf: computerAccessEntries)
+        entries.append(fixedNote)
+        return entries
     }
 
     /// Names every file the switch writes, on and off, so nothing changes on this Mac unseen.

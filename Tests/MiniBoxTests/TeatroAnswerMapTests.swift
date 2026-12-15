@@ -199,7 +199,9 @@ struct TeatroAnswerMapTests {
         let place: (TickerItem) -> TickerPlacement = { $0.hasPendingInteraction ? .needsYou : .goodToKnow }
         let entries = TickerTheaterMap.entries(items, current: report.id, waiting: [], placement: place, title: \.text)
         #expect(entries.first?.id == ask.id && entries.first?.group == .needsYou)
-        #expect(entries.map(\.group) == entries.map(\.group).sorted { $0.rawValue < $1.rawValue })
+        let groups: [TickerTheaterMapEntry.Group] = entries.map { (entry: TickerTheaterMapEntry) -> TickerTheaterMapEntry.Group in entry.group }
+        let sortedGroups: [TickerTheaterMapEntry.Group] = groups.sorted { (a: TickerTheaterMapEntry.Group, b: TickerTheaterMapEntry.Group) -> Bool in a.rawValue < b.rawValue }
+        #expect(groups == sortedGroups)
         #expect(entries.first { $0.id == ask.id }?.status == .needsAnswer)
         #expect(entries.first { $0.id == report.id }?.status == .report)
         #expect(entries.first { $0.id == answered.id }?.status == .answered)

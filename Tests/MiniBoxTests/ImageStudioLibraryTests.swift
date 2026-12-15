@@ -683,7 +683,8 @@ struct ImageStudioSidebarLogicTests {
         let items = (0..<60).map { index in item("Foto \(index)", daysAgo: Double(index / 20) + 0.001 * Double(index), now: now) }
         let sections = ImageStudioLibrary.sections(items, now: now, calendar: calendar)
         #expect(sections.count == 3)
-        #expect(sections.map(\.items.count).reduce(0, +) == 60)
+        let total: Int = sections.reduce(0) { (sum: Int, section) -> Int in sum + section.items.count }
+        #expect(total == 60)
         #expect(sections[0].title == "Hoje")
         #expect(sections[1].title == "Ontem")
         #expect(!sections[2].title.isEmpty && sections[2].title != "Hoje" && sections[2].title != "Ontem")
