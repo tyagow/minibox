@@ -1710,7 +1710,7 @@ public final class TickerMCPHandler {
                     return AsyncNativeToolOutcome(result: [:], unauthorized: true)
                 }
                 var payload = waitPayload(outcome)
-                if outcome.status.isOpen { addListener(to: &payload, principal: principal) }
+                if outcome.status.isOpen && !outcome.superseded { addListener(to: &payload, principal: principal) }
                 let advisories = postAdvisories(arguments, principal: principal, item: store.item(interactionID: created.interactionID),
                                                 replay: created.idempotentReplay)
                 payload.merge(advisories) { _, new in new }
@@ -2325,6 +2325,7 @@ public final class TickerMCPHandler {
 
     private func waitPayload(_ outcome: TickerWaitOutcome) -> [String: Any] {
         var result = outcome.toDictionary()
+        if outcome.superseded { return result }
         guard !outcome.forbidden, !outcome.notFound, let itemID = outcome.itemID else {
             result["next"] = NSNull()
             result["guidance"] = "Check the interaction ID and authenticated principal."
@@ -3559,6 +3560,7 @@ public final class TickerMCPHandler {
         let activeConfig = self.config
         let principalID = principal.id
         let isScopedPrincipal = !principal.isLegacyToken && principal.id != "local"
+        let sessionDigest = activePrincipalStore.sessionDigest(principalID)
         let expectedLegacyToken: String? = (principal.isLegacyToken && principal.id == "legacy")
             ? activeConfig.authToken.trimmingCharacters(in: .whitespacesAndNewlines)
             : nil
@@ -3603,6 +3605,10 @@ public final class TickerMCPHandler {
         }
 
         return .sse(onFrameDelivered: onFrameDelivered) { sendFrame, closeStream in
+            guard activePrincipalStore.sessionDigest(principalID) == sessionDigest else {
+                closeStream()
+                return {}
+            }
             // Re-verify principal validity synchronously on MainActor right before subscribing
             // so a revocation racing with the SSE header send cannot register an orphaned stream.
             if isScopedPrincipal && !activePrincipalStore.isPrincipalActive(id: principalID) {
@@ -3774,9 +3780,9 @@ public final class TickerMCPHandler {
         let channel = json["channel"] as? String
         let url = json["url"] as? String
         let pinned = json["pinned"] as? Bool
-        let isRead = json["read"] as? Bool
+        let isRead = text != nil || details != nil || hasFullContentField ? false : json["read"] as? Bool
 
-        guard let updated = store.updateItem(
+        guard var updated = store.updateItem(
             id: uuid,
             text: text,
             details: details,
@@ -3809,7 +3815,15 @@ public final class TickerMCPHandler {
             }
             broker.noteHeartbeat(principalID: principal.id)
         }
-        if existing?.fullContent != updated.fullContent || existing?.text != updated.text { reader.read(updated) }
+        let changed = existing?.fullContent != updated.fullContent || existing?.text != updated.text || existing?.details != updated.details
+        if changed, let state = updated.interaction, state.toSessionID != nil, state.effectiveStatus.isOpen {
+            guard let revised = store.updateInteraction(interactionID: state.interactionID, { $0.beginQuestion(at: Date()) }) else {
+                return .json(["error": "Cannot persist question revision."], statusCode: 500, statusText: "Internal Server Error")
+            }
+            updated = revised
+            broker.routeQuestion(updated, store: store)
+        }
+        if changed { reader.read(updated) }
 
         return .json(guided([
             "ok": true, "updated": true,

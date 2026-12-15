@@ -157,6 +157,26 @@ struct TickerResponseInboxStore {
                 entry.decisionAnswers = response.decisionAnswers
                 changed = true
             }
+            // Transport writes the inbox first. Restore the board only for this exact revision.
+            if (entry.deliveredAt != nil && state.deliveredToAgentAt == nil) ||
+                (entry.acknowledgedAt != nil && !state.hasReceipt) || (entry.redeliveryCount ?? 0) > state.redeliveryCount {
+                board.updateInteraction(interactionID: state.interactionID) { current in
+                    guard current.response?.id == entry.responseID else { return }
+                    current.deliveredToAgentAt = current.deliveredToAgentAt ?? entry.deliveredAt
+                    current.deliveredVia = current.deliveredVia ?? entry.deliveredVia
+                    current.redeliveryCount = max(current.redeliveryCount, entry.redeliveryCount ?? 0)
+                    if !current.hasReceipt, let date = entry.acknowledgedAt {
+                        current.agentReceipt = .init(phase: TickerAgentReceiptPhase.normalized(from: entry.terminalPhase) ?? .received,
+                                                     declaredByAgent: true, detail: entry.terminalDetail, updatedAt: entry.terminalAt ?? date)
+                        current.nextRecoveryAt = nil
+                    }
+                }
+            }
+            if entry.deliveredAt == nil, let delivered = state.deliveredToAgentAt {
+                entry.deliveredAt = delivered
+                entry.deliveredVia = state.deliveredVia
+                changed = true
+            }
             if state.hasReceipt, let receipt = state.agentReceipt,
                (entry.terminalPhase ?? (entry.acknowledgedAt == nil ? nil : "received")) != receipt.phase.rawValue {
                 entry.acknowledge(phase: receipt.phase.rawValue, detail: receipt.detail, at: receipt.updatedAt)
@@ -233,7 +253,7 @@ struct TickerResponseInboxStore {
             entry.acknowledgedAt.map { max(0, $0.timeIntervalSince(entry.respondedAt)) * 1000 }
         }
         var result: [String: Any] = [
-            "pending_unacknowledged": entries.count - latencies.count,
+            "pending_unacknowledged": entries.filter(\.pending).count,
             "confirmed_receipts": latencies.count,
             "terminal_completions": entries.filter { $0.terminalPhase == "completed" }.count,
             "terminal_failures": entries.filter { $0.terminalPhase == "failed" }.count,

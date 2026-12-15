@@ -2282,6 +2282,7 @@ public struct TickerWaitOutcome: Equatable, Sendable {
     public let itemID: UUID?
     public let response: TickerUserResponse?
     public let timedOut: Bool
+    public var superseded = false
     public let notFound: Bool
     public let forbidden: Bool
 
@@ -2311,6 +2312,7 @@ public struct TickerWaitOutcome: Equatable, Sendable {
             "not_found": notFound,
             "forbidden": forbidden
         ]
+        if superseded { dict["superseded"] = true }
         if let itemID { dict["item_id"] = itemID.uuidString }
         if let response { dict["response"] = response.toDictionary() }
         return dict
@@ -2426,9 +2428,23 @@ public final class TickerResponseBroker {
             .sorted { $0.lastSeen > $1.lastSeen }
     }
 
+    private func supersedeWaits(for principalID: String) {
+        inboxWaits.removeValue(forKey: principalID)?.cancel()
+        guard principalID.hasPrefix("local:") else { return }
+        for (interaction, bucket) in waiters {
+            for (id, entry) in bucket where entry.principalID == principalID {
+                guard let old = removeWaiter(interactionID: interaction, waiterID: id) else { continue }
+                old.timeoutTask.cancel()
+                var result = TickerWaitOutcome(status: .pending, interactionID: interaction, itemID: nil)
+                result.superseded = true
+                old.continuation.resume(returning: result)
+            }
+        }
+    }
+
     /// Only the current timer may claim the next batch. A cancelled predecessor must return empty.
     func waitForInbox(principalID: String, until deadline: Date) async -> Bool {
-        inboxWaits.removeValue(forKey: principalID)?.cancel()
+        supersedeWaits(for: principalID)
         let delay = deadline.timeIntervalSinceNow
         guard delay > 0 else { return true }
         let timer = Task<Void, Never> { try? await Task.sleep(for: .seconds(delay)) }
@@ -3561,6 +3577,7 @@ public final class TickerResponseBroker {
                     return
                 }
 
+                if let principalID { supersedeWaits(for: principalID) }
                 let timeoutTask = Task { @MainActor [weak self] in
                     do {
                         try await Task.sleep(for: .milliseconds(sleepMs))
