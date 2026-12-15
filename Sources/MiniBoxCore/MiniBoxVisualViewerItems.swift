@@ -66,7 +66,25 @@ extension MiniBoxVisualZoomModel: MiniBoxViewerZoomControl {
 public final class MiniBoxViewerStepZoom: MiniBoxViewerZoomControl {
     public var level: CGFloat = 1
 
-    public init(level: CGFloat = 1) { self.level = MiniBoxVisualZoomMath.clamp(level) }
+    /// The level the content shows now. A page applies the level a moment after it changes and zooms itself on a
+    /// pinch: it reports every scale it applies with `contentApplied`, and that scale becomes the level. So the
+    /// percent is always the page's own zoom, rounded only for display (W16N).
+    @ObservationIgnored public private(set) var appliedLevel: CGFloat = 1
+
+    public init(level: CGFloat = 1) {
+        self.level = MiniBoxVisualZoomMath.clamp(level)
+        appliedLevel = self.level
+    }
+
+    /// The level the content still has to apply, nil when it shows it already.
+    public var pendingLevel: CGFloat? { level == appliedLevel ? nil : level }
+
+    /// The content applied `scale` (the viewer's level, or its own pinch). The level follows it exactly.
+    public func contentApplied(_ scale: CGFloat) {
+        let applied = MiniBoxVisualZoomMath.clamp(scale)
+        appliedLevel = applied
+        if level != applied { level = applied }
+    }
 
     public var percentLabel: String { "\(Int((level * 100).rounded()))%" }
     public var canZoomIn: Bool { level < MiniBoxVisualZoomMath.maxScale - 0.001 }
@@ -124,10 +142,15 @@ public struct MiniBoxViewerItem: Identifiable {
     public let badge: String
     public let pointer: Pointer
     public let actions: [MiniBoxViewerAction]
+    /// What "Perguntar sobre isto" sends to the conversation about this visual. Nil hides the button.
+    public let question: String?
+    /// The text source "Ver código" shows in place of the drawing (a diagram's Mermaid). Nil hides the toggle.
+    public let code: String?
     let makeZoom: @MainActor () -> any MiniBoxViewerZoomControl
     let content: @MainActor (any MiniBoxViewerZoomControl) -> AnyView
 
     public init(id: String, kind: Kind, title: String, badge: String, pointer: Pointer, actions: [MiniBoxViewerAction] = [],
+                question: String? = nil, code: String? = nil,
                 makeZoom: @escaping @MainActor () -> any MiniBoxViewerZoomControl,
                 content: @escaping @MainActor (any MiniBoxViewerZoomControl) -> AnyView) {
         self.id = id
@@ -136,6 +159,8 @@ public struct MiniBoxViewerItem: Identifiable {
         self.badge = badge
         self.pointer = pointer
         self.actions = actions
+        self.question = question
+        self.code = code
         self.makeZoom = makeZoom
         self.content = content
     }
@@ -143,7 +168,8 @@ public struct MiniBoxViewerItem: Identifiable {
     /// A picture: free zoom from 25% to 800% around the pointer, pan by drag or scroll, double click 100% / fit.
     /// 100% is one pixel of the picture on one pixel of a Retina screen; the fit grows a small picture to at most
     /// 2 points per pixel, so it never turns into a blur.
-    @MainActor public static func image(_ image: NSImage, id: String, title: String, accent: Color) -> MiniBoxViewerItem {
+    @MainActor public static func image(_ image: NSImage, id: String, title: String, accent: Color,
+                                        question: String? = nil) -> MiniBoxViewerItem {
         let pixels = pixelSize(of: image)
         let content = CGSize(width: max(1, pixels.width / 2), height: max(1, pixels.height / 2))
         return MiniBoxViewerItem(
@@ -153,6 +179,7 @@ public struct MiniBoxViewerItem: Identifiable {
                 NSPasteboard.general.writeObjects([image])
                 ToastHUD.shared.show(title: "Imagem copiada", symbolName: "photo", accent: accent)
             }],
+            question: question,
             makeZoom: {
                 let model = MiniBoxVisualZoomModel()
                 model.maxFitScale = 4
@@ -216,15 +243,23 @@ final class MiniBoxViewerSession {
     let items: [MiniBoxViewerItem]
     private(set) var index: Int
     private(set) var zoom: any MiniBoxViewerZoomControl
+    /// The conversation's ask, when the owner gave one: "Perguntar sobre isto" sends the item's question with it.
+    let ask: (@MainActor (String) -> Void)?
+    /// "Ver código": the item's source in place of the drawing. Each item opens on its drawing.
+    var showsCode = false
 
-    init(items: [MiniBoxViewerItem], index: Int) {
+    init(items: [MiniBoxViewerItem], index: Int, ask: (@MainActor (String) -> Void)? = nil) {
         self.items = items
+        self.ask = ask
         let start = items.indices.contains(index) ? index : 0
         self.index = start
         self.zoom = items.isEmpty ? MiniBoxViewerStepZoom() : items[start].makeZoom()
     }
 
     var item: MiniBoxViewerItem? { items.indices.contains(index) ? items[index] : nil }
+
+    /// The question "Perguntar sobre isto" sends about the item on screen, nil when there is no ask or no question.
+    var question: String? { ask == nil ? nil : item?.question }
 
     /// Shows another item at its own fit. False when there is none that way.
     @discardableResult
@@ -239,6 +274,7 @@ final class MiniBoxViewerSession {
         guard items.indices.contains(next), next != index else { return }
         index = next
         zoom = items[next].makeZoom()
+        showsCode = false
     }
 }
 
@@ -249,6 +285,8 @@ struct MiniBoxViewerPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let session: MiniBoxViewerSession
     let accent: Color
+    /// Sends the item's question to the conversation (the viewer closes, the Chat's field takes the keyboard).
+    var onAsk: (String) -> Void = { _ in }
     let onClose: () -> Void
 
     private let neutral = MiniBoxTheme.actionToken(for: .secondary)
@@ -260,7 +298,7 @@ struct MiniBoxViewerPage: View {
             bar
             Divider()
             if let item = session.item {
-                item.content(session.zoom)
+                content(item)
                     .id(item.id)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(MiniBoxTheme.Obsidian.canvas)
@@ -274,6 +312,14 @@ struct MiniBoxViewerPage: View {
         .foregroundStyle(neutral.foregroundColor)
         .buttonStyle(.plain)
         .animation(motion, value: session.index)
+    }
+
+    @ViewBuilder private func content(_ item: MiniBoxViewerItem) -> some View {
+        if session.showsCode, let code = item.code {
+            MiniBoxViewerCode(code: code)
+        } else {
+            item.content(session.zoom)
+        }
     }
 
     private var bar: some View {
@@ -296,15 +342,33 @@ struct MiniBoxViewerPage: View {
                 }
             }
             zoomControls(session.zoom)
-            if let item = session.item {
-                ForEach(item.actions) { action in tool(action.title, action.symbol, action: action.action) }
-            }
+            if let item = session.item { itemTools(item) }
             tool("Fechar", "xmark", shortcut: "Esc", action: onClose)
         }
         .font(scale.font(11.5, weight: .semibold))
         .padding(.horizontal, scale.space(10)).padding(.vertical, scale.space(8))
         .miniBoxWindowDragHandle()
     }
+
+    /// "Ver código" beside the copy of the code, the item's other actions, then "Perguntar sobre isto".
+    @ViewBuilder private func itemTools(_ item: MiniBoxViewerItem) -> some View {
+        if item.code != nil {
+            let shows = session.showsCode
+            tool(shows ? Self.hideCodeTitle : Self.showCodeTitle, Self.codeSymbol, active: shows) {
+                withAnimation(motion) { session.showsCode.toggle() }
+            }
+        }
+        ForEach(item.actions) { action in tool(action.title, action.symbol, action: action.action) }
+        if let question = session.question {
+            tool(Self.askTitle, Self.askSymbol) { onAsk(question) }
+        }
+    }
+
+    static let showCodeTitle = "Ver código"
+    static let hideCodeTitle = "Ver o desenho"
+    static let codeSymbol = "chevron.left.forwardslash.chevron.right"
+    static let askTitle = "Perguntar sobre isto"
+    static let askSymbol = "bubble.left.and.text.bubble.right"
 
     private func zoomControls(_ zoom: any MiniBoxViewerZoomControl) -> some View {
         let motion = self.motion
@@ -340,5 +404,29 @@ struct MiniBoxViewerPage: View {
                 .contentShape(Capsule())
         }
         .miniBoxIconLabel(name: title, shortcut: shortcut, side: .bottom).accessibilityAddTraits(active ? .isSelected : [])
+    }
+}
+
+/// A visual's text source in the viewer ("Ver código"): monospaced, selectable, scrolled both ways.
+struct MiniBoxViewerCode: View {
+    @Environment(\.miniboxScale) private var scale
+    let code: String
+
+    var body: some View {
+        ScrollView([.horizontal, .vertical]) { text }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .accessibilityLabel("Código do visual")
+    }
+
+    private var text: some View {
+        Text(verbatim: code)
+            // A whole screen to read on: larger than the thread's 11.5 pt code.
+            .font(scale.font(14, design: .monospaced))
+            .foregroundStyle(MiniBoxTheme.Obsidian.ink)
+            .lineSpacing(4)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: true, vertical: true)
+            .padding(scale.space(20))
+            .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 }

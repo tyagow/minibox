@@ -48,23 +48,36 @@ public final class MiniBoxVisualViewer {
         show(root, title: mock.title ?? "Visual", frame: frame, scale: scale, over: window)
     }
 
-    /// Opens Chat visuals large, on `index`. ← → step through them; each opens at its own fit.
-    public func present(items: [MiniBoxViewerItem], index: Int, accent: Color, scale: MiniBoxScaleMetrics, from window: NSWindow?) {
+    /// Opens Chat visuals large, on `index`. ← → step through them; each opens at its own fit. `ask` is the
+    /// conversation's: with it every item that has a question shows "Perguntar sobre isto" (W16N).
+    public func present(items: [MiniBoxViewerItem], index: Int, accent: Color, scale: MiniBoxScaleMetrics, from window: NSWindow?,
+                        ask: (@MainActor (String) -> Void)? = nil) {
         close(restoreFocus: false)
         guard !items.isEmpty, let frame = Self.frame(for: window?.frame, screens: NSScreen.screens.map(\.visibleFrame),
                                                      pointer: NSEvent.mouseLocation) else { return }
-        let session = MiniBoxViewerSession(items: items, index: index)
+        let session = MiniBoxViewerSession(items: items, index: index, ask: ask)
         self.session = session
         source = window
         variantIDs = []
         selection = nil
-        let root = MiniBoxViewerPage(session: session, accent: accent) { [weak self] in self?.close() }
+        let root = MiniBoxViewerPage(session: session, accent: accent, onAsk: { [weak self] in self?.ask($0) }) { [weak self] in
+            self?.close()
+        }
         show(root, title: session.item?.title ?? "Visual", frame: frame, scale: scale, over: window)
     }
 
     /// The same session without a panel: tests drive the keys of a Chat viewer with it.
-    func load(items: [MiniBoxViewerItem], index: Int) {
-        session = MiniBoxViewerSession(items: items, index: index)
+    func load(items: [MiniBoxViewerItem], index: Int, ask: (@MainActor (String) -> Void)? = nil) {
+        session = MiniBoxViewerSession(items: items, index: index, ask: ask)
+    }
+
+    /// Sends a question about the visual to the conversation that opened the viewer. The viewer closes first, so the
+    /// answer is in sight and the conversation's window has the keyboard back; the conversation then focuses its field.
+    /// Every kind asks the same way: the bar's "Perguntar sobre isto" and a diagram's "Explicar este ponto".
+    public func ask(_ question: String) {
+        guard let ask = session?.ask else { return }
+        close()
+        ask(question)
     }
 
     private func show(_ content: some View, title: String, frame: CGRect, scale: MiniBoxScaleMetrics, over window: NSWindow?) {
