@@ -17,6 +17,12 @@ Formato de cada entrada: `### O que mudou` com itens `- `, e `### Como testar` c
 
 ### O que mudou
 
+### Como testar
+
+## Build 483 · 15/12/2026 11:08
+
+### O que mudou
+
 - Radar no modo Foco: um relatório novo só aparece depois que a IA privada termina de ler. Antes ele aparecia e sumia um segundo depois, quando a IA o julgava ruído. Perguntas com botões continuam aparecendo na hora.
 - Chat: cada visual (gráfico, diagrama, página, SVG, imagem) tem um único botão "Expandir", no canto. Ele abre o mesmo visualizador em tela cheia do Radar, com zoom.
 - No visualizador do Chat: zoom com − % +, ⌘+ / ⌘− / ⌘0, arrastar a imagem, e as setas ← → passam para o próximo visual da conversa. Esc fecha o visualizador antes de qualquer outra coisa.
