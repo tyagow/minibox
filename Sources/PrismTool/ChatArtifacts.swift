@@ -91,6 +91,7 @@ struct ChatStage<Content: View>: View {
 /// The picture of a conversation, large. Copy and close are visible icons.
 struct ChatImageStage: View {
     @Environment(\.miniboxScale) private var metrics
+    @Environment(\.displayScale) private var displayScale
     let image: NSImage
     let title: String
     let close: () -> Void
@@ -111,11 +112,29 @@ struct ChatImageStage: View {
                 ChatIconButton("xmark", "Fechar", shortcut: "Esc", action: close)
             }
             .miniBoxWindowDragHandle()
-            Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
+            // As large as the stage allows, centered, but never more than 2× its own pixels.
+            let largest = Self.largestSize(pixels: Self.pixelSize(of: image), displayScale: displayScale)
+            Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
+                .frame(maxWidth: largest.width, maxHeight: largest.height)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityLabel(title)
         }
         .padding(metrics.space(MiniBoxTheme.Space.s4))
+    }
+
+    /// The largest bitmap in the image, in pixels. An image without one (a PDF) reports its size at the screen scale.
+    static func pixelSize(of image: NSImage) -> CGSize {
+        let bitmaps = image.representations.filter { $0.pixelsWide > 0 && $0.pixelsHigh > 0 }
+        guard let best = bitmaps.max(by: { $0.pixelsWide * $0.pixelsHigh < $1.pixelsWide * $1.pixelsHigh }) else {
+            return CGSize(width: image.size.width * 2, height: image.size.height * 2)
+        }
+        return CGSize(width: best.pixelsWide, height: best.pixelsHigh)
+    }
+
+    /// The most room, in points, a picture may take: 2× its pixels on this screen.
+    static func largestSize(pixels: CGSize, displayScale: CGFloat) -> CGSize {
+        let scale = max(1, displayScale)
+        return CGSize(width: pixels.width * 2 / scale, height: pixels.height * 2 / scale)
     }
 }
 

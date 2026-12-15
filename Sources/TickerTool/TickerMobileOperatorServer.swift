@@ -70,7 +70,7 @@ public final class TickerMobileOperatorServer {
         <h1>Este endereço é do app Veto para iPhone</h1>\
         <p>O navegador não abre o Radar. Ele só funciona dentro do app.</p>\
         <ol><li>Instale o app <b>Veto</b> no iPhone.</li>\
-        <li>No Mac, abra MiniBox → Ajustes → <b>Mobile (iPhone / iPad)</b> → <b>Conectar iPhone</b>.</li>\
+        <li>No Mac, abra o Veto → Ajustes → <b>Mobile (iPhone / iPad)</b> → <b>Conectar iPhone</b>.</li>\
         <li>Aponte a câmera do iPhone para o novo QR: ele abre o app direto.</li>\
         <li>Sem câmera? No app toque em <b>Digitar endereço Tailscale</b> e cole o endereço e o código que o Mac mostra.</li></ol>\
         <p class="muted">Nenhum dado do Radar é mostrado aqui.</p></body></html>

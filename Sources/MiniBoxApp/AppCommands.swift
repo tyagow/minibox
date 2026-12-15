@@ -17,7 +17,7 @@ struct AppCommands {
     /// The global shortcuts of the app. Registered one time, and the smoke check reads the same list.
     var shortcuts: [MiniAppShortcutAction] {
         [
-            MiniAppShortcutAction(id: MiniAppRegistry.openHubActionID, title: "Abrir ou esconder o MiniBox",
+            MiniAppShortcutAction(id: MiniAppRegistry.openHubActionID, title: "Abrir ou esconder o Veto",
                                   symbolName: "macwindow", defaultHotkey: MiniAppRegistry.defaultOpenHubHotkey, perform: toggleWindow),
             MiniAppShortcutAction(id: MiniBoxCommandSearch.openPaletteActionID, title: "Buscar em tudo",
                                   symbolName: "magnifyingglass", defaultHotkey: .cmdShiftK, perform: search),

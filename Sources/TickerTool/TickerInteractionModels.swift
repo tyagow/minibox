@@ -3855,7 +3855,7 @@ public enum TickerPrincipalScope: String, Codable, CaseIterable, Identifiable, S
     public var displayName: String {
         switch self {
         case .tickerOnly: return "Só o Radar"
-        case .fullSuite: return "Full MiniBox Suite"
+        case .fullSuite: return "Veto completo"
         }
     }
 

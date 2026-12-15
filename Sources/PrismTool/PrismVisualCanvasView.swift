@@ -28,8 +28,9 @@ struct PrismInlineVisual: View {
 
     var body: some View {
         if case .mermaid(let source) = artifact, let diagram = MiniBoxDiagram(mermaid: source) {
-            let drawing = MiniBoxDiagramView(diagram, source: source, accent: PrismChatMode.visual.color, onOpen: onStudio, onAsk: onAsk)
-            if inStudio { ScrollView { drawing.padding(metrics.space(4)) } } else { drawing.padding(.vertical, metrics.space(6)) }
+            // On the stage the drawing fills the room under its header, centered, at the largest size that fits.
+            MiniBoxDiagramView(diagram, source: source, accent: PrismChatMode.visual.color, fillsSpace: inStudio, onOpen: onStudio, onAsk: onAsk)
+                .padding(inStudio ? .all : .vertical, metrics.space(inStudio ? 4 : 6))
         } else {
             page
         }

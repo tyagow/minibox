@@ -55,7 +55,7 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
             switch self {
             case .symlinkRefused: "Link simbólico recusado no caminho de instalação."
             case .invalidFile: "O destino não é um arquivo comum."
-            case .unmanagedFile: "Existe uma SKILL.md externa neste caminho; o MiniBox não altera nem remove arquivos que não criou."
+            case .unmanagedFile: "Existe uma SKILL.md externa neste caminho; o Veto não altera nem remove arquivos que não criou."
             case .failures(let message): message
             }
         }

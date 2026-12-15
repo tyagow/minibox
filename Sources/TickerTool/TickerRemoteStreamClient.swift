@@ -1546,7 +1546,7 @@ public final class TickerRemoteStreamManager {
                 let fallbackMsg: String
                 switch http.statusCode {
                 case 401: fallbackMsg = "Token do stream recusado."
-                case 403: fallbackMsg = "Sua conta não está autorizada a aprovar pelo MiniBox."
+                case 403: fallbackMsg = "Sua conta não está autorizada a aprovar pelo Veto."
                 case 404: fallbackMsg = "Servidor ainda não suporta 2-Way neste endpoint."
                 case 409: fallbackMsg = "Esta decisão já foi resolvida ou expirou no servidor."
                 default: fallbackMsg = "Servidor recusou a resposta."

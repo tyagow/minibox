@@ -75,7 +75,7 @@ public struct ElementProbeSnapshot: Equatable, Sendable {
 
         lines += ["", "Acessibilidade (AX)"]
         if !hasAccessibilityPermission {
-            lines.append("  sem permissão: ative o MiniBox em Ajustes do Sistema › Privacidade e Segurança › Acessibilidade")
+            lines.append("  sem permissão: ative o Veto em Ajustes do Sistema › Privacidade e Segurança › Acessibilidade")
         } else {
             let ax = Self.rows([
                 ("Papel", axRole),

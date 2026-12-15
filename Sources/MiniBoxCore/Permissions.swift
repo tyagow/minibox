@@ -49,12 +49,12 @@ public enum Permissions {
         alert.alertStyle = .informational
         alert.messageText = "Falta a permissão para gravar a tela"
         alert.informativeText = """
-        O MiniBox precisa dela para capturar a tela.
+        O Veto precisa dela para capturar a tela.
 
         1. Clique em “Abrir os Ajustes do Sistema”
-        2. Ligue o MiniBox em Gravação da Tela e do Áudio do Sistema
+        2. Ligue o Veto em Gravação da Tela e do Áudio do Sistema
         3. Se ele já estava ligado e não funciona, desligue e ligue de novo
-        4. Reabra o MiniBox se o macOS pedir
+        4. Reabra o Veto se o macOS pedir
         """
         alert.addButton(withTitle: "Abrir os Ajustes do Sistema")
         alert.addButton(withTitle: "Depois")

@@ -91,6 +91,57 @@ public struct MiniBoxDiagramLayout: Equatable, Sendable {
         }
     }
 
+    // MARK: Filling a stage
+
+    /// Where an edge's label sits: the middle of its first segment, or beside a route that goes round the side.
+    public static func labelCenter(of route: Route) -> CGPoint {
+        let points = route.points
+        guard points.count > 1 else { return points.first ?? .zero }
+        if route.isSideways, points.count > 2 {
+            return CGPoint(x: (points[0].x + points[2].x) / 8 + (points[1].x + 8) * 0.75, y: points[1].y)
+        }
+        return CGPoint(x: (points[0].x + points[1].x) / 2, y: (points[0].y + points[1].y) / 2)
+    }
+
+    /// The box around what is drawn: cells, headings, lines, step badges and edge labels. `size` can be wider (the
+    /// flow spreads over the whole width it was given); this is only the part that holds ink. A label's width is
+    /// estimated from its length, because the layout measures heights only.
+    public func contentBounds(unit: CGFloat, edgeLabels: [Int: String] = [:]) -> CGRect {
+        var box = CGRect.null
+        for frame in frames.values { box = box.union(frame) }
+        for heading in headings { box = box.union(heading.rect) }
+        for route in routes {
+            for point in route.points { box = box.union(CGRect(origin: point, size: .zero).insetBy(dx: -2 * unit, dy: -2 * unit)) }
+            if let edge = route.edge, let label = edgeLabels[edge], !label.isEmpty {
+                let center = Self.labelCenter(of: route)
+                let width = CGFloat(label.count) * 6.6 * unit + 12, height = 18 * unit
+                box = box.union(CGRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height))
+            }
+        }
+        for point in badges.values { box = box.union(CGRect(x: point.x - 11 * unit, y: point.y - 11 * unit, width: 22 * unit, height: 22 * unit)) }
+        return box.isNull ? CGRect(origin: .zero, size: size) : box.integral
+    }
+
+    /// How many times larger to draw so the drawing fills `room`: the largest factor in `range` whose content fits.
+    /// `make` lays the diagram out at one factor (its text and gaps grow with it, so the text stays sharp). When the
+    /// drawing does not fit even at the smallest factor, the smallest is returned and the room scrolls.
+    public static func fillFactor(in room: CGSize, range: ClosedRange<CGFloat>, edgeLabels: [Int: String] = [:],
+                                  unit: (CGFloat) -> CGFloat, make: (CGFloat) -> MiniBoxDiagramLayout) -> CGFloat {
+        guard room.width > 0, room.height > 0 else { return 1 }
+        func fits(_ factor: CGFloat) -> Bool {
+            let box = make(factor).contentBounds(unit: unit(factor), edgeLabels: edgeLabels)
+            return box.width <= room.width && box.height <= room.height
+        }
+        if fits(range.upperBound) { return range.upperBound }
+        guard fits(range.lowerBound) else { return range.lowerBound }
+        var low = range.lowerBound, high = range.upperBound
+        for _ in 0..<10 {
+            let middle = (low + high) / 2
+            if fits(middle) { low = middle } else { high = middle }
+        }
+        return max(range.lowerBound, (low * 100).rounded(.down) / 100)
+    }
+
     private mutating func steps(_ diagram: MiniBoxDiagram, _ width: CGFloat, _ unit: CGFloat,
                                 _ height: (MiniBoxDiagram.Node, String?, CGFloat) -> CGFloat) {
         let order = diagram.order

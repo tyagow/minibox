@@ -74,7 +74,7 @@ enum AppSearch {
                     MiniBoxPresentationModeStore.shared.toggle()
                 }
             },
-            Entry(id: "action.news", title: "Novidades do MiniBox", subtitle: "Versão \(version)", words: "changelog versão histórico",
+            Entry(id: "action.news", title: "Novidades do Veto", subtitle: "Versão \(version)", words: "changelog versão histórico",
                   symbol: "list.bullet.rectangle", weight: 2, perform: commands.news),
             Entry(id: "action.update", title: "Procurar atualização", subtitle: "Versão \(version)", words: "update atualizar versão nova",
                   symbol: "arrow.triangle.2.circlepath", weight: 3, perform: commands.checkForUpdates),
