@@ -1644,6 +1644,7 @@ public final class TickerStore {
     @ObservationIgnored weak var activityLog: TickerConfigStore?
 
     private func logRemoval(_ batch: [TickerItem], reason: String, principal: String) {
+        history.recordRemoval(batch, reason: reason, principal: principal)
         for item in batch {
             (activityLog ?? .shared).recordMCPActivity(toolName: "ticker_remove",
                 summary: "\(reason) principal=\(principal) item_id=\(item.id.uuidString)")
@@ -2548,19 +2549,25 @@ public final class TickerStore {
     @discardableResult
     public func archive(id: UUID) -> TickerItem? {
         guard let item = items.first(where: { $0.id == id }) else { return nil }
-        return archiveItems([item]).first
+        return archiveItems([item], reason: "archive").first
+    }
+
+    /// Whether a batch archive may take this card. A pinned card leaves only on its own Arquivar,
+    /// the same rule the capacity trim keeps: a pin means "keep this here".
+    public static func isBatchArchivable(_ item: TickerItem) -> Bool {
+        !item.isPinned && !item.archiveQuestion().needsConfirmation
     }
 
     @discardableResult
     public func archiveCompletedAndRead() -> [TickerItem] {
-        archiveItems(activeItems.filter { !$0.archiveQuestion().needsConfirmation })
+        archiveItems(activeItems.filter(Self.isBatchArchivable), reason: "archive_all")
     }
 
     func archiveGroup(_ ids: Set<UUID>) -> [TickerItem] {
-        archiveItems(activeItems.filter { ids.contains($0.id) && !$0.archiveQuestion().needsConfirmation })
+        archiveItems(activeItems.filter { ids.contains($0.id) && Self.isBatchArchivable($0) }, reason: "archive_group")
     }
 
-    private func archiveItems(_ batch: [TickerItem]) -> [TickerItem] {
+    private func archiveItems(_ batch: [TickerItem], reason: String) -> [TickerItem] {
         guard !batch.isEmpty else { return [] }
         let previous = items
         let history = archivedItems
@@ -2585,7 +2592,7 @@ public final class TickerStore {
             archivedRemoteFingerprints = previousFingerprints
             return []
         }
-        logRemoval(batch, reason: "archive", principal: "human")
+        logRemoval(batch, reason: reason, principal: "human")
         for item in batch where item.interaction?.status.isOpen == true {
             TickerResponseBroker.shared.notifyDismissed(item: item)
         }

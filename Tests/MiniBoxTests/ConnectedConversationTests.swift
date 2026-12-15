@@ -37,7 +37,7 @@ struct ConnectedConversationTests {
         fresh.reload()
         let history = fresh.history
         #expect(history.problem == nil)
-        #expect(history.timeline(item.id.uuidString).map(\.kind) == [.post, .question, .answer, .human, .delivered, .received, .completed])
+        #expect(history.timeline(item.id.uuidString).map(\.kind) == [.post, .question, .answer, .human, .delivered, .received, .completed, .removed])
         #expect(history.search("copia", agent: item.conversationAgent).count == 2)
         #expect(history.search("copia", agent: "other/norte").isEmpty)
         #expect(history.context(for: item.conversationAgent, question: "etapas").contains("Primeiro confirme"))
@@ -54,7 +54,7 @@ struct ConnectedConversationTests {
         #expect(history.context(for: item.conversationAgent, question: "protocolo").contains("girassol"))
         history.prune(now: Date().addingTimeInterval(1200 * 86400))
         #expect(history.timeline("space/" + item.conversationAgent).isEmpty)
-        #expect(history.timeline(item.id.uuidString).last?.kind == .completed)
+        #expect(history.timeline(item.id.uuidString).map(\.kind).suffix(2) == [.completed, .removed])
     }
 
     @Test func wakeDoesNotClaimDelivery() async throws {

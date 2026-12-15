@@ -478,7 +478,7 @@ private struct TickerSurfaceContent: View {
     }
 
     @ViewBuilder private var archiveAllButton: some View {
-        let done = store.activeItems.filter { !$0.hasPendingInteraction }.count
+        let done = store.activeItems.filter(TickerStore.isBatchArchivable).count
         MiniBoxBarButton(icon: "archivebox.circle", "Arquivar tudo que não espera resposta (\(done))") {
             controller.archiveCompleted()
         }

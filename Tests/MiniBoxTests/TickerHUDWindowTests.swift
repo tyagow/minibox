@@ -52,9 +52,12 @@ struct TickerHUDWindowTests {
             #expect(store.archivedItems.isEmpty)
             #expect(store.activeItems.first?.fullContent == "Detalhes")
             let batch = store.archiveCompletedAndRead()
-            #expect(Set(batch.map(\.id)) == [read.id, replied.id, info.id])
+            // The pinned card stays: only its own Arquivar takes it off the board.
+            #expect(Set(batch.map(\.id)) == [read.id, replied.id])
+            #expect(store.activeItems.contains { $0.id == info.id })
+            #expect(store.archive(id: info.id) != nil)
             store.reload()
-            #expect(store.archivedItems.map(\.id) == batch.map(\.id))
+            #expect(Set(store.archivedItems.map(\.id)) == [read.id, replied.id, info.id])
             #expect(store.activeItems.map(\.id) == [pending.id])
             #expect(store.pendingActionItems.first?.id == pending.id)
 
@@ -81,7 +84,8 @@ struct TickerHUDWindowTests {
             #expect(hud.state.selectedItemID == first.id)
             #expect(hud.store.activeItems.first == original)
             hud.archiveCompleted()
-            #expect(hud.state.selectedItemID == nil && hud.store.activeItems.isEmpty)
+            // The pinned card stays; only the plain one leaves in the batch.
+            #expect(hud.store.activeItems.map(\.id) == [first.id])
             #expect(hud.undoArchive())
             #expect(hud.store.activeItems.map(\.id) == [first.id, next.id])
             #expect(hud.store.archivedItems.isEmpty)
