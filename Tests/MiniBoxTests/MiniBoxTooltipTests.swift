@@ -194,6 +194,8 @@ struct MiniBoxTooltipTests {
         case "ChatSearchPanel.swift": return body.hasPrefix("{label.lineLimit(")
         case "ChatView.swift": return body.contains("label().lineLimit(") || body.hasPrefix("{Color.black.opacity(")
         case "TickerFocusDeck.swift": return body.hasPrefix("{rim.strokeBorder(")
+        // The glass disclosure shows its title (`configuration.label`) beside the chevron.
+        case "SettingsHome.swift": return body.contains("configuration.label")
         case "SettingRow.swift": return body.hasPrefix("{Capsule().fill(configuration.isOn") || body == "{configuration.label}"
         default: return false
         }

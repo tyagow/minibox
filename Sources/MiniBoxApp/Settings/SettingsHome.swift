@@ -278,11 +278,13 @@ private struct SettingGroupView: View {
                 let clis = group.entries.compactMap { MiniBoxCLI(rawValue: String($0.id.dropFirst(7))) }
                 let missing = clis.filter { context.jobs.connections[$0]?.state == .missing }
                 if missing.count < clis.count || context.jobs.connected.isEmpty {
+                    // Both sit straight on the glass: each wears the label plate, like every other group title (R18, W15K).
                     HStack {
-                        Text(group.title).font(scale.font(15, weight: .semibold))
+                        Text(group.title).font(scale.font(15, weight: .semibold)).miniBoxGlassLabel()
                         Spacer()
                         if group.title == "Conectados" || context.jobs.connected.isEmpty {
                             Button("Atualizar") { Task { await context.jobs.refresh() } }.buttonStyle(SettingsButtonStyle(kind: .quiet))
+                                .miniBoxGlassLabel()
                         }
                     }
                 }
@@ -291,6 +293,7 @@ private struct SettingGroupView: View {
                     DisclosureGroup("Outros CLIs (não instalados)", isExpanded: $advanced) {
                         cards(missing)
                     }
+                    .disclosureGroupStyle(SettingsGlassDisclosure())
                     .font(scale.font(.body))
                     .onChange(of: navigation.target, initial: true) {
                         if missing.contains(where: { navigation.target == "ai-cli-" + $0.id }) { advanced = true }
@@ -299,6 +302,7 @@ private struct SettingGroupView: View {
             }
         } else if group.entries.first?.id.hasPrefix("key-") == true {
             DisclosureGroup("Avançado · Chaves de API", isExpanded: $advanced) { rows }
+                .disclosureGroupStyle(SettingsGlassDisclosure())
                 .onChange(of: navigation.target, initial: true) { if navigation.target?.hasPrefix("key-") == true { advanced = true } }
         } else {
             rows
@@ -316,8 +320,11 @@ private struct SettingGroupView: View {
     private var rows: some View {
         VStack(alignment: .leading, spacing: scale.space(8)) {
             HStack(spacing: 6) {
-                Text(group.title).font(scale.font(14, weight: .semibold)).miniBoxGlassLabel()
-                if isSearch { Text("em \(group.pane.title)").font(scale.font(13)).foregroundStyle(SettingsLook.muted) }
+                HStack(spacing: 6) {
+                    Text(group.title).font(scale.font(14, weight: .semibold))
+                    if isSearch { Text("em \(group.pane.title)").font(scale.font(13)).foregroundStyle(SettingsLook.muted) }
+                }
+                .miniBoxGlassLabel()
                 Spacer(minLength: 8)
                 if !isSearch { groupButton }
             }
@@ -364,6 +371,39 @@ private struct SettingGroupView: View {
 }
 
 /// Settings cards: solid in a window of their own, smoked glass with a top-lit rim on the main window's glass.
+/// A disclosure that sits straight on the glass of the main window: its chevron and title share the label plate, so
+/// they keep 4.5:1 over a light desktop at Vidro and Fosco (R18). The system style drew both on bare glass (1.3:1, W15K).
+struct SettingsGlassDisclosure: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
+
+    private struct Face: View {
+        let configuration: DisclosureGroupStyleConfiguration
+        @Environment(\.miniboxScale) private var scale
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: scale.space(8)) {
+                Button {
+                    withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.settle) { configuration.isExpanded.toggle() }
+                } label: {
+                    HStack(spacing: scale.space(6)) {
+                        Image(systemName: "chevron.right").font(scale.font(11, weight: .semibold))
+                            .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0))
+                        configuration.label
+                    }
+                    .foregroundStyle(SettingsLook.ink)
+                    .frame(minHeight: max(28, 28 * scale.text))
+                    .contentShape(Rectangle())
+                    .miniBoxGlassLabel()
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(configuration.isExpanded ? "Aberto" : "Fechado")
+                if configuration.isExpanded { configuration.content }
+            }
+        }
+    }
+}
+
 private enum SettingsGlass {
     static let card = MiniBoxGlassAwareFill(solid: SettingsLook.card, glass: MiniBoxTheme.GlassShell.card)
     static let rim = SettingsGlassRim()

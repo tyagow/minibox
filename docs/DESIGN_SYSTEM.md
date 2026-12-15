@@ -242,6 +242,11 @@ Tiago picks how much of the desktop shows through in **Ajustes → Estilo e tema
 - **Reduce Transparency** (macOS Accessibility) forces Sólido. The picker is then disabled and says why.
 - **Contrast.** Every ink (primary, secondary, tertiary, filtered) stays at 4.5:1 or more over a white and a black desktop at every
   step, on the pane, the popover and the main-window card. `MiniBoxAppearanceTests` checks each step.
+- **Rendered check.** `RenderedContrastAuditTests` (run with `W15K_DIR`, never in the normal suite) draws the Chat, the Replay
+  and the Ajustes pages at each step over a dark, a near-white and a busy invented desktop and measures every text box on the
+  pixels (2026-12-15: 5,769 rows, 0 under 4.5:1). Text set straight on the main-window glass wears `miniBoxGlassLabel()`;
+  a selected dock tool lays its accent wash on `GlassShell.card`; a disabled button passes its final colors itself
+  (`GlassShell.sendIdle`) instead of the plain style's 50% dimming.
 - **Quick switch.** The glass bar's style button cycles Vidro → Fosco → Sólido; ⌘K has “Trocar estilo: Vidro / Fosco / Sólido”;
   the Chat's shortcuts popover has the same three-button picker (`MiniBoxTransparencyPicker`).
 - **Theater** (the Radar's Teatro and the Chat's canvas Teatro) wears `.miniBoxWindowShell(.system)` and follows the step live.

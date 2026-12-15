@@ -575,6 +575,11 @@ public extension MiniBoxTheme {
         public static let composerRadius: CGFloat = 34
         public static let sendSRGB = SRGB(r: 0.75, g: 0.95, b: 0.92)
         public static let send = sendSRGB.color
+        /// The send button while there is nothing to send: the mint at 60%, drawn by the button itself and never dimmed
+        /// again by SwiftUI's disabled look, under Obsidian dark ink. SwiftUI's own 50% dimming left the arrow at
+        /// 4.2–4.5:1 on rendered pixels (W15K); this keeps it above 5:1 on the composer's darkest ground (R18).
+        public static let sendIdleOpacity = 0.6
+        public static let sendIdle = send.opacity(sendIdleOpacity)
         public static var composerRim: LinearGradient {
             LinearGradient(colors: [.white.opacity(0.46), .white.opacity(0.15)], startPoint: .top, endPoint: .bottom)
         }
