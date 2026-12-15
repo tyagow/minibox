@@ -36,7 +36,7 @@ public enum TickerProtocolContract {
         static let update = "Edit an item or confirm a human response. Supply id, response_id and agent_receipt_phase received, then completed or failed with agent_receipt_detail."
         static let cancel = "Withdraw an open question when you no longer need an answer."
         static let templates = "Choose a card template or save and delete custom templates."
-        static let heartbeat = "Report liveness. Keys are optional. To register or recover a lost key while idle, omit session_key and send request_session_key=true with the same session_id. If blocked, ask Tiago to reset the session in the Radar."
+        static let heartbeat = "Report liveness. Keys are optional. To register or recover a lost key while idle, omit session_key and send request_session_key=true with the same session_id. If blocked, ask Tiago to reset the session in Veto (Ajustes → Agentes → Sessões das IAs)."
         static let list = "Inspect the visible board. Use ticker_inbox for durable replies."
         static let dismiss = "Remove a single board item by id or dedupe_key."
         static let clear = "Clear eligible board items. Human replies remain in ticker_inbox."

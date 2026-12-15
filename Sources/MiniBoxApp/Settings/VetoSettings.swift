@@ -182,12 +182,65 @@ extension SettingsContext {
             id: "agents-receive", pane: .agents, group: here, title: "Receber mensagens das IAs",
             words: "mcp servidor hub ligar health handshake 2-way porta", state: receiveState,
             controls: [.toggle(ticker.mcpEnabled) { [self] on in changeServer { $0.mcpEnabled = on } }])
-        return [receive] + MiniBoxAgentTarget.agents.map { agentEntry($0, here) } + computerAccessEntries + [
+        let wake = SettingEntry(
+            id: "agents-wake", pane: .agents, group: here, title: "Acordar a IA com a sua resposta",
+            words: "hooks ganchos acordar ouvinte listener claude codex resposta radar settings.json hooks.json parada ocupada",
+            state: notes["agents-wake"] ?? wakeState,
+            controls: [.toggle(agents.wakeHooksOn) { [self] on in
+                agents.setWakeHooks(on)
+                if let failure = agents.failure { note("agents-wake", .init(kind: .off, text: "Não deu certo. \(failure)")) }
+                touch()
+            }])
+        return [receive, wake] + MiniBoxAgentTarget.agents.map { agentEntry($0, here) } + sessionEntries + computerAccessEntries + [
             .init(id: "agents-note", pane: .agents, group: "O que todas as IAs devem saber", title: "Recado fixo",
                   words: "instruções preset regras idioma estilo studio prompt", isWide: true,
                   state: .plain("Vai junto com as instruções de cada IA conectada."),
                   controls: [.note(ticker.agentInstructions.customNotes) { [ticker] in ticker.agentInstructions.customNotes = $0 }])
         ]
+    }
+
+    /// Names every file the switch writes, on and off, so nothing changes on this Mac unseen.
+    private var wakeState: SettingState {
+        let files = agents.wakeFiles.joined(separator: ", ")
+        let codex = " No Codex, aprove uma vez em /hooks."
+        return agents.wakeHooksOn
+            ? .good("Ligado. Sua resposta chega na hora, mesmo com a IA parada. Grava em \(files); o resto desses arquivos fica igual.\(codex)")
+            : .off("Desligado. Ao ligar, grava em \(files); o resto desses arquivos fica igual.\(codex)")
+    }
+
+    /// One row per local session that can lock itself out (a key or a bound T3 thread). Reset asks twice.
+    private var sessionEntries: [SettingEntry] {
+        let group = "Sessões das IAs"
+        return computers.resettableSessionIDs().map { session in
+            let id = "session-" + session
+            let symbol = "arrow.counterclockwise"
+            if confirmingReset == session {
+                return SettingEntry(
+                    id: id, pane: .agents, group: group, title: session,
+                    words: "sessão chave reset resetar travada 403 bloqueada key",
+                    state: .problem("Resetar? Apaga a chave e o vínculo com a conversa do T3. As respostas guardadas ficam."),
+                    controls: [
+                        .button("Confirmar", symbol: symbol, style: .fix, help: "Resetar a sessão \(session) agora") { [self] in
+                            confirmingReset = nil
+                            let ok = resetSession(session)
+                            note(id, ok ? .good("Resetada. A IA volta a falar com o mesmo nome.") : .init(kind: .off, text: "Não deu certo. O Radar está desligado?"))
+                            return nil
+                        },
+                        .button("Cancelar", style: .quiet, help: "Manter a sessão \(session) como está") { [self] in
+                            confirmingReset = nil
+                            return nil
+                        },
+                    ])
+            }
+            return SettingEntry(
+                id: id, pane: .agents, group: group, title: session,
+                words: "sessão chave reset resetar travada 403 bloqueada key",
+                state: notes[id] ?? .plain("Se esta IA receber erro 403, resete aqui."),
+                controls: [.button("", symbol: symbol, style: .quiet, help: "Resetar a sessão \(session)") { [self] in
+                    confirmingReset = session
+                    return nil
+                }])
+        }
     }
 
     private var receiveState: SettingState {

@@ -683,7 +683,7 @@ public final class TickerMCPHandler {
 
         if request.method == "POST", cleanPath.hasPrefix("/api/sessions/"), cleanPath.hasSuffix("/reset-key") {
             guard request.fromRadar, !Self.hasRemoteIngress(request) else {
-                return .early(.json(["error": "Only Radar can reset a session. Ask Tiago to reset the session in the Radar."],
+                return .early(.json(["error": "Only Radar can reset a session. Ask Tiago to reset the session in Veto (Ajustes → Agentes → Sessões das IAs)."],
                                     statusCode: 403, statusText: "Forbidden"))
             }
             let id = cleanPath.dropFirst("/api/sessions/".count).dropLast("/reset-key".count)
@@ -796,7 +796,7 @@ public final class TickerMCPHandler {
         }
         if !sessionAuthorized(localID, request: request) &&
             !(requestsKey(request) && canRecoverKey(localID)) {
-            let reason = "This session requires its key. Send X-MiniBox-Session-Key or session_key. If lost, omit the key and call ticker_heartbeat with the same session_id and request_session_key=true when no waiter, claim or unreceipted hand-off remains, or ask Tiago to reset the session in the Radar."
+            let reason = "This session requires its key. Send X-MiniBox-Session-Key or session_key. If lost, omit the key and call ticker_heartbeat with the same session_id and request_session_key=true when no waiter, claim or unreceipted hand-off remains, or ask Tiago to reset the session in Veto (Ajustes → Agentes → Sessões das IAs)."
             return .early(.json(["error": reason],
                                 statusCode: 403, statusText: "Forbidden", extraHeaders: corsHeaders))
         }
@@ -2649,7 +2649,7 @@ public final class TickerMCPHandler {
                return state.ownerPrincipalID == owner || state.toSessionID.map { "local:" + $0 } == owner
            }), let rows = try? TickerResponseInboxStore(board: store).entries(owner: owner),
            !rows.contains(where: { $0.pending }) { return nil }
-        return CardCreationError(message: "This T3 thread is bound to another session. Reuse its session_id, finish pending work and stop its listener before renaming, or ask Tiago to reset the session in the Radar.",
+        return CardCreationError(message: "This T3 thread is bound to another session. Reuse its session_id, finish pending work and stop its listener before renaming, or ask Tiago to reset the session in Veto (Ajustes → Agentes → Sessões das IAs).",
                                  summary: "Origin conflict", httpStatusCode: 403, httpStatusText: "Forbidden")
     }
 

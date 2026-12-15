@@ -40,6 +40,7 @@ struct SettingsButtonStyle: ButtonStyle {
                 .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control).strokeBorder(style.kind == .normal ? SettingsLook.edge : .clear))
                 .brightness(configuration.isPressed ? -0.08 : isHovering && isEnabled ? 0.06 : 0)
                 .opacity(isEnabled ? 1 : 0.5)
+                .miniBoxFocusRing(cornerRadius: MiniBoxTheme.Radius.control)
                 .contentShape(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control))
                 .onHover { isHovering = $0 }
         }

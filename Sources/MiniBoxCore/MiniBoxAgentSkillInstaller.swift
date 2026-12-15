@@ -742,6 +742,28 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
         try installHooks(for: host)
     }
 
+    /// Removes the host's handlers, and the two scripts once no other host still runs them.
+    /// Idempotent: a second call finds nothing to remove and writes nothing.
+    public func uninstallHarness(for host: HookHost) throws {
+        try uninstallHooks(for: host)
+        guard !HookHost.allCases.contains(where: { $0 != host && hasHooks(for: $0) }) else { return }
+        try uninstallListenerTools()
+    }
+
+    /// Whether the host's settings hold at least one MiniBox handler. A missing file holds none.
+    public func hasHooks(for host: HookHost) -> Bool {
+        let path = host.settingsPath
+        let settings: Data?
+        do {
+            settings = try withDirectory(.claude, relativePath: (path as NSString).deletingLastPathComponent,
+                                         create: false) { _, directory in
+                try readFile(directory, name: (path as NSString).lastPathComponent)
+            }
+        } catch { return false }
+        return (try? Self.mergingHooks(into: settings, host: host, hookPath: hookPath,
+                                       serverPort: serverPort, install: false)) != nil
+    }
+
     private func editHooks(for host: HookHost, install: Bool) throws {
         let path = host.settingsPath
         let name = (path as NSString).lastPathComponent

@@ -18,6 +18,10 @@ private final class MemoryTokens: TickerTokenStoring {
 /// Settings over invented stores. Nothing here reads or writes the preferences, the agents or the network of this Mac.
 @MainActor
 final class SettingsDesk {
+    /// The repo's scripts/, standing in for MiniBox.app's Resources.
+    static let scripts = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("scripts")
     let defaults: UserDefaults
     let home: URL
     let navigation: SettingsNavigationModel
@@ -51,7 +55,7 @@ final class SettingsDesk {
                           isInstalled: { $0 == "codex" }, ask: answers, probe: { _ in remoteAnswers ? "org/Qwen3.8-Flash-GGUF" : nil })
         navigation = .init(context: .init(
             registry: registry, center: center, defaults: defaults, jobs: jobs,
-            agents: AgentConnections(config: config, home: home, run: run),
+            agents: AgentConnections(config: config, home: home, resources: SettingsDesk.scripts, run: run),
             permissions: SystemPermissions { !denied.contains($0) },
             computers: TickerPrincipalStore(defaults: defaults),
             teamServers: TickerRemoteStreamManager(store: store, tokenStore: MemoryTokens(), storageURL: home.appendingPathComponent("streams.json")),
