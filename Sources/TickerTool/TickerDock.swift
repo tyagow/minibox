@@ -804,15 +804,17 @@ struct TickerDraftFocus: ViewModifier {
 
 // MARK: - What the sender is doing, in one honest line
 
+/// Compatibility wrapper around `TickerDeliveryPhase` for callers expecting a single tone + line.
 struct TickerReceiptLine: Equatable {
     enum Tone {
         case live, waiting, done, failed, quiet
         var color: Color {
             switch self {
-            case .live, .done: RadarGlass.metric
-            case .waiting: RadarGlass.amber
-            case .failed: TickerTheme.breaking
-            case .quiet: .white.opacity(0.35)
+            case .live: MiniBoxTheme.VetoGlass.deliveryToneStyle(for: .live).inkColor
+            case .done: MiniBoxTheme.VetoGlass.deliveryToneStyle(for: .done).inkColor
+            case .waiting: MiniBoxTheme.VetoGlass.deliveryToneStyle(for: .queued).inkColor
+            case .failed: MiniBoxTheme.VetoGlass.deliveryToneStyle(for: .failed).inkColor
+            case .quiet: MiniBoxTheme.VetoGlass.deliveryToneStyle(for: .info).inkColor
             }
         }
     }
@@ -821,72 +823,33 @@ struct TickerReceiptLine: Equatable {
 
     /// Returns true only when the displayed receipt copy contains a live countdown or relative timestamp.
     static func needsPeriodicRefresh(for state: TickerInteractionState?) -> Bool {
-        guard let state else { return false }
-        switch state.effectiveStatus {
-        case .pending, .viewed:
-            return state.expiresAt != nil
-        case .expired, .cancelled:
-            return false
-        case .responded:
-            switch state.agentReceipt?.phase {
-            case .completed, .failed:
-                return false
-            case .received where state.agentReceipt?.declaredByAgent == true:
-                return true
-            default:
-                return state.deliveredToAgentAt != nil || state.agentReceipt != nil
-            }
-        }
+        TickerDeliveryPhase.needsPeriodicRefresh(for: state)
     }
 
-    /// A transport write proves delivery. The agent must explicitly report reading or acting.
+    /// Evaluates the truthful generation-5 delivery state via `TickerDeliveryPhase`.
     static func evaluate(for state: TickerInteractionState?, sender: String, isListening: Bool, now: Date = Date()) -> Self? {
         guard let state else { return nil }
-        let detail = (state.agentReceipt?.detail).flatMap { $0.isEmpty ? nil : ": " + $0 } ?? ""
-        switch state.effectiveStatus {
-        case .pending, .viewed:
-            let until = state.expiresAt.map { " · expira " + left(until: $0, now: now) } ?? ""
-            return isListening ? .init(tone: .live, text: "\(sender) espera sua resposta agora" + until)
-                : .init(tone: .quiet, text: "\(sender) recebe sua resposta quando voltar" + until)
-        case .expired: return .init(tone: .quiet, text: "Esta pergunta expirou. Você ainda pode escrever para \(sender)")
-        case .cancelled: return .init(tone: .quiet, text: "\(sender) encerrou esta pergunta")
-        case .responded: break
+        let eval = TickerDeliveryPhase.evaluate(
+            TickerDeliveryFacts(state: state, hasLiveListener: isListening, sender: sender),
+            now: now
+        )
+        let mappedTone: Tone = switch eval.tone {
+        case .live: .live
+        case .done: .done
+        case .failed: .failed
+        case .queued, .attention: .waiting
+        case .info: .quiet
         }
-        let isQuestion = state.response?.asksForContext == true
-        switch state.agentReceipt?.phase {
-        case .completed: return .init(tone: .done, text: isQuestion ? "\(sender) respondeu" : "Concluído" + detail)
-        case .failed: return .init(tone: .failed, text: "Falhou" + detail)
-        case .received where state.agentReceipt?.declaredByAgent == true:
-            return .init(tone: .live, text: "\(sender) confirmou leitura · " + ago(state.agentReceipt?.updatedAt, now) + detail)
-        default:
-            if let read = state.deliveredToAgentAt {
-                return .init(tone: now.timeIntervalSince(read) < 120 ? .live : .waiting,
-                             text: "Entregue a \(sender) \(ago(read, now)). Leitura pendente")
-            }
-            if isListening { return .init(tone: .live, text: "Entregando para \(sender)…") }
-            let error = state.deliveryError.map { " (\($0))" } ?? ""
-            return .init(tone: .waiting, text: "Não entregue. \(sender) não está ouvindo agora" + error)
-        }
-    }
-
-    private static func ago(_ date: Date?, _ now: Date) -> String {
-        let seconds = max(0, Int(now.timeIntervalSince(date ?? now)))
-        if seconds < 5 { return "agora" }
-        if seconds < 60 { return "há \(seconds) s" }
-        return seconds < 3600 ? "há \(seconds / 60) min" : "há \(seconds / 3600) h"
-    }
-
-    private static func left(until date: Date, now: Date) -> String {
-        let seconds = max(0, Int(date.timeIntervalSince(now)))
-        if seconds < 60 { return "em \(seconds) s" }
-        return seconds < 3600 ? "em \(seconds / 60) min" : "em \(seconds / 3600) h"
+        return .init(tone: mappedTone, text: eval.text)
     }
 }
 
 /// Shared by the reading window and the inline composer.
 struct TickerDeliveryStatus: View {
     @Environment(\.miniboxScale) private var metrics
+    @Environment(\.tickerDeliveryReroute) private var rerouteHandler
     @State private var copied = false
+    @State private var manualWakeRequestedAt: [UUID: Date] = [:]
     let store: TickerStore
     let palette: TickerHUDPalette
     let item: TickerItem
@@ -896,49 +859,77 @@ struct TickerDeliveryStatus: View {
               current.interaction?.response?.id == item.interaction?.response?.id else { return item }
         return current
     }
+
     @ViewBuilder
     var body: some View {
-        let state = live.interaction
-        if TickerReceiptLine.needsPeriodicRefresh(for: state) {
-            TimelineView(.periodic(from: .now, by: 5)) { time in
-                statusContent(state: live.interaction, now: time.date)
+        Group {
+            if let state = live.interaction {
+                let initial = TickerDeliveryPhase.evaluate(facts(for: state), now: Date())
+                if initial.needsPeriodicRefresh {
+                    TimelineView(.periodic(from: .now, by: max(1, initial.refreshInterval))) { time in
+                        statusContent(state: live.interaction, now: time.date)
+                    }
+                } else {
+                    statusContent(state: state, now: Date())
+                }
+            } else {
+                statusContent(state: nil, now: Date())
             }
-        } else {
-            statusContent(state: state, now: Date())
+        }
+        .onChange(of: live.interaction?.response?.id) { _, _ in
+            copied = false
         }
     }
 
     @ViewBuilder
     private func statusContent(state: TickerInteractionState?, now: Date) -> some View {
-        if item.canReachSender, (state?.ownerPrincipalID ?? item.authenticatedPrincipalID) == "local", state?.response == nil {
-            Text("Sem sessão individual. A resposta vai para a caixa local compartilhada.")
-                .font(metrics.font(12)).foregroundStyle(palette.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: metrics.space(6)) {
+            if item.canReachSender, (state?.ownerPrincipalID ?? item.authenticatedPrincipalID) == "local", state?.response == nil {
+                Text("Sem sessão individual. A resposta vai para a caixa local compartilhada.")
+                    .font(metrics.font(12)).foregroundStyle(palette.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let state {
+                let evaluation = TickerDeliveryPhase.evaluate(facts(for: state), now: now)
+                let response = state.response
+                let canWake = item.streamID == nil && live.wakeKey != nil && state.deliveredToAgentAt == nil && response != nil
+                let onWake: (() -> Void)? = canWake ? {
+                    guard let response else { return }
+                    manualWakeRequestedAt[response.id] = Date()
+                    let target = live
+                    Task { await store.wake.forward(target, responseID: response.id, store: store) }
+                } : nil
+                let onReroute: (() -> Void)? = (item.streamID == nil && rerouteHandler != nil && response != nil) ? {
+                    guard let handler = rerouteHandler, let response else { return }
+                    handler(live, response)
+                } : nil
+                let onCopy: (() -> Void)? = (item.streamID == nil && response != nil) ? {
+                    guard let response else { return }
+                    copy(response, of: state)
+                } : nil
+
+                TickerDeliveryTrack(
+                    evaluation: evaluation,
+                    isWaking: response.map { store.wake.sending.contains($0.id) } ?? false,
+                    isCopied: copied,
+                    onWake: onWake,
+                    onReroute: onReroute,
+                    onCopy: onCopy
+                )
+            }
         }
-        if let line = TickerReceiptLine.evaluate(for: state, sender: item.source, isListening: isListening(state), now: now) {
-            TickerCardActionFlowLayout(spacing: metrics.space(7), lineSpacing: metrics.space(5)) {
-                HStack(spacing: metrics.space(6)) {
-                    Circle().fill(line.tone.color).frame(width: 7, height: 7)
-                    Text(line.text).foregroundStyle(palette.secondaryText).fixedSize(horizontal: false, vertical: true)
-                }
-                if line.tone == .waiting, item.streamID == nil, let state, let response = state.response {
-                    if live.wakeKey != nil, state.deliveredToAgentAt == nil {
-                        Button("Encaminhar ao T3") {
-                            let target = live
-                            Task { await store.wake.forward(target, responseID: response.id, store: store) }
-                        }
-                        .disabled(store.wake.sending.contains(response.id))
-                        .foregroundStyle(MiniBoxTheme.actionToken(for: .positive).foregroundColor)
-                        .help("Chamar a conversa original para buscar esta resposta no Radar")
-                    }
-                    Button(copied ? "Copiado" : item.origin == nil ? "Copiar para a IA" : "Copiar e abrir") {
-                        copy(response, of: state)
-                        if copied, let origin = item.origin { NSWorkspace.shared.open(origin.link) }
-                    }
-                        .foregroundStyle(RadarGlass.metric).help("Se \(item.source) não buscar, cole na conversa dela")
-                }
-            }.font(metrics.font(12))
+    }
+
+    private func facts(for state: TickerInteractionState) -> TickerDeliveryFacts {
+        var result = TickerDeliveryFacts(
+            state: state,
+            hasLiveListener: isListening(state),
+            sender: item.source
+        )
+        if let responseID = state.response?.id, let localWake = manualWakeRequestedAt[responseID] {
+            result.wakeRequestedAt = result.wakeRequestedAt ?? localWake
         }
+        return result
     }
 
     private func isListening(_ state: TickerInteractionState?) -> Bool {
@@ -954,15 +945,7 @@ struct TickerDeliveryStatus: View {
     }
 
     private func copy(_ response: TickerUserResponse, of state: TickerInteractionState) {
-        var words = "[MiniBox 2-Way Reply] interaction_id=\(state.interactionID) response_id=\(response.id.uuidString) action=\(response.actionID) note=\(response.inputText ?? "")"
-        let fields = response.toDictionary().filter {
-            ["form_values", "selected_choices", "checked_ids", "selected_variant_id", "visual_pins", "decision_answers"].contains($0.key)
-        }
-        if !response.formValues.isEmpty || !response.selectedChoices.isEmpty || !response.checkedIDs.isEmpty ||
-            response.selectedVariantID != nil || !response.visualPins.isEmpty || !response.decisionAnswers.isEmpty,
-           let data = try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys) {
-            words += "\n" + String(decoding: data, as: UTF8.self)
-        }
+        let words = TickerDeliveryContextClipboard.text(for: live, state: state, response: response)
         NSPasteboard.general.clearContents()
         copied = NSPasteboard.general.setString(words, forType: .string)
     }

@@ -35,7 +35,9 @@ public extension MiniBoxTheme {
         // Cards on the pane.
         public static let light = SRGB(r: 0.17, g: 0.22, b: 0.34).color.opacity(0.89)
         public static let shade = SRGB(r: 0.090, g: 0.127, b: 0.23).color.opacity(0.81)
-        public static let row = SRGB(r: 0.075, g: 0.135, b: 0.215).color.opacity(0.80)
+        public static let rowSRGB = SRGB(r: 0.075, g: 0.135, b: 0.215)
+        public static let rowOpacity = 0.80
+        public static let row = rowSRGB.color.opacity(rowOpacity)
         public static var surface: LinearGradient {
             LinearGradient(colors: [light, shade], startPoint: .topLeading, endPoint: .bottomTrailing)
         }
@@ -58,6 +60,129 @@ public extension MiniBoxTheme {
         public static var pearl: LinearGradient {
             LinearGradient(colors: [.white, pearlShade, .white.opacity(0.87)], startPoint: .top, endPoint: .bottom)
         }
+
+        /// High-contrast delivery tone tokens (R18). Every `ink` passes WCAG >= 4.5:1 on Vidro, Fosco and Sólido
+        /// over both white and black desktops; every `badgeInk` on `badgeFill` passes >= 4.5:1 (attention pairs dark ink with amber).
+        public static func deliveryToneStyle(for tone: DeliveryTone) -> DeliveryToneStyle {
+            switch tone {
+            case .info:
+                return DeliveryToneStyle(
+                    tone: .info,
+                    ink: SRGB(r: 0.902, g: 0.925, b: 0.969),         // #E6ECF7
+                    badgeFill: SRGB(r: 0.106, g: 0.149, b: 0.231),   // #1B263B
+                    badgeInk: Obsidian.RGB.ink,                      // #EDF1F7
+                    dot: SRGB(r: 0.773, g: 0.831, b: 0.925),         // #C5D4EC
+                    borderOpacity: 0.34,
+                    symbolName: tone.symbolName
+                )
+            case .queued:
+                // Calm sky blue — never red.
+                return DeliveryToneStyle(
+                    tone: .queued,
+                    ink: SRGB(r: 0.659, g: 0.847, b: 1.0),           // #A8D8FF
+                    badgeFill: SRGB(r: 0.071, g: 0.153, b: 0.259),   // #122742
+                    badgeInk: SRGB(r: 0.659, g: 0.847, b: 1.0),      // #A8D8FF
+                    dot: SRGB(r: 0.486, g: 0.769, b: 0.980),         // #7CC4FA
+                    borderOpacity: 0.45,
+                    symbolName: tone.symbolName
+                )
+            case .attention:
+                // Warm amber fill paired strictly with Obsidian dark ink (#071013) — never white on amber (R18).
+                return DeliveryToneStyle(
+                    tone: .attention,
+                    ink: SRGB(r: 1.0, g: 0.847, b: 0.522),           // #FFD885
+                    badgeFill: SRGB(r: 0.961, g: 0.722, b: 0.255),   // #F5B841
+                    badgeInk: Obsidian.RGB.darkInk,                  // #071013
+                    dot: SRGB(r: 0.961, g: 0.722, b: 0.255),         // #F5B841
+                    borderOpacity: 0.55,
+                    symbolName: tone.symbolName
+                )
+            case .live:
+                // Verified live green.
+                return DeliveryToneStyle(
+                    tone: .live,
+                    ink: SRGB(r: 0.557, g: 0.941, b: 0.769),         // #8EF0C4
+                    badgeFill: SRGB(r: 0.055, g: 0.161, b: 0.114),   // #0E291D
+                    badgeInk: SRGB(r: 0.557, g: 0.941, b: 0.769),    // #8EF0C4
+                    dot: SRGB(r: 0.294, g: 0.878, b: 0.616),         // #4BE09D
+                    borderOpacity: 0.42,
+                    symbolName: tone.symbolName
+                )
+            case .done:
+                // Calm completed emerald-mint.
+                return DeliveryToneStyle(
+                    tone: .done,
+                    ink: SRGB(r: 0.749, g: 0.961, b: 0.894),         // #BFF5E4
+                    badgeFill: SRGB(r: 0.059, g: 0.176, b: 0.141),   // #0F2D24
+                    badgeInk: SRGB(r: 0.749, g: 0.961, b: 0.894),    // #BFF5E4
+                    dot: SRGB(r: 0.459, g: 0.910, b: 0.769),         // #75E8C4
+                    borderOpacity: 0.38,
+                    symbolName: tone.symbolName
+                )
+            case .failed:
+                // High-contrast crimson surface + rose ink (real failures only).
+                return DeliveryToneStyle(
+                    tone: .failed,
+                    ink: SRGB(r: 1.0, g: 0.722, b: 0.745),           // #FFB8BE
+                    badgeFill: SRGB(r: 0.180, g: 0.067, b: 0.082),   // #2E1115
+                    badgeInk: SRGB(r: 1.0, g: 0.722, b: 0.745),      // #FFB8BE
+                    dot: SRGB(r: 0.949, g: 0.361, b: 0.329),         // #F25C54
+                    borderOpacity: 0.52,
+                    symbolName: tone.symbolName
+                )
+            }
+        }
+    }
+
+    /// Semantic delivery status tones shared across Radar, Theater and inline composers (R18 · WCAG >= 4.5:1).
+    enum DeliveryTone: String, CaseIterable, Equatable, Hashable, Sendable {
+        case info
+        case queued
+        case attention
+        case live
+        case done
+        case failed
+
+        /// Valid macOS SF Symbol representing this tone.
+        public var symbolName: String {
+            switch self {
+            case .info: "info.circle.fill"
+            case .queued: "clock.fill"
+            case .attention: "exclamationmark.triangle.fill"
+            case .live: "checkmark.circle.fill"
+            case .done: "checkmark.seal.fill"
+            case .failed: "exclamationmark.octagon.fill"
+            }
+        }
+    }
+
+    /// Contrast-verified palette for a `DeliveryTone`.
+    struct DeliveryToneStyle: Equatable, Sendable {
+        public let tone: DeliveryTone
+        /// Text/icon ink drawn directly on VetoGlass or Obsidian surfaces.
+        public let ink: SRGB
+        /// Pill/badge fill color (for `.attention`, solid amber paired with dark ink).
+        public let badgeFill: SRGB
+        /// Ink drawn inside `badgeFill`.
+        public let badgeInk: SRGB
+        /// Step dot and progress connector accent (never placed under white text).
+        public let dot: SRGB
+        /// Opacity applied to `dot` for subtle borders and halos.
+        public let borderOpacity: Double
+        /// Valid macOS SF Symbol for this tone.
+        public let symbolName: String
+
+        public var inkColor: Color { ink.color }
+        public var badgeFillColor: Color { badgeFill.color }
+        public var badgeInkColor: Color { badgeInk.color }
+        public var dotColor: Color { dot.color }
+        public var borderColor: Color { dot.color.opacity(borderOpacity) }
+        public var badgeContrastRatio: Double { MiniBoxTheme.wcagContrastRatio(badgeInk, badgeFill) }
+    }
+
+    /// Convenience alias for `VetoGlass.deliveryToneStyle(for:)`.
+    static func deliveryToneStyle(for tone: DeliveryTone) -> DeliveryToneStyle {
+        VetoGlass.deliveryToneStyle(for: tone)
     }
 }
 
