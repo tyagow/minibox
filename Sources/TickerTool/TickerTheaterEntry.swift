@@ -10,6 +10,8 @@ enum TickerTheaterEntry {
     static let symbol = MiniBoxTheaterEntry.symbol
     static let keycap = MiniBoxTheaterEntry.keycap
     static let hint = "Abre no Teatro o card aberto ou, sem card aberto, o primeiro que precisa de você."
+    /// The name of the mask on every Foco card (W16W): that card, on stage, in the same window.
+    static let cardName = "Abrir no Teatro"
 
     /// ⌘⇧T, exactly. It types nothing, so it also works while the reply field has focus.
     static func isShortcut(modifiers: NSEvent.ModifierFlags, key: String?) -> Bool {
@@ -30,6 +32,8 @@ extension TickerHUDController {
     var theaterController: TickerHUDController { theaterOwner ?? self }
 
     var theaterTarget: TickerItem? {
+        // In the Teatro lens the card on stage stays the target: ⌘⇧T and the 🎭 icons keep it.
+        if let id = theaterLens?.navigator.itemID, let staged = store.items.first(where: { $0.id == id }) { return staged }
         let selected = state.selectedItemID.flatMap { id in
             store.items.first { $0.id == id } ?? store.archivedItems.first { $0.id == id }
         }
@@ -42,10 +46,16 @@ extension TickerHUDController {
             shown: shown)
     }
 
-    /// The only call that opens Teatro. Without an item it opens `theaterTarget`. The window goes on the screen of the
-    /// Radar that asked; the conversation runs through `theaterController`.
+    /// The only call that opens Teatro. Without an item it opens `theaterTarget`. In the main window, while its Radar is
+    /// on screen, the card goes on stage in that same window, in the Teatro lens (W16W). Elsewhere (the detached Radar)
+    /// the Teatro window opens on the screen of the Radar that asked. Either way the conversation runs through
+    /// `theaterController`.
     func openTheater(_ item: TickerItem? = nil) {
         guard let item = item ?? theaterTarget else { return }
+        if hostsTheaterInWindow {
+            showTheaterLens(item)
+            return
+        }
         TickerTheaterWindowController.shared.open(item: item, controller: theaterController, screen: anchorScreen)
     }
 

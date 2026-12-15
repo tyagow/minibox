@@ -115,6 +115,10 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     /// The controller Teatro speaks through. The main window's Radar points at the detached Radar's controller, so a
     /// Teatro opened from either window keeps one reply target, one sent mark and one dictation state. Nil: this one.
     @ObservationIgnored weak var theaterOwner: TickerHUDController?
+    /// The Teatro lens of the main window (W16W): the card on stage and the lens Esc goes back to. Nil: another lens.
+    var theaterLens: TickerTheaterLensState?
+    /// The main window's Radar surface while it is on screen, so `openTheater(_:)` knows it can stage the card there.
+    @ObservationIgnored var surfaceHost: TickerHostWindowBox?
     private var expiryTimer: Timer?
     private var frameBeforeGesture: NSRect?
     private var frameBeforeTemporaryExpand: NSRect?
@@ -499,6 +503,16 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     /// An agent request never interrupts an edit or opens a hidden window.
     public func present(_ presentation: TickerHUDPresentation, userInitiated: Bool = true) {
         guard userInitiated || !isProtected, place == .floating || presentation != .bar else { return }
+        // Teatro is a lens of the main window only; the detached window opens the Teatro window, as before (W16W).
+        if presentation == .theater {
+            if userInitiated { openTheater() }
+            return
+        }
+        // An agent never takes the stage from under the user; the user's own lens choice leaves the Teatro.
+        if theaterLens != nil {
+            guard userInitiated else { return }
+            theaterLens = nil
+        }
         if userInitiated { wokeItself = false }
         // Every entry into Foco starts on the deck, even when the same view is chosen again.
         if presentation == .focus, let selected = state.selectedItemID { focusPreviewID = selected }

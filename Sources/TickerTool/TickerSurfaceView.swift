@@ -97,7 +97,10 @@ private struct TickerSurfaceContent: View {
                 : nil)
     }
 
-    private var view: TickerHUDPresentation { controller.layout.view }
+    /// The lens on screen. Teatro is never the saved lens: while a card is on stage the saved one waits for Esc (W16W).
+    private var view: TickerHUDPresentation { controller.shownLens }
+    /// The Teatro lens of the main window, while a card is on stage there.
+    private var theater: TickerTheaterLensState? { floating ? nil : controller.theaterLens }
     // A preview does not open a conversation, freeze the inbox or send a read receipt.
     private var deck: Bool { view == .focus }
     private var isStage: Bool { view == .paths }
@@ -126,10 +129,12 @@ private struct TickerSurfaceContent: View {
                         rail.frame(width: railWidth)
                         VStack(spacing: 0) {
                             overdueBanner
-                            // Foco sets its heading on this band itself, beside the lenses (W16S).
-                            if selected == nil && !deck { lensBand(EmptyView()) }
+                            // Foco sets its heading on this band itself, beside the lenses (W16S); Teatro closes its own
+                            // top bar with the lenses (W16W).
+                            if selected == nil && !deck && theater == nil { lensBand(EmptyView()) }
                             content(split: split, width: width).tickerRadarFrame("content")
-                            if !deck && (selected == nil || controller.commandOpen) { commandBar(width: width) }
+                            // The stage has its own reply box: one field on screen.
+                            if !deck && theater == nil && (selected == nil || controller.commandOpen) { commandBar(width: width) }
                         }
                     }
                     if deck && (selected == nil || controller.commandOpen) {
@@ -151,6 +156,8 @@ private struct TickerSurfaceContent: View {
         }
         .onChange(of: state.selectedItemID) { _, id in
             if id != nil, controller.commandOpen { controller.closeCommand() }
+            // A card opened from elsewhere (the glass bar's notice) shows in the lens the Teatro came from.
+            if id != nil, theater != nil { controller.leaveTheaterLens() }
         }
         .onChange(of: controller.visibleItems, initial: true) { _, items in
             Task { await controller.storyController.update(items) }
@@ -171,6 +178,8 @@ private struct TickerSurfaceContent: View {
             }
         }
         .onAppear {
+            // The main window can stage a card in this Radar while it is on screen (W16W).
+            if !floating { controller.surfaceHost = host }
             // The main Radar survives a trip to another page. Resume the preview unless a draft needs the reading.
             if !floating, deck, state.selectedItemID != nil, !controller.hasUnsavedUserDraft { controller.closeDetail() }
             if controller.focusedDecision != nil { state.isUserEditing = true }
@@ -182,7 +191,12 @@ private struct TickerSurfaceContent: View {
             controller.decisionVoice.stopListening(commitFinal: false)
             controller.handsFree.cancelWhisper()
         }
-        .onDisappear { if !floating { controller.endEditing() } }
+        .onDisappear {
+            if !floating {
+                controller.endEditing()
+                if controller.surfaceHost === host { controller.surfaceHost = nil }
+            }
+        }
         .environment(\.colorScheme, .dark)
         .buttonStyle(.plain)
         .font(metrics.font(12, weight: .medium))
@@ -603,12 +617,14 @@ private struct TickerSurfaceContent: View {
     }
 
     /// The lenses as one segmented capsule at the top right of the content. In the main window the chosen lens shows
-    /// its name; the detached window shows icons only. Each lens has its name and number key on hover; 1 to 5 choose.
+    /// its name; the detached window shows icons only. Each lens has its name and number key on hover; 1 to 6 choose.
+    /// Teatro, the last, stages a card in the main window and opens the Teatro window from the detached one (W16W).
     private func lensSegment(wide: Bool) -> some View {
         let side = metrics.controlHeight(30)
         return HStack(spacing: metrics.space(2)) {
             ForEach(TickerRadarChrome.lenses, id: \.mode) { mode, name, shortcut in
                 let on = mode == view
+                let empty = mode == .theater && !on && controller.theaterTarget == nil
                 Button { controller.present(mode) } label: {
                     HStack(spacing: metrics.space(6)) {
                         Image(systemName: mode.symbolName).font(metrics.font(14, weight: .semibold))
@@ -627,6 +643,7 @@ private struct TickerSurfaceContent: View {
                 }
                 .buttonStyle(.plain)
                 .miniBoxIconLabel(name: name, shortcut: shortcut, side: .bottom)
+                .disabled(empty).opacity(empty ? 0.45 : 1)
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
@@ -823,12 +840,18 @@ private struct TickerSurfaceContent: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(motion, value: state.selectedItemID)
+        // Reduce Motion: the Teatro lens comes and goes at once.
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.settle, value: theater == nil)
         .clipped()
     }
 
     /// `beside` is true when the list shares the window with an open card: only then does it fold into a narrow column.
     @ViewBuilder private func overview(width: CGFloat, beside: Bool = false) -> some View {
-        if deck { TickerFocusDeck(controller: controller, palette: palette) { AnyView(lensBand($0)) } }
+        if let theater {
+            TickerTheaterLensView(controller: controller, lens: theater, lenses: AnyView(lensSegment(wide: true)))
+                .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.985)))
+        }
+        else if deck { TickerFocusDeck(controller: controller, palette: palette) { AnyView(lensBand($0)) } }
         else if isStage { stage }
         else if items.isEmpty { empty }
         else {

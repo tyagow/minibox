@@ -145,6 +145,9 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// True while the Teatro window is on screen. The main window's Teatro lens never opens it (W16W).
+    var isShowing: Bool { window?.isVisible == true }
+
     func close() {
         guard let win = window else { return }
         frameBeforeEdgeToEdge = nil
@@ -197,6 +200,8 @@ struct TickerTheaterStageView: View {
     var startQuestion = 0
     /// Which item is on stage. The window's navigator switches it in place; without one the list only shows.
     var navigator: TickerTheaterNavigator?
+    /// Set when the stage is the Teatro lens of the main window (W16W); nil in the Teatro window.
+    var inWindow: TickerTheaterInWindow?
 
     @State private var sceneHistory: VisualSceneReframeHistory?
     @State private var compiledKey: String = ""
@@ -258,7 +263,7 @@ struct TickerTheaterStageView: View {
             }
         }
         // The one window glass: Vidro, Fosco or Sólido, as chosen in Ajustes › Estilo e tema.
-        .miniBoxWindowShell(.system)
+        .tickerTheaterShell(inWindow: inWindow != nil)
         // Esc closes the Teatro only after the large viewer and this card's undo window (TickerEscapeOrder).
         .onExitCommand(perform: onClose)
         .tickerEscapeOrder(controller, onlyItemID: itemID)
@@ -580,59 +585,114 @@ struct TickerTheaterStageView: View {
         if item.canReachSender { controller.talkTarget = .worker }
     }
 
+    /// In the main window a narrow stage lays its top bar on two rows (W16W): where the card is and the lenses, then the
+    /// map and the stage tools. Still one bar above the stage; the Teatro window keeps its one row.
+    private var barOnTwoRows: Bool {
+        guard let inWindow else { return false }
+        return inWindow.width / max(1, metrics.text) < TickerTheaterInWindow.oneRowFrom
+    }
+
     private func theaterTopBar(for item: TickerItem, entries: [TickerTheaterMapEntry]) -> some View {
-        let column = hasColumn(item)
-        let many = entries.count > 1
-        return HStack(spacing: metrics.space(10)) {
+        Group {
+            if barOnTwoRows {
+                VStack(spacing: metrics.space(4)) {
+                    HStack(spacing: metrics.space(10)) {
+                        barLead(item)
+                        Spacer(minLength: 0)
+                        barEnd
+                    }
+                    .frame(height: metrics.controlHeight(40))
+                    HStack(spacing: metrics.space(10)) {
+                        barDots(item, entries: entries, limit: 5)
+                        Spacer(minLength: 0)
+                        barTools(item, entries: entries)
+                    }
+                    .frame(height: metrics.controlHeight(36))
+                }
+                .padding(.vertical, metrics.space(4))
+            } else {
+                HStack(spacing: metrics.space(10)) {
+                    barLead(item)
+                    barDots(item, entries: entries, limit: TickerTheaterMap.maxDots)
+                    Spacer(minLength: 0)
+                    barTools(item, entries: entries)
+                    barEnd
+                }
+                .frame(height: metrics.controlHeight(44))
+            }
+        }
+        .padding(.horizontal, metrics.space(16))
+        .background(MiniBoxTheaterGlass.band)
+        .tickerTheaterDragHandle(inWindow: inWindow != nil)
+    }
+
+    /// Where the card is: the window controls' place (or, in the main window, the way back), its state, sender and age.
+    @ViewBuilder private func barLead(_ item: TickerItem) -> some View {
+        if let inWindow {
+            // In the main window: back to the lens the Teatro came from (Esc), where the window controls would be.
+            MiniBoxBarButton(icon: "chevron.backward", inWindow.backName, keycap: "Esc", tooltipAlignment: .bottomLeading,
+                             action: onClose)
+        } else {
             // Clear space for native macOS traffic lights in fullSizeContentView titlebar.
             Color.clear.frame(width: 66, height: 1)
-            Circle()
-                .fill(item.hasPendingInteraction ? TickerTheme.radar : MiniBoxTheme.signalGreen)
-                .frame(width: 8, height: 8)
-            Text("Teatro · \(item.source)").lineLimit(1)
-                .font(metrics.font(13, weight: .semibold))
-                .foregroundStyle(palette.secondaryText)
-                .layoutPriority(-1)
-            // The report's real age, kept current while the window stays open.
-            TimelineView(.periodic(from: .now, by: 30)) { context in
-                Text("· " + TheaterAge.format(item.createdAt, now: context.date)).lineLimit(1)
-                    .font(metrics.font(12, weight: .medium))
-                    .foregroundStyle(palette.tertiaryText)
-            }
+        }
+        Circle()
+            .fill(item.hasPendingInteraction ? TickerTheme.radar : MiniBoxTheme.signalGreen)
+            .frame(width: 8, height: 8)
+        Text("Teatro · \(item.source)").lineLimit(1)
+            .font(metrics.font(13, weight: .semibold))
+            .foregroundStyle(palette.secondaryText)
             .layoutPriority(-1)
-            // "Itens do Radar" collapsed to dots, whenever the list is not open in the column.
-            if many, !(itemsOpen && column) {
-                TickerTheaterMapDots(entries: entries, currentID: item.id, onSelect: select)
+        // The report's real age, kept current while the window stays open.
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            Text("· " + TheaterAge.format(item.createdAt, now: context.date)).lineLimit(1)
+                .font(metrics.font(12, weight: .medium))
+                .foregroundStyle(palette.tertiaryText)
+        }
+        .layoutPriority(-1)
+    }
+
+    /// "Itens do Radar" collapsed to dots, whenever the list is not open in the column.
+    @ViewBuilder private func barDots(_ item: TickerItem, entries: [TickerTheaterMapEntry], limit: Int) -> some View {
+        if entries.count > 1, !(itemsOpen && hasColumn(item)) {
+            TickerTheaterMapDots(entries: entries, currentID: item.id, onSelect: select, limit: limit)
+        }
+    }
+
+    @ViewBuilder private func barTools(_ item: TickerItem, entries: [TickerTheaterMapEntry]) -> some View {
+        if entries.count > 1, hasColumn(item) {
+            MiniBoxBarButton(icon: "list.bullet.rectangle", itemsOpen ? "Mostrar o roteiro (↑ ↓ trocam o item)" : "Itens do Radar (↑ ↓)",
+                             color: RadarGlass.amber, isOn: itemsOpen, action: toggleItems)
+        }
+        if readsReport(item) {
+            depthControl
+            speakButton(for: item)
+        }
+        if hasConversationRail(item) {
+            let chatOpen = isConversationShown(item)
+            MiniBoxBarButton(icon: "bubble.left.and.bubble.right", chatOpen ? "Recolher chat com IA" : "Abrir chat com IA",
+                             color: MiniBoxTheme.signalGreen, isOn: chatOpen) {
+                if chatOpen { showChatRail = false } else { openConversation() }
             }
-            Spacer(minLength: 0)
-            if many, column {
-                MiniBoxBarButton(icon: "list.bullet.rectangle", itemsOpen ? "Mostrar o roteiro (↑ ↓ trocam o item)" : "Itens do Radar (↑ ↓)",
-                                 color: RadarGlass.amber, isOn: itemsOpen, action: toggleItems)
-            }
-            if readsReport(item) {
-                depthControl
-                speakButton(for: item)
-            }
-            if hasConversationRail(item) {
-                let chatOpen = isConversationShown(item)
-                MiniBoxBarButton(icon: "bubble.left.and.bubble.right", chatOpen ? "Recolher chat com IA" : "Abrir chat com IA",
-                                 color: MiniBoxTheme.signalGreen, isOn: chatOpen) {
-                    if chatOpen { showChatRail = false } else { openConversation() }
-                }
-            }
+        }
+        if inWindow == nil {
             MiniBoxBarButton(icon: "arrow.up.left.and.arrow.down.right", "Alternar tela cheia",
                              keycap: "⌘⇧F", action: onToggleNativeFullScreen)
                 .keyboardShortcut("f", modifiers: [.command, .shift])
-            // A report has its Arquivar beside OK, at the bottom: one place for it.
-            if controller.store.items.contains(where: { $0.id == item.id }), !reportBarShown(item) {
-                MiniBoxBarButton(icon: "archivebox", "Arquivar e passar ao próximo", keycap: "E") { archive(item) }
-            }
+        }
+        // A report has its Arquivar beside OK, at the bottom: one place for it.
+        if controller.store.items.contains(where: { $0.id == item.id }), !reportBarShown(item) {
+            MiniBoxBarButton(icon: "archivebox", "Arquivar e passar ao próximo", keycap: "E") { archive(item) }
+        }
+    }
+
+    @ViewBuilder private var barEnd: some View {
+        if let inWindow {
+            // The Radar's lenses close the bar: one bar above the stage, and Teatro is the lens shown as chosen.
+            inWindow.lenses.tickerRadarFrame("lens")
+        } else {
             MiniBoxBarButton(icon: "xmark", "Fechar o Teatro", keycap: "Esc", action: onClose)
         }
-        .padding(.horizontal, metrics.space(16))
-        .frame(height: metrics.controlHeight(44))
-        .background(MiniBoxTheaterGlass.band)
-        .miniBoxWindowDragHandle(zoomOnDoubleClick: true)
     }
 
     private func decisionSheetTheaterBody(
