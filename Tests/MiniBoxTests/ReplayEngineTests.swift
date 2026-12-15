@@ -417,15 +417,18 @@ struct ReplayEngineTests {
         let pb0 = try Self.makeSolid420vBuffer(width: 640, height: 360, luma: 55, cb: 205, cr: 105)
         let pb1 = try Self.makeSolid420vBuffer(width: 640, height: 360, luma: 190, cb: 85, cr: 190)
 
-        // Under a loaded full suite the encoder may drop both frames, and an empty segment is discarded by
-        // design. Retry the recording instead of failing: the test is about the keyframe index, not the encoder.
+        // Under a loaded full suite the hardware encoder may return no frame, and an empty segment is discarded
+        // by design. Retry the recording instead of failing: the test is about the keyframe index, not the
+        // encoder. Back-to-back retries all failed under load (3 pre-push runs on 2026-12-15), so each retry
+        // waits longer, which lets the other suites' encoders finish.
         func recordSegment(startingAt start: Date, end: Date) async throws -> ReplaySegment {
-            for _ in 0..<6 {
+            for attempt in 0..<8 {
+                if attempt > 0 { try await Task.sleep(for: .milliseconds(750 * attempt)) }
                 let before = await store.segments().count
                 let segment = try await recordOnce(startingAt: start, end: end)
                 if await store.segments().count > before, let segment { return segment }
             }
-            return try #require(nil as ReplaySegment?, "no segment after 6 recordings")
+            return try #require(nil as ReplaySegment?, "no segment after 8 recordings")
         }
 
         func recordOnce(startingAt start: Date, end: Date) async throws -> ReplaySegment? {
