@@ -111,7 +111,10 @@ public struct TickerDeliveryTrack: View {
         return VStack(alignment: .leading, spacing: 0) {
             statusHeader
             ViewThatFits(in: .horizontal) {
+                // Rigid height: the step labels may shrink to fit a narrow column, so without this a parent stack
+                // short on height squeezed them instead of growing the card (small labels at 1.44× in XL).
                 fiveStepRail
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, metrics.space(10))
                     .frame(minWidth: innerTrackMinimumWidth, idealWidth: innerTrackMinimumWidth, maxWidth: .infinity)
                 Color.clear
