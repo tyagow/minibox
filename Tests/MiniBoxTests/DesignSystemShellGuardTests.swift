@@ -268,30 +268,70 @@ struct DesignSystemShellGuardTests {
         "Sources/TickerTool/VetoPresentationView.swift": 3,
     ]
 
+    /// The Estúdio and the Radar rail wait on their redesigns (2026-12-15); every other file moves with MiniBoxTheme.Motion.
     static let springLiterals: [String: Int] = [
-        "Sources/MiniBoxApp/MainWindowView.swift": 4,
-        "Sources/MiniBoxApp/Settings/SettingRow.swift": 3,
-        "Sources/MiniBoxApp/Settings/SettingsHome.swift": 2,
-        "Sources/MiniBoxCore/MiniBoxDiagramView.swift": 1,
-        "Sources/MiniBoxCore/MiniBoxLocalPrototypeStage.swift": 3,
-        "Sources/MiniBoxCore/MiniBoxToolDock.swift": 1,
-        "Sources/MiniBoxCore/MiniBoxVisualCanvasView.swift": 2,
-        "Sources/MiniBoxCore/MiniBoxVisualMockSandbox.swift": 1,
         "Sources/PrismTool/ChatImageStudioView.swift": 6,
         "Sources/PrismTool/ImageStudioCanvas.swift": 1,
         "Sources/PrismTool/ImageStudioSidebar.swift": 10,
         "Sources/PrismTool/ImageStudioTheme.swift": 4,
-        "Sources/SnapShotTool/CaptureModePicker.swift": 1,
-        "Sources/SnapShotTool/FloatingToolbarView.swift": 1,
-        "Sources/SnapShotTool/ReplayTimeRibbonView.swift": 3,
-        "Sources/SnapShotTool/SnapShotPage.swift": 1,
-        "Sources/SnapShotTool/SnapshotStudioChatView.swift": 2,
-        "Sources/TickerTool/TickerAIChannelFilter.swift": 1,
-        "Sources/TickerTool/TickerFocusDeck.swift": 1,
-        "Sources/TickerTool/TickerPassiveDecisionAdapter.swift": 1,
-        "Sources/TickerTool/TickerRadarViews.swift": 2,
-        "Sources/TickerTool/TickerReadingLayers.swift": 1,
         "Sources/TickerTool/TickerSurfaceView.swift": 1,
     ]
+
+    // MARK: Motion respects Reduce Motion (2026-12-15)
+
+    /// Files whose raw springs became MiniBoxTheme.Motion tokens. Each reads Reduce Motion, and every line that moves
+    /// with `settle` or `pop` asks `reduceMotion` first (nil or `Motion.fade` when it is on). A shared
+    /// `var spring: Animation? { reduceMotion ? nil : … }` counts, because the token sits on that line.
+    static let motionTokenFiles: [String] = [
+        "Sources/MiniBoxApp/MainWindowView.swift",
+        "Sources/MiniBoxApp/Settings/SettingRow.swift",
+        "Sources/MiniBoxApp/Settings/SettingsHome.swift",
+        "Sources/MiniBoxCore/MiniBoxDiagramView.swift",
+        "Sources/MiniBoxCore/MiniBoxLocalPrototypeStage.swift",
+        "Sources/MiniBoxCore/MiniBoxToolDock.swift",
+        "Sources/MiniBoxCore/MiniBoxVisualCanvasView.swift",
+        "Sources/MiniBoxCore/MiniBoxVisualMockSandbox.swift",
+        "Sources/SnapShotTool/CaptureModePicker.swift",
+        "Sources/SnapShotTool/FloatingToolbarView.swift",
+        "Sources/SnapShotTool/ReplayTimeRibbonView.swift",
+        "Sources/SnapShotTool/SnapShotPage.swift",
+        "Sources/SnapShotTool/SnapshotStudioChatView.swift",
+        "Sources/TickerTool/TickerAIChannelFilter.swift",
+        "Sources/TickerTool/TickerFocusDeck.swift",
+        "Sources/TickerTool/TickerPassiveDecisionAdapter.swift",
+        "Sources/TickerTool/TickerRadarViews.swift",
+        "Sources/TickerTool/TickerReadingLayers.swift",
+    ]
+
+    static let movingTokenPattern = #"MiniBoxTheme\.Motion\.(?:settle|pop)\b"#
+
+    /// Lines that move with `settle` or `pop` without asking `reduceMotion` on the same line.
+    static func motionIgnoringReduceMotion(_ lines: [String]) -> [String] {
+        let moving = regex(movingTokenPattern)
+        return lines.filter { count(moving, in: [$0]) > 0 && !$0.contains("reduceMotion") }
+    }
+
+    @Test("Every file that moved to MiniBoxTheme.Motion reads Reduce Motion where it animates")
+    func motionTokensRespectReduceMotion() {
+        for file in Self.motionTokenFiles {
+            guard let lines = Self.sources[file] else { Issue.record("\(file) is gone: remove it from motionTokenFiles"); continue }
+            #expect(lines.contains { $0.contains("@Environment(\\.accessibilityReduceMotion)") },
+                    "\(file) animates but does not read @Environment(\\.accessibilityReduceMotion)")
+            #expect(Self.count(Self.regex(Self.movingTokenPattern), in: lines) > 0, "\(file) no longer uses MiniBoxTheme.Motion")
+            for line in Self.motionIgnoringReduceMotion(lines) {
+                Issue.record("\(file) moves without asking Reduce Motion: \(line)")
+            }
+        }
+    }
+
+    @Test("The Reduce Motion guard sees a line that ignores it")
+    func reduceMotionGuardSeesViolations() {
+        let lines = Self.code("""
+        .animation(MiniBoxTheme.Motion.settle, value: place)
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.pop, value: count)
+        withAnimation(MiniBoxTheme.Motion.fade) { shown = true }
+        """)
+        #expect(Self.motionIgnoringReduceMotion(lines) == [".animation(MiniBoxTheme.Motion.settle, value: place)"])
+    }
 
 }

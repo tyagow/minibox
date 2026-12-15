@@ -387,7 +387,7 @@ public struct ReplayScrubberStageView: View {
     }
 
     private var spring: Animation? {
-        reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86)
+        reduceMotion ? nil : MiniBoxTheme.Motion.settle
     }
 
     private var topBar: some View {
@@ -948,8 +948,8 @@ private struct ReplayCamera: View {
                         .offset(x: point.x * size.width * factor + x, y: point.y * size.height * factor + y)
                 }
             }
-            .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.94), value: target)
-            .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.9), value: zoom)
+            .animation(reduceMotion ? nil : MiniBoxTheme.Motion.settle, value: target)
+            .animation(reduceMotion ? nil : MiniBoxTheme.Motion.settle, value: zoom)
         }
         .aspectRatio(ratio, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.panel))

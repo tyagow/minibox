@@ -412,6 +412,7 @@ public final class SnapshotStudioRailState {
 // MARK: - Main Obsidian Snapshot Studio Side Rail View
 
 public struct SnapshotStudioChatView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     public static let railWidth: CGFloat = 368
     public static let minRailHeight: CGFloat = 420
     public static let maxRailHeight: CGFloat = 740
@@ -474,7 +475,7 @@ public struct SnapshotStudioChatView: View {
                         tab: tab,
                         isSelected: state.activeTab == tab
                     ) {
-                        withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                        withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.settle) {
                             state.selectTab(tab)
                         }
                     }
@@ -541,7 +542,7 @@ public struct SnapshotStudioChatView: View {
     private var providerSelectorSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
-                withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.settle) {
                     state.isProviderPickerOpen.toggle()
                 }
             } label: {

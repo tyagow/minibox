@@ -263,7 +263,7 @@ struct TickerAIChannelTabs: View {
             }
         }
         .padding(.horizontal, metrics.space(2))
-        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.86), value: filter)
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.settle, value: filter)
     }
 
     private func help(for channel: TickerAIChannelSummary) -> String {

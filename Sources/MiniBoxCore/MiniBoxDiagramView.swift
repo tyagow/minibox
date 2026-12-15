@@ -41,7 +41,7 @@ public struct MiniBoxDiagramView: View {
 
     private var lenses: [MiniBoxDiagramLens] { MiniBoxDiagramLens.all(for: diagram) }
     private var lens: MiniBoxDiagramLens { chosen.flatMap { lenses.contains($0) ? $0 : nil } ?? lenses[0] }
-    private var spring: Animation? { reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.84) }
+    private var spring: Animation? { reduceMotion ? nil : MiniBoxTheme.Motion.settle }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: chrome.space(12)) {

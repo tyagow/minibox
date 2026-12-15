@@ -27,7 +27,7 @@ public struct CaptureModePicker: View {
 
     public var body: some View {
         capsuleBar
-            .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.24, dampingFraction: 0.84), value: selection)
+            .animation(reduceMotion ? MiniBoxTheme.Motion.fade : MiniBoxTheme.Motion.pop, value: selection)
             .animation(.easeOut(duration: 0.13), value: hoveredMode)
     }
 

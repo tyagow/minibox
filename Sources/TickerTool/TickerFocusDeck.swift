@@ -56,7 +56,7 @@ struct TickerFocusDeck: View {
                         heading(order, width: width)
                         if news.isEmpty { Spacer(minLength: 0) }
                         cards(order, width: width)
-                            .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.90),
+                            .animation(reduceMotion ? nil : MiniBoxTheme.Motion.settle,
                                        value: order.item(at: 0)?.id)
                         Spacer(minLength: 0)
                     }

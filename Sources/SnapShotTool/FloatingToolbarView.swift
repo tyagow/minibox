@@ -96,6 +96,7 @@ public final class CaptureToolbarState {
 }
 
 struct FloatingToolbarView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var state: CaptureToolbarState
     let compact: Bool
 
@@ -331,7 +332,7 @@ struct FloatingToolbarView: View {
 
     private var aiDeckToggleButton: some View {
         Button {
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
+            withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.settle) {
                 state.isAIDeckOpen.toggle()
             }
             state.onToggleAIDeck?(state.isAIDeckOpen)

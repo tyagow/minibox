@@ -361,7 +361,7 @@ public struct MiniBoxVisualMockReviewView: View {
     }
 
     @State private var containerWidth: CGFloat = 820
-    private var motion: Animation? { reduceMotion ? nil : .spring(duration: 0.24) }
+    private var motion: Animation? { reduceMotion ? nil : MiniBoxTheme.Motion.settle }
     private var viewport: CGSize { CGSize(width: mock.viewportWidth, height: mock.viewportHeight) }
 
     public var body: some View {

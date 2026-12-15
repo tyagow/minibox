@@ -188,7 +188,7 @@ struct SettingsHome: View {
         guard let target = navigation.target else { return }
         // The rows of a new pane exist only on the next pass.
         Task { @MainActor in
-            withAnimation(reduceMotion ? nil : .spring(duration: 0.35)) {
+            withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.settle) {
                 reader.scrollTo(target, anchor: [SettingEntry.imageStudioID, "ai-mcp"].contains(target) ? .top : .center)
             }
         }
@@ -223,7 +223,7 @@ struct SettingsHome: View {
         }
         .padding(.bottom, 14)
         .padding(.leading, listWidth)
-        .animation(reduceMotion ? nil : .spring(duration: 0.3), value: offered.map(ObjectIdentifier.init))
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.settle, value: offered.map(ObjectIdentifier.init))
     }
 }
 

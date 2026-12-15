@@ -228,7 +228,7 @@ private struct SettingControlView: View {
     private func disclose(_ open: String, _ close: String) -> some View {
         let isOpen = navigation.opened == entry.id
         return Button {
-            withAnimation(reduceMotion ? nil : .spring(duration: 0.28)) { navigation.opened = isOpen ? nil : entry.id }
+            withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.settle) { navigation.opened = isOpen ? nil : entry.id }
         } label: {
             // Both words keep their place, so the row does not move when the word changes.
             ZStack {
@@ -291,7 +291,7 @@ struct SettingSegments: View {
         .padding(2)
         .background(SettingsLook.canvas, in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(SettingsLook.line))
-        .animation(reduceMotion ? nil : .spring(duration: 0.25), value: choice.selected)
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.pop, value: choice.selected)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
     }
@@ -312,7 +312,7 @@ struct SettingsSwitch: ToggleStyle {
                 }
                 .frame(minWidth: 40, minHeight: max(28, height))
                 .contentShape(Rectangle())
-                .animation(reduceMotion ? nil : .spring(duration: 0.22), value: configuration.isOn)
+                .animation(reduceMotion ? nil : MiniBoxTheme.Motion.pop, value: configuration.isOn)
         }
         .buttonStyle(.plain)
         .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
