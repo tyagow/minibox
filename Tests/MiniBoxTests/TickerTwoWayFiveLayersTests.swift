@@ -173,7 +173,7 @@ struct TickerTwoWayFiveLayersTests {
             f.board.post(text: "Board update \(index)")
             if index.isMultiple(of: 10) { await Task.yield() }
         }
-        #expect(f.board.item(interactionID: id) == nil)
+        #expect(f.board.item(interactionID: id)?.interaction?.response?.id == response.id)
         #expect(f.board.clear() == TickerStore.maxStoredItems)
         f.board = TickerStore(storageURL: f.board.storageURL)
         f.broker = TickerResponseBroker()

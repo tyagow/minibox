@@ -247,6 +247,7 @@ public final class TickerMCPHandler {
     ) {
         self.store = store
         self.config = config
+        store.activityLog = config
         self.broker = broker
         self.templateStore = templateStore
         self.principalStore = principalStore
@@ -1214,6 +1215,11 @@ public final class TickerMCPHandler {
         return .json(result, onTransportFailed: claims.isEmpty ? nil : failed, onTransportDelivered: ids.isEmpty && notifications.isEmpty ? nil : hook)
     }
 
+    private func canRemove(_ item: TickerItem, principal: TickerAuthenticatedPrincipal, includePinned: Bool) -> Bool {
+        let owner = item.interaction?.ownerPrincipalID ?? item.authenticatedPrincipalID
+        return (owner ?? "local") == principal.id && (!item.isPinned || (includePinned && owner == principal.id))
+    }
+
     private func routeRESTCommon(
         _ request: TickerHTTPRequest,
         cleanPath: String,
@@ -1343,9 +1349,9 @@ public final class TickerMCPHandler {
                 return handleRESTPostItem(request: request, principal: principal)
 
             case "DELETE":
-                let removed = store.clear(keepPinned: false) { item in
-                    guard let interaction = item.interaction else { return false }
-                    return !Self.canPrincipal(principal, accessInteraction: interaction)
+                let include = TickerInteractionRuntime.parseBool(request.json?["include_pinned"] ?? Self.parseQueryParameters(from: request.path)["include_pinned"]) == true
+                let removed = store.clear(principal: principal.id) { [self] item in
+                    !canRemove(item, principal: principal, includePinned: include)
                 }
                 return .json(["ok": true, "removed": removed])
 
@@ -1365,16 +1371,16 @@ public final class TickerMCPHandler {
                 guard let uuid = UUID(uuidString: rawID) else {
                     return .json(["error": "Invalid item UUID"], statusCode: 400, statusText: "Bad Request")
                 }
+                let include = TickerInteractionRuntime.parseBool(request.json?["include_pinned"] ?? Self.parseQueryParameters(from: request.path)["include_pinned"]) == true
                 if let existing = store.items.first(where: { $0.id == uuid }),
-                   let interaction = existing.interaction,
-                   !Self.canPrincipal(principal, accessInteraction: interaction) {
+                   !canRemove(existing, principal: principal, includePinned: include) {
                     return .json(
-                        ["error": "Forbidden: item belongs to an interaction owned by another principal."],
+                        ["error": "Forbidden: item is pinned or belongs to another principal."],
                         statusCode: 403,
                         statusText: "Forbidden"
                     )
                 }
-                let removed = store.dismiss(id: uuid)
+                let removed = store.dismiss(id: uuid, principal: principal.id)
                 if removed {
                     return .json(["ok": true, "dismissed_id": uuid.uuidString])
                 }
@@ -2004,6 +2010,7 @@ public final class TickerMCPHandler {
             activitySummary = "Returned \(slice.count) active item(s)"
 
         case "ticker_dismiss":
+            let include = arguments["include_pinned"] as? Bool == true
             let rawID = (arguments["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let rawDedupeKey = (arguments["dedupe_key"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -2014,16 +2021,15 @@ public final class TickerMCPHandler {
                     return response
                 }
                 if let existing = store.items.first(where: { $0.id == uuid }),
-                   let interaction = existing.interaction,
-                   !Self.canPrincipal(principal, accessInteraction: interaction) {
+                   !canRemove(existing, principal: principal, includePinned: include) {
                     response = mcpToolResponse(
-                        text: "Forbidden: item belongs to an interaction owned by another principal.",
+                        text: "Forbidden: item is pinned or belongs to another principal.",
                         isError: true
                     )
                     config.recordMCPActivity(toolName: name, summary: "Forbidden dismiss", isError: true)
                     return response
                 }
-                let removed = store.dismiss(id: uuid)
+                let removed = store.dismiss(id: uuid, principal: principal.id)
                 if !removed {
                     response = mcpToolResponse(text: "Item \(rawID) not found on board.", isError: true)
                     config.recordMCPActivity(toolName: name, summary: "Item not found", isError: true)
@@ -2037,10 +2043,7 @@ public final class TickerMCPHandler {
                 activitySummary = "Dismissed item \(uuid.uuidString.prefix(8))"
             } else if let key = rawDedupeKey, !key.isEmpty {
                 let matching = store.items.filter { $0.dedupeKey == key }
-                if matching.contains(where: { item in
-                    guard let interaction = item.interaction else { return false }
-                    return !Self.canPrincipal(principal, accessInteraction: interaction)
-                }) {
+                if matching.contains(where: { !canRemove($0, principal: principal, includePinned: include) }) {
                     response = mcpToolResponse(
                         text: "Forbidden: item with dedupe_key '\(key)' belongs to an interaction owned by another principal.",
                         isError: true
@@ -2048,7 +2051,7 @@ public final class TickerMCPHandler {
                     config.recordMCPActivity(toolName: name, summary: "Forbidden dismiss", isError: true)
                     return response
                 }
-                let removed = store.dismiss(dedupeKey: key)
+                let removed = store.dismiss(dedupeKey: key, principal: principal.id)
                 if !removed {
                     response = mcpToolResponse(text: "Item with dedupe_key '\(key)' not found on board.", isError: true)
                     config.recordMCPActivity(toolName: name, summary: "Key '\(key)' not found", isError: true)
@@ -2070,9 +2073,9 @@ public final class TickerMCPHandler {
             let keepPinned = (arguments["keep_pinned"] as? Bool) ?? false
             let rawChannel = (arguments["channel"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let targetChannel = (rawChannel?.isEmpty == false) ? rawChannel : nil
-            let removed = store.clear(keepPinned: keepPinned, channel: targetChannel) { item in
-                guard let interaction = item.interaction else { return false }
-                return !Self.canPrincipal(principal, accessInteraction: interaction)
+            let include = arguments["include_pinned"] as? Bool == true
+            let removed = store.clear(keepPinned: keepPinned, channel: targetChannel, principal: principal.id) { [self] item in
+                !canRemove(item, principal: principal, includePinned: include)
             }
             var payload: [String: Any] = [
                 "cleared": true,
@@ -3669,7 +3672,7 @@ public final class TickerMCPHandler {
            let interaction = existing.interaction,
            !Self.canPrincipal(principal, accessInteraction: interaction) {
             return .json(
-                ["error": "Forbidden: item belongs to an interaction owned by another principal."],
+                ["error": "Forbidden: item is pinned or belongs to another principal."],
                 statusCode: 403,
                 statusText: "Forbidden"
             )
