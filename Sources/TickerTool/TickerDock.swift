@@ -30,7 +30,12 @@ struct TickerDock: View {
     }
     private var isOpen: Bool { item.isAnswerablePendingInteraction }
     private var text: String { draft.inputText.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var actions: [TickerCardAction] { isOpen ? item.interaction?.actions ?? [] : [] }
+    /// Decisions sent as prose are answered in their sheet, which has its own send button. The agent's passive
+    /// "Enviar dúvida" would be a second send for the same card; the field still writes to the agent.
+    private var actions: [TickerCardAction] {
+        guard isOpen, TickerPassiveDecisionAdapter.analyze(item) == nil else { return [] }
+        return item.interaction?.actions ?? []
+    }
     /// A template may also offer a separate, explicit submit action.
     private var replyAction: TickerCardAction? { TickerDecisionSession.Draft.replyAction(in: actions) }
     private var prepared: TickerCardAction? { actions.first { $0.id == draft.preparedActionID } }

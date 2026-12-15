@@ -407,7 +407,6 @@ struct DesignSystemShellGuardTests {
         "Sources/SnapShotTool/SnapshotStudioChatView.swift",
         "Sources/TickerTool/TickerAIChannelFilter.swift",
         "Sources/TickerTool/TickerFocusDeck.swift",
-        "Sources/TickerTool/TickerPassiveDecisionAdapter.swift",
         "Sources/TickerTool/TickerRadarViews.swift",
         "Sources/TickerTool/TickerReadingLayers.swift",
         "Sources/TickerTool/TickerSurfaceView.swift",

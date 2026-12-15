@@ -60,7 +60,9 @@ extension TickerHUDController {
               (1...2).contains(interaction.actions.count),
               !interaction.actions.contains(where: { $0.requiresInput || $0.requiresConfirmation || TickerProtocolContract.isRisky($0) }),
               let reading = reader.reading(for: item), reading.missing.isEmpty, !reading.isPartial,
-              !draft.hasUnconfirmedObserverDraft, draft.inputText.isEmpty else { return [] }
+              !draft.hasUnconfirmedObserverDraft, draft.inputText.isEmpty,
+              // Decisions sent as prose are answered in their sheet, never with one click on "Enviar dúvida".
+              TickerPassiveDecisionAdapter.analyze(item) == nil else { return [] }
         return interaction.actions
     }
 }

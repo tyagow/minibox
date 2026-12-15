@@ -164,7 +164,8 @@ struct TickerReadingView: View {
                     acceptLabel: item.acceptLabel,
                     oppositeLabel: item.oppositeLabel,
                     stakes: item.stakes == .high ? .high : .normal,
-                    evidence: item.evidence
+                    evidence: item.evidence,
+                    marksRecommendedTile: item.withoutRecommendation != true
                 )
             }
         )
@@ -200,13 +201,23 @@ struct TickerReadingView: View {
         )
     }
 
-    /// A card that lists decisions in prose but has no native decision buttons.
+    /// A card that lists decisions in prose but has no native decision buttons: MiniBox shows them as a native sheet.
     @ViewBuilder
     private var passiveDecisionSection: some View {
         if !suppressDecisionSheet, let hint = TickerPassiveDecisionAdapter.analyze(item) {
-            TickerPassiveDecisionAdapterView(hint: hint, source: item.source, palette: palette) { reply in
-                store.decisions.draft(for: item).inputText = reply
-            }
+            TickerConvertedDecisionsView(item: item, sheet: TickerPassiveDecisionAdapter.convertedSheet(for: hint),
+                                         controller: controller, palette: palette, draft: store.decisions.draft(for: item))
+        }
+    }
+
+    /// After the answer, the quiet line still says the sheet came from the agent's text.
+    @ViewBuilder
+    private var convertedAnsweredNotice: some View {
+        if item.interaction?.response?.convertedDecisions.isEmpty == false {
+            Text(TickerPassiveDecisionAdapter.convertedNotice(source: item.source))
+                .font(metrics.font(11.5))
+                .foregroundStyle(palette.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -215,6 +226,7 @@ struct TickerReadingView: View {
         if !suppressDecisionSheet, let parsed = item.interaction?.decisionSheet {
             let draft = store.decisions.draft(for: item)
             let sheet = Self.decisionSheet(from: parsed)
+            convertedAnsweredNotice
             MiniBoxDecisionSheetView(
                 sheet: sheet,
                 answers: Self.decisionAnswersBinding(for: draft),

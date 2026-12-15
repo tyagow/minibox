@@ -227,6 +227,8 @@ public final class TickerMCPHandler {
     private let protocolDeltaTracker = MiniBoxProtocolDeltaTracker()
     private var metrics: [String: TickerProtocolMetrics] = [:]
     private var breakingPosts: [String: [Date]] = [:]
+    /// Protocol notes for one agent, such as "send decision_sheet". Memory only, never a card, never an answer.
+    var contractNotes = TickerContractNoteBook()
     private let store: TickerStore
     private let config: TickerConfigStore
     private let broker: TickerResponseBroker
@@ -1183,6 +1185,7 @@ public final class TickerMCPHandler {
         let entries = try? inbox.entries(for: principal)
         let next = entries?.filter { $0.pending && !broker.inboxClaims.contains($0.responseID) }.map(\.readyAt).min()
         let immediate = entries == nil || !questions(for: principal, waiting: true).isEmpty || !expiredQuestions(for: principal).isEmpty
+            || !contractNotes.pending(for: principal.id).isEmpty
         let current = await broker.waitForInbox(principalID: principal.id, until: immediate ? .distantPast : min(next ?? limit, limit))
         if !current {
             let payload: [String: Any] = ["superseded": true, "timed_out": false, "responses": [], "questions_for_you": [], "count": 0]
@@ -1244,10 +1247,15 @@ public final class TickerMCPHandler {
         result["expired_questions"] = expired.map { ["interaction_id": $0.interactionID, "question_revision": $0.questionRevision.uuidString,
                                                      "status": "expired"] }
         result["questions_for_you"] = questions
-        if waiting { result["timed_out"] = page.isEmpty && questions.isEmpty && expired.isEmpty }
+        // Notes from MiniBox about the protocol. Not replies: they approve nothing and need no receipt.
+        let notes = contractNotes.pending(for: principal.id)
+        if !notes.isEmpty { result["contract_notes"] = notes.map { $0.toDictionary() } }
+        if waiting { result["timed_out"] = page.isEmpty && questions.isEmpty && expired.isEmpty && notes.isEmpty }
         if page.isEmpty, let question = questions.first {
             result["next"] = ["tool": "ticker_answer", "arguments": ["interaction_id": question["interaction_id"], "question_revision": question["question_revision"]]] as [String: Any]
             result["guidance"] = "Read questions_for_you and choose an action_id for ticker_answer."
+        } else if page.isEmpty, !notes.isEmpty {
+            result["guidance"] = "Read contract_notes: protocol notes from MiniBox, not replies from Tiago. They approve nothing."
         }
         let via = waiting ? "inbox_wait" : rpcID == nil ? "rest_inbox" : "mcp_inbox"
         let ids = Set(undelivered.map(\.responseID))
@@ -1263,8 +1271,10 @@ public final class TickerMCPHandler {
             broker.inboxClaims.subtract(claims)
             broker.notifyInbox(principal.id)
         }
-        let hook: @MainActor @Sendable () -> Void = { [broker, store] in
+        let noteIDs = Set(notes.map(\.id))
+        let hook: @MainActor @Sendable () -> Void = { [weak self, broker, store] in
             broker.inboxClaims.subtract(claims)
+            if !noteIDs.isEmpty { self?.contractNotes.markDelivered(noteIDs, principalID: principal.id) }
             let now = Date()
             for (id, revision) in notifications {
                 guard store.item(interactionID: id)?.interaction?.questionRevision == revision else { continue }
@@ -1291,7 +1301,8 @@ public final class TickerMCPHandler {
             config.recordMCPActivity(toolName: waiting ? "ticker_wait" : "ticker_inbox", summary: "Read \(page.count) replies", isError: false)
             result = jsonRPCResult(id: rpcID, result: mcpToolJSONResponse(result))
         }
-        return .json(result, onTransportFailed: claims.isEmpty ? nil : failed, onTransportDelivered: ids.isEmpty && notifications.isEmpty ? nil : hook)
+        let delivers = !ids.isEmpty || !notifications.isEmpty || !noteIDs.isEmpty
+        return .json(result, onTransportFailed: claims.isEmpty ? nil : failed, onTransportDelivered: delivers ? hook : nil)
     }
 
     private func canRemove(_ item: TickerItem, principal: TickerAuthenticatedPrincipal, includePinned: Bool) -> Bool {
@@ -2533,6 +2544,10 @@ public final class TickerMCPHandler {
                 "example_payload": passiveWarning.examplePayload
             ] as [String: Any]
             metrics[principal.id, default: .init()].advisoriesEmitted += 1
+            // Teach once: a note in this agent's own inbox, so the next session reads it even if this reply was skipped.
+            if !replay, contractNotes.queue(passiveWarning, principalID: principal.id, itemID: item.id) != nil {
+                broker.notifyInbox(principal.id)
+            }
         }
         if item.priority == .breaking && !replay {
             let now = Date()

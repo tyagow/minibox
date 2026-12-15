@@ -20,12 +20,16 @@ public struct TickerParsedDecisionItem: Codable, Equatable, Sendable {
     public let oppositeLabel: String?
     public let stakes: TickerDecisionStakes
     public let evidence: [String]
+    /// Set to true only by MiniBox, for an item read from prose without a recommendation. Absent on agent sheets.
+    public let withoutRecommendation: Bool?
 
     public init(
         id: String, title: String, recommendation: String, meaning: String? = nil,
         ifAccept: String? = nil, ifOpposite: String? = nil, acceptLabel: String? = nil,
-        oppositeLabel: String? = nil, stakes: TickerDecisionStakes = .normal, evidence: [String] = []
+        oppositeLabel: String? = nil, stakes: TickerDecisionStakes = .normal, evidence: [String] = [],
+        withoutRecommendation: Bool? = nil
     ) {
+        self.withoutRecommendation = withoutRecommendation
         self.id = id
         self.title = title
         self.recommendation = recommendation
@@ -77,6 +81,24 @@ public enum TickerDecisionSheetError: LocalizedError, Equatable, Sendable {
         switch self {
         case .invalid(let message): message
         }
+    }
+}
+
+/// One decision MiniBox read from an agent's numbered prose. The ID was assigned by MiniBox (D1…Dn), so the
+/// agent also gets its own number and title back to match each `decision_answers` entry.
+public struct TickerConvertedDecision: Codable, Equatable, Sendable {
+    public let id: String
+    public let number: Int
+    public let title: String
+
+    public init(id: String, number: Int, title: String) {
+        self.id = id
+        self.number = number
+        self.title = title
+    }
+
+    public func toDictionary() -> [String: Any] {
+        ["id": id, "number": number, "title": title]
     }
 }
 
