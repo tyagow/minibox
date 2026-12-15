@@ -19,6 +19,31 @@ Formato de cada entrada: `### O que mudou` com itens `- `, e `### Como testar` c
 
 ### Como testar
 
+## Build 537 · 15/12/2026 15:46
+
+### O que mudou
+
+- No Radar, a barra dos modos (Lista, Colunas, Foco, Histórico e Caminhos) agora fica numa faixa própria acima da lista. Quando você rola, os cartões passam por baixo da borda da faixa e somem com um esmaecido suave; nenhum número, linha "Claude · há 25s · nova" ou barra de desfazer aparece mais por trás dos botões.
+- A coluna de ferramentas da esquerda cabe em janelas pequenas. Primeiro os ícones ficam mais próximos uns dos outros. Se ainda faltar altura (por exemplo 1024×700 com texto 1,44 no Foco), as ferramentas se dividem em duas colunas visíveis: à esquerda as de escolher o que aparece (fontes, só decisões, histórico, avisos de filtro), à direita as de agir (ouvir, arquivar, arquivadas, silêncio, janela flutuante, personalizar). Nenhum ícone vai para um menu "…" e todos continuam com o nome ao passar o mouse.
+- No Foco, o nome da seção e o passador ("Precisa de você" e "‹ 1 de 3 ›") voltaram a ficar na mesma linha dos modos do Radar (Lista, colunas, Foco, histórico, caminhos), como no Mock D.
+- Essa linha fica parada no topo. Só os cartões e a faixa "Vale saber" rolam, por baixo dela; nenhum cartão passa por baixo dos modos.
+- O cartão da frente ganhou cerca de 50 pontos de altura, porque o título não ocupa mais uma segunda linha.
+- Em janela estreita, o passador desce para baixo do nome, e os modos nunca cobrem o nome nem o passador.
+- A Lista e as Novidades continuam iguais.
+
+### Como testar
+
+1. Abra o Radar na Lista, deixe a janela em 1024×700 e o texto em 1,44 (Ajustes → Aparência).
+2. Role a lista para baixo: confira que nada do primeiro cartão aparece por trás da barra Lista/Colunas/Foco no canto de cima.
+3. Abra o Radar na janela principal e escolha Foco.
+4. Confira que "Precisa de você" e "‹ 1 de 3 ›" estão à esquerda, na mesma altura dos modos, à direita.
+5. Role os cartões para baixo: o nome, o passador e os modos não se mexem, e o topo dos cartões some com um esmaecido logo abaixo dessa linha.
+6. Clique em ‹ e › (ou use ← →) para passar os itens; o número muda e a linha continua no lugar.
+7. Aumente o texto para 1,44× (Ajustes → Aparência) com a janela em 1024×700 e repita os passos 4 e 5.
+8. Estreite a janela: o passador desce para baixo do nome e os modos não ficam por cima de nada.
+9. Ainda no Foco, ligue "Mostrar só decisões" e o silêncio dos avisos: todos os ícones da coluna da esquerda aparecem inteiros, em duas colunas, até o ícone de Personalizar.
+10. Aumente a janela: a coluna volta a ser uma só, com o espaço normal entre os ícones.
+
 ## Build 526 · 15/12/2026 14:56
 
 ### O que mudou
