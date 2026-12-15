@@ -76,6 +76,10 @@ public final class MiniBoxViewerStepZoom: MiniBoxViewerZoomControl {
         appliedLevel = self.level
     }
 
+    /// The point of the content, in its own top-left points, that the pending level keeps still: where a pinch or a
+    /// ⌘-scroll happened. Nil keeps the middle still, as ⌘+ ⌘− ⌘0 and the bar's buttons do for a picture (W16T).
+    @ObservationIgnored public private(set) var pendingAnchor: CGPoint?
+
     /// The level the content still has to apply, nil when it shows it already.
     public var pendingLevel: CGFloat? { level == appliedLevel ? nil : level }
 
@@ -83,6 +87,7 @@ public final class MiniBoxViewerStepZoom: MiniBoxViewerZoomControl {
     public func contentApplied(_ scale: CGFloat) {
         let applied = MiniBoxVisualZoomMath.clamp(scale)
         appliedLevel = applied
+        pendingAnchor = nil
         if level != applied { level = applied }
     }
 
@@ -91,13 +96,19 @@ public final class MiniBoxViewerStepZoom: MiniBoxViewerZoomControl {
     public var canZoomOut: Bool { level > MiniBoxVisualZoomMath.minScale + 0.001 }
     public var isFit: Bool { abs(level - 1) < 0.001 }
 
-    public func stepIn() { level = MiniBoxVisualZoomMath.zoomIn(from: level) }
-    public func stepOut() { level = MiniBoxVisualZoomMath.zoomOut(from: level) }
-    public func fitToScreen() { level = 1 }
+    public func stepIn() { change(to: MiniBoxVisualZoomMath.zoomIn(from: level), anchor: nil) }
+    public func stepOut() { change(to: MiniBoxVisualZoomMath.zoomOut(from: level), anchor: nil) }
+    public func fitToScreen() { change(to: 1, anchor: nil) }
     /// At fit, the % button doubles the drawing; anywhere else it goes back to fit.
-    public func actualSize() { level = isFit ? 2 : 1 }
+    public func actualSize() { change(to: isFit ? 2 : 1, anchor: nil) }
+    /// A pinch step, the same factor and clamp as a picture's (`MiniBoxVisualZoomModel.magnify`), kept still at `point`.
     public func pinch(by magnification: CGFloat, at point: CGPoint?) {
-        level = MiniBoxVisualZoomMath.clamp(level * (1 + magnification))
+        change(to: MiniBoxVisualZoomMath.clamp(level * (1 + magnification)), anchor: point)
+    }
+
+    private func change(to newLevel: CGFloat, anchor: CGPoint?) {
+        pendingAnchor = anchor
+        level = newLevel
     }
 }
 
