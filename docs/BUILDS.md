@@ -19,6 +19,59 @@ Formato de cada entrada: `### O que mudou` com itens `- `, e `### Como testar` c
 
 ### Como testar
 
+## Build 545 · 15/12/2026 17:32
+
+### O que mudou
+- Uma página HTML aberta no visualizador grande agora amplia com a pinça do trackpad, igual a uma imagem. Antes a pinça não fazia nada numa página.
+- A pinça amplia em volta do ponto onde está o cursor: o que está embaixo do cursor fica no mesmo lugar.
+- ⌘ + rolagem também amplia a página, com o mesmo passo de uma imagem.
+- ⌘+, ⌘−, ⌘0, os botões − % + e "Ajustar à tela" usam as mesmas paradas (25% a 800%) e o mesmo número de zoom das imagens e diagramas.
+- Acima de 100% a página cresce como uma figura e pode ser arrastada para os lados, sem quebrar as linhas de novo. O texto continua nítido, porque o WebKit desenha a página de novo no novo tamanho.
+- ⌘0 volta a página ao tamanho que cabe na tela (100%).
+- Com "Reduzir movimento" ligado no macOS, o zoom muda na hora, sem animação. Desligado, ⌘+ e ⌘− fazem uma transição curta.
+- Se você rolar a página logo depois de ampliar, a sua rolagem vale: o visualizador não puxa a página de volta.
+- Quando um agente manda várias decisões em texto numerado, sem a folha de decisões, o Radar agora mostra essas decisões na mesma folha nativa de uma folha de decisões de verdade: D1, D2, D3…, com a recomendação, o texto do agente e os botões Sim, Não e Mudar.
+- Uma linha discreta acima da folha diz que o agente mandou em texto e que o MiniBox organizou para você responder ali.
+- O aviso antigo "Este agente enviou N decisões em texto sem botões nativos… Decida na página dele" saiu. O Radar não pede mais para você confirmar em outra página.
+- O botão no fim da folha diz quantas decisões faltam ("4 decisões pendentes") e vira "Enviar 4 respostas" quando todas estão respondidas. Nada sai antes desse toque.
+- O agente recebe as respostas no mesmo formato de uma folha de verdade, com a marca de que o MiniBox converteu o texto. Funciona em cartão sem pergunta e em cartão que só tinha "Enviar dúvida".
+- Nesses cartões, a Lista e o Foco mostram "Responder" (abre a folha) em vez de "Enviar dúvida" com um clique, e a barra de baixo não repete o "Enviar dúvida".
+- Quando o agente não deu recomendação para um item, nenhum botão daquele item aparece como "Recomendado".
+- O agente que manda decisões em texto recebe uma nota só para ele, uma vez por dia no máximo, com o formato certo e um exemplo. Essa nota não aparece no seu Radar e nunca conta como resposta sua.
+- O Teatro agora abre dentro da janela do Veto. Ele virou a sexta lente do Radar, ao lado de Lista, Colunas, Foco, Novidades e Caminhos, com a tecla 6.
+- Cada card do Foco tem uma máscara de teatro. No card da frente ela fica sempre visível, no canto de baixo à direita; nos cards dos lados ela aparece quando o mouse passa por cima. Um clique leva aquele card para o Teatro, na mesma janela.
+- O ícone de teatro da barra de cima, o ⌘⇧T, o comando de voz e o card destacado na mesa também abrem o Teatro dentro da janela, enquanto o Radar está na tela.
+- Esc, a seta de voltar ou outra lente levam de volta à lente de onde você veio, no mesmo card do Foco.
+- Respostas, o "Enviando… Desfazer", o mapa dos itens, OK, Arquivar e a conversa funcionam como no Teatro em janela separada.
+- A janela flutuante do Radar continua abrindo o Teatro em outra janela, como antes.
+- Numa janela estreita (ou com o texto grande), a barra do Teatro usa duas linhas para nada ficar cortado.
+- O Teatro dizia "1 trechos"; agora diz "1 trecho".
+
+### Como testar
+
+1. No Chat, peça uma página HTML (por exemplo: "monte uma página com um relatório de pedalada, com uma tabela").
+2. Clique em Expandir (ou dê duplo clique na barra da página) para abrir o visualizador grande.
+3. Ponha o cursor sobre uma palavra do lado direito da página e faça a pinça para ampliar: a palavra deve ficar embaixo do cursor e o número na barra deve subir (por exemplo, 200%).
+4. Segure ⌘ e role no trackpad sobre a página: ela amplia e reduz em volta do cursor.
+5. Aperte ⌘+ e ⌘− algumas vezes: o número da barra passa por 125%, 150%, 200% e o meio da página fica parado.
+6. Aperte ⌘0: a página volta a caber na tela e a barra mostra 100%.
+7. Em Ajustes do Sistema → Acessibilidade → Tela, ligue "Reduzir movimento" e repita o passo 5: o zoom muda na hora.
+8. Peça a um agente de teste que mande pelo Radar 3 ou 4 decisões numeradas em texto, com "Recomendo sim" ou "Recomendo não" em cada uma, sem usar a folha de decisões.
+9. Abra o cartão na Lista: as decisões aparecem como D1, D2, D3… na folha nativa, com a linha discreta acima.
+10. Confira que não existe mais a frase "Decida na página dele" nem o botão "Abrir página externa".
+11. Toque no botão do fim antes de responder tudo: ele mostra quantas faltam e nada é enviado.
+12. Responda cada decisão (use "Mudar…" em uma e escreva o que quer) e toque em "Enviar N respostas".
+13. Peça ao agente para ler o ticker_inbox: ele deve ver decision_answers com D1, D2…, converted_from_text e a lista que liga cada D ao número e título dele.
+14. Peça ao agente que mande outro cartão em texto no mesmo dia: ele recebe o aviso no envio, mas não uma segunda nota no inbox.
+15. Abra o Veto, vá ao Radar e escolha a lente Foco.
+16. Clique na máscara de teatro no canto de baixo do card da frente: o Teatro abre na mesma janela, com a lente Teatro marcada.
+17. Aperte Esc: você volta ao Foco, no mesmo card.
+18. Passe o mouse sobre um card do lado e clique na máscara dele: o Teatro abre com aquele card.
+19. No Teatro, clique numa resposta e aperte Esc durante o "Enviando… Desfazer": nada é enviado e você continua no Teatro. Um segundo Esc volta ao Foco.
+20. Aperte 6 no Radar: a lente Teatro abre com o card que precisa de você.
+21. Na janela flutuante do Radar, clique no ícone de teatro: o Teatro abre em outra janela, como antes.
+22. Repita com o texto em 1,44× e com a janela do Veto estreita: a barra do Teatro fica em duas linhas e nada sai da janela.
+
 ## Build 537 · 15/12/2026 15:46
 
 ### O que mudou
