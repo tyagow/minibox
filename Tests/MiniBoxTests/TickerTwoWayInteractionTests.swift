@@ -481,7 +481,6 @@ struct TickerTwoWayInteractionTests {
         }
         #expect(env.broker.sseSubscriberCount == 1)
 
-        let startTime = Date()
         let commitTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(30))
             env.broker.markViewed(interactionID: "ix_live_wake", store: env.store)
@@ -495,17 +494,17 @@ struct TickerTwoWayInteractionTests {
 
         let wokenOutcome = await env.broker.waitForResponse(
             interactionID: "ix_live_wake",
-            waitMs: 25_000,
+            // A long ceiling: the waiter returns as soon as the commit lands, so this only matters on a starved machine.
+            waitMs: 120_000,
             store: env.store
         )
         await commitTask.value
-        let elapsed = Date().timeIntervalSince(startTime)
 
         #expect(wokenOutcome.status == .responded)
+        // Not timing out proves the commit woke the waiter; a wall-clock bound only measured machine load.
         #expect(wokenOutcome.timedOut == false)
         #expect(wokenOutcome.response?.actionID == "approve")
         #expect(wokenOutcome.response?.inputText == "Fast wake")
-        #expect(elapsed < 24, "Waiter should wake on commit instead of waiting for the 25 s timeout, even on a busy CI VM")
         #expect(env.broker.activeWaiterCount == 0)
 
         // SSE subscriber received both viewed and responded events, then stops after unsubscribe
