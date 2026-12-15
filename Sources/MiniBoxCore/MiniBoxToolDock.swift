@@ -61,7 +61,7 @@ public struct MiniBoxToolDock: View {
         return MiniBoxAppearanceMath.blend(accent, over: card, opacity: selectedWashOpacity)
     }
 
-    private var spring: Animation? { reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.68) }
+    private var spring: Animation? { reduceMotion ? nil : MiniBoxTheme.Motion.pop }
     private var side: CGFloat { metrics.controlHeight(size) }
 
     private func shape(_ padding: CGFloat = 0) -> RoundedRectangle {

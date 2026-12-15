@@ -26,7 +26,7 @@ struct TickerReadingLayers: View {
     private var progress: TickerReader.Progress { reader.progress(item) }
     private var mode: TickerReadingMode { reader.mode(item) }
     private var position: Int { min(cursor ?? progress.cursor, index.chapters.count - 1) }
-    private var motion: Animation? { reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.88) }
+    private var motion: Animation? { reduceMotion ? nil : MiniBoxTheme.Motion.settle }
 
     var body: some View {
         VStack(alignment: .leading, spacing: metrics.space(roomy ? 16 : 8)) {

@@ -47,7 +47,7 @@ struct MainWindowView<SettingsPage: View>: View {
             // Every page inside paints nothing: one sheet of frosted glass from the bar to the bottom edge.
             .environment(\.miniboxIsGlassShell, true)
         }
-        .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86), value: place)
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.settle, value: place)
         .background {
             // The Estúdio paints its dusk sky behind the bar too, so the window is one surface.
             // Replay wears the same glass as every other place: its header is never a black strip.
@@ -244,8 +244,8 @@ struct MainGlassBar: View {
         // No band and no line under it: the bar is the same sheet of glass as the page below (Mock A).
         .background(TrafficLightAnchor(height: MainGlassPalette.barHeight(metrics)))
         .miniBoxWindowDragHandle(zoomOnDoubleClick: true)
-        .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.80), value: navigation.place)
-        .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.72), value: update)
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.settle, value: navigation.place)
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.pop, value: update)
     }
 
     /// Direct top-bar trigger for Saúde do Mac (Disk + M4 System Pulse), lighting up when disk/swap/simulators need attention.
@@ -367,7 +367,7 @@ private struct GlassPlacePill: View {
         .accessibilityLabel(count == 0 ? place.name : "\(place.name), \(count)")
         .accessibilityAddTraits(isOn ? .isSelected : [])
         .onHover { isHovering = $0 }
-        .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.6), value: count)
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.pop, value: count)
     }
 
     private var words: String {

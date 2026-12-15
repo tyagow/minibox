@@ -36,7 +36,7 @@ struct SnapShotPage: View {
 
     private var items: [SavedScreenshot] { SnapShotStorage.filterItems(storage.items, query: query) }
     private var opened: SavedScreenshot? { items.first { $0.id == openedID } }
-    private var spring: Animation? { reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84) }
+    private var spring: Animation? { reduceMotion ? nil : MiniBoxTheme.Motion.settle }
 
     private var colGap: CGFloat { metrics.space(22) }
     private var rowGap: CGFloat { metrics.space(26) }

@@ -305,7 +305,7 @@ public struct MiniBoxVisualCanvasView: View {
     }
 
 
-    private var motion: Animation? { reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86) }
+    private var motion: Animation? { reduceMotion ? nil : MiniBoxTheme.Motion.settle }
     private var gap: CGFloat { metrics.space(14) }
     private var theaterPadding: CGFloat { metrics.space(22) }
 
@@ -1582,7 +1582,7 @@ struct EvidenceClaimsBlock: View {
 
     private func go(_ i: Int) {
         guard spec.claims.indices.contains(i) else { return }
-        if reduceMotion { index = i } else { withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { index = i } }
+        if reduceMotion { index = i } else { withAnimation(MiniBoxTheme.Motion.settle) { index = i } }
         ctx.select(spec.claims[i].span)
     }
 

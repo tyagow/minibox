@@ -125,7 +125,7 @@ struct TickerSectionHeader: View {
     var body: some View {
         let urgent = filtered.filter { $0.priority != .normal }.count
         Button {
-            withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.34, dampingFraction: 0.86), toggle)
+            withAnimation(reduceMotion ? MiniBoxTheme.Motion.fade : MiniBoxTheme.Motion.settle, toggle)
         } label: {
             HStack(spacing: metrics.space(compact ? 7 : 14)) {
                 if !compact { chevron }
@@ -258,7 +258,7 @@ struct TickerRecapView: View {
             .font(metrics.font(.caption)).foregroundStyle(palette.tertiaryText).padding(.leading, nameWidth + metrics.space(10))
         }
         .radarPanel()
-        .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.7), value: hovered)
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.pop, value: hovered)
     }
 
     private func dot(_ mark: TickerRecap.Mark) -> some View {

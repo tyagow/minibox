@@ -196,6 +196,7 @@ public enum TickerPassiveDecisionAdapter {
 /// Calm banner for a passive multi-decision card: says why there are no native buttons,
 /// opens the sender's page, and prepares a numbered reply in the composer. It never sends or approves.
 struct TickerPassiveDecisionAdapterView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.miniboxScale) private var metrics
     let hint: TickerPassiveDecisionHint
     let source: String
@@ -225,7 +226,7 @@ struct TickerPassiveDecisionAdapterView: View {
                 .strokeBorder(warning.borderColor, lineWidth: 0.75)
                 .allowsHitTesting(false)
         )
-        .animation(.spring(response: 0.32, dampingFraction: 0.86), value: expanded)
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.settle, value: expanded)
     }
 
     private var header: some View {
