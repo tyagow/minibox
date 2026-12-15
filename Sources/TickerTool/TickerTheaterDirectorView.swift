@@ -41,13 +41,27 @@ struct TickerTheaterDirectorView: View {
     @Binding var index: Int
     /// Shown while the private AI is still writing its staging.
     let isDirecting: Bool
+    /// The card's conversation. When there is one it fills the left column under the five questions,
+    /// so a reply never takes width from the stage.
+    var conversation: AnyView?
     let onSeeAll: () -> Void
     let onAskAgent: (String) -> Void
+    /// What happened to the last answer sent from this stage. The card says it in words.
+    var sendState: TheaterSendState = .idle
     @State private var visited: Set<Int> = [0]
     @State private var dismissedFirstQuestion = false
     @FocusState private var focused: Bool
+    /// What is on screen. A new staging or another question swaps in under one veil: the old text leaves,
+    /// then the new one settles in, so two texts never share the same place.
+    @State private var shown: TheaterDirectorScript?
+    @State private var shownIndex: Int?
+    @State private var veil: Double = 1
+    @State private var railVeil: Double = 1
+    @State private var lift: CGFloat = 0
 
-    private var current: TheaterDirectorScript.Question { script.questions[min(max(0, index), script.questions.count - 1)] }
+    private var live: TheaterDirectorScript { shown ?? script }
+    private var liveIndex: Int { min(max(0, shownIndex ?? index), live.questions.count - 1) }
+    private var current: TheaterDirectorScript.Question { live.questions[liveIndex] }
 
     var body: some View {
         GeometryReader { proxy in
@@ -56,20 +70,25 @@ struct TickerTheaterDirectorView: View {
             Group {
                 if width >= TheaterDirectorType.railFrom {
                     HStack(alignment: .top, spacing: metrics.space(22)) {
-                        // The rail never draws over the dock: on a short window it scrolls.
-                        ScrollView(.vertical, showsIndicators: false) {
-                            VStack(alignment: .leading, spacing: metrics.space(16)) {
-                                DirectorRail(script: script, index: index, visited: visited, isDirecting: isDirecting, select: go)
-                                if !dismissedFirstQuestion { cutCard }
-                            }
-                        }
-                        .frame(width: TheaterDirectorType.railWidth(width))
+                        leftColumn
+                            .frame(width: TheaterDirectorType.railWidth(width))
+                            .frame(maxHeight: .infinity, alignment: .top)
+                            .theaterLayer(TheaterLayer.column)
                         stage(type: type)
                     }
                 } else {
                     VStack(alignment: .leading, spacing: metrics.space(16)) {
-                        DirectorStepper(script: script, index: index, visited: visited, select: go)
-                        stage(type: type, trailingCut: true)
+                        DirectorStepper(script: live, index: index, visited: visited, select: go)
+                            .opacity(railVeil)
+                            .theaterLayer(TheaterLayer.column)
+                        HStack(alignment: .top, spacing: metrics.space(16)) {
+                            stage(type: type)
+                            if let conversation {
+                                conversation
+                                    .frame(width: TheaterDirectorType.railWidth(width))
+                                    .theaterLayer(TheaterLayer.conversation)
+                            }
+                        }
                     }
                 }
             }
@@ -82,9 +101,38 @@ struct TickerTheaterDirectorView: View {
         .onKeyPress(.rightArrow) { step(1) }
         .onAppear {
             focused = true
+            shown = script
+            shownIndex = index
             // Opening on a later question means the earlier ones were read in the 10-second rail.
             visited.formUnion(0...max(0, index))
         }
+        .onChange(of: script) { _, _ in swap(newStaging: true) }
+        .onChange(of: index) { _, _ in swap(newStaging: false) }
+    }
+
+    /// The five questions, and under them the conversation when there is one. The column always ends
+    /// at the dock: the rows spread over its height, and a short window gets the compact rows.
+    @ViewBuilder private var leftColumn: some View {
+        if let conversation {
+            VStack(alignment: .leading, spacing: metrics.space(16)) {
+                rail(.compact)
+                conversation
+                    .frame(maxHeight: .infinity)
+                    .theaterLayer(TheaterLayer.conversation)
+            }
+        } else {
+            ViewThatFits(in: .vertical) {
+                rail(.natural, fills: true).frame(maxHeight: .infinity, alignment: .top)
+                rail(.compact, fills: true).frame(maxHeight: .infinity, alignment: .top)
+                // The rail never draws over the dock: on a very short window it scrolls.
+                ScrollView(.vertical, showsIndicators: false) { rail(.compact) }
+            }
+        }
+    }
+
+    private func rail(_ style: DirectorRail.Style, fills: Bool = false) -> some View {
+        DirectorRail(script: live, index: index, visited: visited, isDirecting: isDirecting, style: style, fills: fills,
+                     textOpacity: railVeil, select: go)
     }
 
     private func step(_ delta: Int) -> KeyPress.Result {
@@ -100,46 +148,147 @@ struct TickerTheaterDirectorView: View {
         visited.insert(next)
     }
 
-    private func stage(type: TheaterDirectorType, trailingCut: Bool = false) -> some View {
-        ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: metrics.space(20)) {
-                DirectorQuestionView(script: script, question: current, number: index + 1, depth: depth, type: type,
-                                     onPrevious: index > 0 ? { go(index - 1) } : nil,
-                                     onNext: index + 1 < script.questions.count ? { go(index + 1) } : nil)
-                    .id(current.kind)
-                    .transition(reduceMotion ? .opacity : .asymmetric(insertion: .opacity.combined(with: .offset(y: 14)), removal: .opacity))
-                if trailingCut, !dismissedFirstQuestion { cutCard }
+    /// One clear motion: fade the old text out, swap, settle the new text in. Reduce motion swaps at once.
+    private func swap(newStaging: Bool) {
+        guard !reduceMotion, shown != nil else {
+            shown = script
+            shownIndex = index
+            return
+        }
+        withAnimation(MiniBoxTheme.Motion.fade) {
+            veil = 0
+            if newStaging { railVeil = 0 }
+        } completion: {
+            shown = script
+            shownIndex = index
+            lift = newStaging ? 0 : metrics.space(14)
+            withAnimation(MiniBoxTheme.Motion.settle) {
+                veil = 1
+                railVeil = 1
+                lift = 0
             }
-            .padding(.horizontal, metrics.space(36)).padding(.vertical, metrics.space(28))
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+    }
+
+    /// The question on top, what comes next at the bottom: the stage card is always filled to its edges.
+    private func stage(type: TheaterDirectorType) -> some View {
+        GeometryReader { viewport in
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: metrics.space(20)) {
+                    DirectorQuestionView(script: live, question: current, number: liveIndex + 1, depth: depth, type: type,
+                                         onPrevious: index > 0 ? { go(index - 1) } : nil,
+                                         onNext: index + 1 < script.questions.count ? { go(index + 1) } : nil)
+                        .id(current.kind)
+                    Spacer(minLength: 0)
+                    footer
+                }
+                .padding(.horizontal, metrics.space(36)).padding(.vertical, metrics.space(28))
+                .frame(maxWidth: .infinity, minHeight: viewport.size.height, alignment: .topLeading)
+                .opacity(veil)
+                .offset(y: lift)
+            }
         }
         .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous).fill(MiniBoxTheaterGlass.card))
         .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous)
             .strokeBorder(MiniBoxTheaterGlass.rim, lineWidth: 1))
+        .theaterLayer(TheaterLayer.stage)
+    }
+
+    /// What the private AI cut and the next question, side by side when they fit.
+    @ViewBuilder private var footer: some View {
+        let next = live.questions.indices.contains(liveIndex + 1) ? live.questions[liveIndex + 1] : nil
+        let cut = !dismissedFirstQuestion
+        if cut || next != nil {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: metrics.space(16)) {
+                    // Each card asks for 380 pt and shares what is left, so the pair fits a 1320 pt window side by side.
+                    if cut { cutCard.frame(minWidth: metrics.space(380), idealWidth: metrics.space(380), maxWidth: .infinity) }
+                    if let next { DirectorNext(question: next, number: liveIndex + 2, total: live.questions.count,
+                                               onNext: { go(liveIndex + 1) })
+                        .frame(minWidth: metrics.space(380), idealWidth: metrics.space(380), maxWidth: .infinity) }
+                }
+                VStack(alignment: .leading, spacing: metrics.space(16)) {
+                    if let next { DirectorNext(question: next, number: liveIndex + 2, total: live.questions.count,
+                                               onNext: { go(liveIndex + 1) }) }
+                    if cut { cutCard }
+                }
+            }
+            .theaterLayer(TheaterLayer.stageFooter)
+        }
     }
 
     private var cutCard: some View {
-        DirectorCutCard(cut: script.cut, onSeeAll: onSeeAll,
-                        onAsk: script.cut.firstQuestion.isEmpty ? nil : { onAskAgent(askText) },
+        DirectorCutCard(cut: live.cut, sendState: sendState, onSeeAll: onSeeAll,
+                        onAsk: live.cut.firstQuestion.isEmpty ? nil : { onAskAgent(askText) },
                         onDismiss: { withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.fade) { dismissedFirstQuestion = true } })
     }
 
-    /// What goes to the agent when the user accepts the AI's first question.
+    /// What goes to the agent when the user presses the AI's first-question button: the button and the question he saw.
     private var askText: String {
-        let open = script.question(.risk)?.items.first(where: \.isOpen)?.text
-            ?? script.question(.proof)?.items.first(where: \.isOpen)?.text
-        return "Antes de eu aprovar, resolva isto: " + (open ?? script.cut.firstQuestion)
+        TheaterDecisionReply.firstQuestion(action: live.cut.firstQuestionAction, question: live.cut.firstQuestion)
+    }
+}
+
+/// The named parts of the Theater, so a test can check that no two of them overlap after an opening.
+enum TheaterLayer {
+    static let topBar = "topBar"
+    static let column = "column"
+    static let conversation = "conversation"
+    static let stage = "stage"
+    static let stageFooter = "stageFooter"
+    static let railRows = "railRows"
+    static let dock = "dock"
+    static let band = "band"
+    static let composer = "composer"
+    static let sideConversation = "sideConversation"
+}
+
+/// Where the conversation goes when it opens. In the Diretor it shares the left column, so the stage keeps its width.
+/// In "Tudo" it sits beside the canvas only while the canvas keeps room for its numbers, unless the user asked for it.
+enum TheaterOpeningLayout {
+    static let sideConversationWidth: CGFloat = 360
+    static let canvasMinWidth: CGFloat = 900
+
+    static func sideConversationFits(width: CGFloat) -> Bool {
+        width - sideConversationWidth - 1 >= canvasMinWidth
+    }
+
+    static func showsSideConversation(isVisible: Bool, asked: Bool, width: CGFloat) -> Bool {
+        isVisible && (asked || sideConversationFits(width: width))
+    }
+}
+
+struct TheaterLayerFrames: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
+extension View {
+    /// Reports this part's frame in window points under its name.
+    func theaterLayer(_ name: String) -> some View {
+        background(GeometryReader { proxy in
+            Color.clear.preference(key: TheaterLayerFrames.self, value: [name: proxy.frame(in: .global)])
+        })
     }
 }
 
 // MARK: - Rail and stepper
 
 struct DirectorRail: View {
+    /// `compact` drops the one-line summaries for a short window or a column shared with the conversation.
+    enum Style { case natural, compact }
     @Environment(\.miniboxScale) private var metrics
     let script: TheaterDirectorScript
     let index: Int
     let visited: Set<Int>
     let isDirecting: Bool
+    var style: Style = .natural
+    /// The rows share the column's height, so the column ends at the dock with no empty card.
+    var fills = false
+    /// The words dim while a new staging swaps in; the numbers and the card stay put.
+    var textOpacity: Double = 1
     let select: (Int) -> Void
 
     var body: some View {
@@ -149,38 +298,44 @@ struct DirectorRail: View {
                 .foregroundStyle(RadarGlass.tertiary)
             Text(summary)
                 .font(metrics.font(15, weight: .medium)).foregroundStyle(RadarGlass.secondary)
-                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                .lineLimit(style == .compact ? 1 : 2).fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, metrics.space(4))
+                .opacity(textOpacity)
             ForEach(Array(script.questions.enumerated()), id: \.offset) { i, question in
+                if fills, i > 0 { Spacer(minLength: 0) }
                 Button { select(i) } label: {
-                    HStack(alignment: .top, spacing: metrics.space(12)) {
-                        DirectorNumber(number: i + 1, state: DirectorNumber.state(i, index: index, visited: visited, kind: question.kind), size: 30)
+                    HStack(alignment: style == .compact ? .center : .top, spacing: metrics.space(12)) {
+                        DirectorNumber(number: i + 1, state: DirectorNumber.state(i, index: index, visited: visited, kind: question.kind),
+                                       size: style == .compact ? 26 : 30)
                         VStack(alignment: .leading, spacing: metrics.space(3)) {
                             HStack(alignment: .firstTextBaseline) {
                                 Text(question.kind.title).font(metrics.font(15.5, weight: .semibold)).foregroundStyle(RadarGlass.primary)
+                                    .lineLimit(1)
                                 Spacer(minLength: metrics.space(6))
                                 Text(timing(question))
                                     .font(metrics.font(.caption)).monospacedDigit().foregroundStyle(RadarGlass.tertiary)
                             }
-                            Text(question.gist)
-                                .font(metrics.font(14)).foregroundStyle(RadarGlass.secondary)
-                                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                                .id(question.gist)
-                                .transition(.opacity)
+                            if style != .compact {
+                                Text(question.gist)
+                                    .font(metrics.font(14)).foregroundStyle(RadarGlass.secondary)
+                                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                                    .opacity(textOpacity)
+                            }
                         }
                     }
-                    .padding(.horizontal, metrics.space(10)).padding(.vertical, metrics.space(8))
+                    .padding(.horizontal, metrics.space(10)).padding(.vertical, metrics.space(style == .compact ? 5 : 8))
                     .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
                         .fill(i == index ? Color.white.opacity(0.07) : .clear))
                     .contentShape(Rectangle())
-                    .animation(MiniBoxTheme.Motion.fade, value: question.gist)
                 }
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(question.kind.title): \(question.gist)")
                     .accessibilityAddTraits(i == index ? .isSelected : [])
+                    .theaterLayer(i == script.questions.count - 1 ? TheaterLayer.railRows : "railRow\(i)")
             }
         }
         .padding(metrics.space(18))
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous).fill(MiniBoxTheaterGlass.card))
         .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous)
             .strokeBorder(MiniBoxTheaterGlass.rim, lineWidth: 1))
@@ -291,31 +446,21 @@ private struct DirectorQuestionView: View {
                     .foregroundStyle(RadarGlass.primary)
                     .lineSpacing(metrics.space(2))
                     .fixedSize(horizontal: false, vertical: true)
-                    .id(question.answer)
-                    .transition(.opacity)
                 if !question.detail.isEmpty {
                     Text(question.detail)
                         .font(metrics.font(type.body + 2)).foregroundStyle(RadarGlass.secondary)
                         .lineSpacing(metrics.space(3))
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: MiniBoxTheaterType.readingMeasure * 1.2, alignment: .leading)
-                        .id(question.detail)
-                        .transition(.opacity)
                 }
             }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: question.answer + question.detail)
             if depth == .deep {
                 deepBody
             } else {
                 gistBody
             }
             if !question.caption.isEmpty { DirectorCaption(text: question.caption, size: type.body + 2) }
-            if depth == .deep, let next = nextQuestion { DirectorNext(question: next, number: number + 1, onNext: onNext) }
         }
-    }
-
-    private var nextQuestion: TheaterDirectorScript.Question? {
-        script.questions.indices.contains(number) ? script.questions[number] : nil
     }
 
     private var header: some View {
@@ -332,10 +477,9 @@ private struct DirectorQuestionView: View {
                     .overlay(Capsule().strokeBorder((question.tagIsOpen ? RadarGlass.amber : RadarGlass.metric).opacity(0.45), lineWidth: 1))
             }
             Spacer(minLength: metrics.space(12))
-            DirectorButton(title: "Anterior", leading: "arrow.left", primary: false, action: onPrevious ?? {})
-                .disabled(onPrevious == nil).opacity(onPrevious == nil ? 0.45 : 1)
-            DirectorButton(title: "Próxima pergunta", trailing: "arrow.right", primary: true, action: onNext ?? {})
-                .disabled(onNext == nil).opacity(onNext == nil ? 0.45 : 1)
+            // A dimmed button reads as broken; on the first and last question the button is not drawn.
+            if let onPrevious { DirectorButton(title: "Anterior", leading: "arrow.left", primary: false, action: onPrevious) }
+            if let onNext { DirectorButton(title: "Próxima pergunta", trailing: "arrow.right", primary: true, action: onNext) }
         }
     }
 
@@ -442,8 +586,8 @@ private struct DirectorButton: View {
                 Text(title).font(metrics.font(17, weight: .semibold)).lineLimit(1)
                 if let trailing { Image(systemName: trailing).font(.system(size: metrics.icon(14), weight: .semibold)) }
             }
-            .padding(.horizontal, metrics.space(18))
-            .frame(minHeight: metrics.controlHeight(44))
+            .padding(.horizontal, metrics.space(15))
+            .frame(minHeight: metrics.controlHeight(38))
             .foregroundStyle(primary ? token.foregroundColor : RadarGlass.primary)
             .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
                 .fill(primary ? token.backgroundColor : Color.white.opacity(0.07)))
@@ -451,8 +595,19 @@ private struct DirectorButton: View {
                 .strokeBorder(primary ? .clear : Color.white.opacity(0.14), lineWidth: 1))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TheaterPressStyle())
         .fixedSize()
+    }
+}
+
+/// Every press shows at once: the button sinks and dims while held.
+struct TheaterPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.95 : 1)
+            .brightness(configuration.isPressed ? -0.12 : 0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: configuration.isPressed)
     }
 }
 
@@ -796,12 +951,13 @@ private struct DirectorNext: View {
     @Environment(\.miniboxScale) private var metrics
     let question: TheaterDirectorScript.Question
     let number: Int
+    let total: Int
     let onNext: (() -> Void)?
 
     var body: some View {
         HStack(alignment: .center, spacing: metrics.space(20)) {
             VStack(alignment: .leading, spacing: metrics.space(6)) {
-                Text("A seguir · pergunta \(number) de 5").font(metrics.font(.callout).weight(.semibold)).tracking(1.6).textCase(.uppercase)
+                Text("A seguir · pergunta \(number) de \(total)").font(metrics.font(.callout).weight(.semibold)).tracking(1.6).textCase(.uppercase)
                     .foregroundStyle(RadarGlass.tertiary)
                 Text(question.kind.prompt).font(metrics.font(26, weight: .semibold)).foregroundStyle(RadarGlass.primary)
                 Text(question.gist).font(metrics.font(17)).foregroundStyle(RadarGlass.secondary).lineLimit(2)
@@ -819,6 +975,7 @@ private struct DirectorNext: View {
 private struct DirectorCutCard: View {
     @Environment(\.miniboxScale) private var metrics
     let cut: TheaterDirectorScript.Cut
+    let sendState: TheaterSendState
     let onSeeAll: () -> Void
     let onAsk: (() -> Void)?
     let onDismiss: () -> Void
@@ -840,9 +997,11 @@ private struct DirectorCutCard: View {
                 Text(cut.firstQuestion).font(metrics.font(18)).foregroundStyle(RadarGlass.primary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: metrics.space(10)) {
-                    DirectorButton(title: cut.firstQuestionAction, primary: true, action: onAsk)
+                    DirectorButton(title: sendState == .sending ? "Enviando…" : cut.firstQuestionAction, primary: true, action: onAsk)
+                        .disabled(sendState == .sending)
                     DirectorButton(title: "Não precisa", primary: false, action: onDismiss)
                 }
+                TheaterSendLine(state: sendState, idle: "Envia para o agente. “Não precisa” fecha sem enviar nada.")
             }
         }
         .padding(metrics.space(18))
@@ -864,7 +1023,8 @@ struct TickerTheaterDecisionDock: View {
     let sender: String
     let canSend: Bool
     @Binding var chosen: [Int: String]
-    let onChoose: ([Int: String]) -> Void
+    var sendState: TheaterSendState = .idle
+    let onSend: (String) -> Void
 
     var body: some View {
         let coral = MiniBoxTheme.PlaceAccent.radar.color
@@ -876,10 +1036,27 @@ struct TickerTheaterDecisionDock: View {
                     row(decision).fixedSize()
                 }
                 Spacer(minLength: 0)
+                sendButton
+            }
+            // The title on one line, the decisions side by side with their questions on two lines:
+            // about half the height of one row per decision.
+            VStack(alignment: .leading, spacing: metrics.space(8)) {
+                titleLine
+                HStack(alignment: .center, spacing: metrics.space(14)) {
+                    ForEach(decisions) { decision in
+                        if decision.id != decisions.first?.id {
+                            Rectangle().fill(coral.opacity(0.3)).frame(width: 1, height: metrics.space(44))
+                        }
+                        row(decision, questionWidth: metrics.space(250)).fixedSize()
+                    }
+                    Spacer(minLength: 0)
+                    sendButton
+                }
             }
             VStack(alignment: .leading, spacing: metrics.space(12)) {
                 title
                 ForEach(decisions) { decision in row(decision) }
+                sendButton
             }
         }
         .padding(.horizontal, metrics.space(20))
@@ -901,24 +1078,46 @@ struct TickerTheaterDecisionDock: View {
         VStack(alignment: .leading, spacing: metrics.space(3)) {
             Text("Precisa de você · \(decisions.count)")
                 .font(metrics.font(16, weight: .semibold)).foregroundStyle(MiniBoxTheme.PlaceAccent.radar.color)
-            Text(caption).font(metrics.font(13)).foregroundStyle(RadarGlass.secondary)
+            TheaterSendLine(state: sendState, idle: caption)
+        }
+    }
+
+    private var titleLine: some View {
+        HStack(alignment: .firstTextBaseline, spacing: metrics.space(10)) {
+            Text("Precisa de você · \(decisions.count)")
+                .font(metrics.font(16, weight: .semibold)).foregroundStyle(MiniBoxTheme.PlaceAccent.radar.color)
+            TheaterSendLine(state: sendState, idle: caption)
         }
     }
 
     private var caption: String {
-        if !canSend { return "\(sender) não recebe respostas pelo Radar" }
-        if chosen.isEmpty { return "fica aqui até você responder" }
-        return chosen.count == decisions.count ? "pronto: tecle Enviar no campo abaixo" : "\(chosen.count) de \(decisions.count) no campo abaixo"
+        TheaterDecisionReply.caption(count: decisions.count, chosen: chosen.count, canSend: canSend, sender: sender)
     }
 
-    private func row(_ decision: TheaterDirectorScript.Decision) -> some View {
+    /// The send lives in the dock itself, next to the choices. Nothing waits in a hidden field.
+    @ViewBuilder private var sendButton: some View {
+        // Shown once something is chosen: a dimmed send reads as broken.
+        if canSend, !chosen.isEmpty {
+            let sending = sendState == .sending
+            DecisionOption(title: sending ? "Enviando…" : "Enviar a \(sender)", primary: true,
+                           picked: false, dimmed: false, isSend: true) {
+                onSend(TheaterDecisionReply.text(decisions: decisions, chosen: chosen))
+            }
+            .disabled(sending)
+            .accessibilityLabel("Enviar as escolhas a \(sender)")
+        }
+    }
+
+    private func row(_ decision: TheaterDirectorScript.Decision, questionWidth: CGFloat? = nil) -> some View {
         HStack(spacing: metrics.space(12)) {
             Text("\(decision.id + 1)").font(metrics.font(15, weight: .semibold)).monospacedDigit()
                 .foregroundStyle(MiniBoxTheme.PlaceAccent.radar.color)
                 .frame(width: metrics.space(28), height: metrics.space(28))
                 .background(Circle().fill(MiniBoxTheme.PlaceAccent.radar.color.opacity(0.14)))
             Text(decision.question).font(metrics.font(17, weight: .medium)).foregroundStyle(RadarGlass.primary)
+                .lineLimit(questionWidth == nil ? nil : 2)
                 .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: questionWidth, alignment: .leading)
             ForEach(Array(decision.options.enumerated()), id: \.offset) { offset, option in
                 let picked = chosen[decision.id] == option
                 DecisionOption(title: option, primary: offset == 0, picked: picked,
@@ -926,7 +1125,6 @@ struct TickerTheaterDecisionDock: View {
                     var next = chosen
                     next[decision.id] = picked ? nil : option
                     chosen = next
-                    onChoose(next)
                 }
                 .disabled(!canSend)
             }
@@ -940,18 +1138,20 @@ private struct DecisionOption: View {
     let primary: Bool
     let picked: Bool
     let dimmed: Bool
+    /// The dock's send button. Choices are filled only once picked, so nothing looks chosen before a press.
+    var isSend = false
     let action: () -> Void
 
     var body: some View {
         let token = MiniBoxTheme.actionToken(for: .primaryMint)
-        let solid = picked || (primary && !dimmed)
+        let solid = picked || isSend
         Button(action: action) {
             HStack(spacing: metrics.space(6)) {
                 if picked { Image(systemName: "checkmark").font(.system(size: metrics.icon(13), weight: .bold)) }
                 Text(title).font(metrics.font(16, weight: .semibold)).lineLimit(1)
             }
-            .padding(.horizontal, metrics.space(16))
-            .frame(minHeight: metrics.controlHeight(44))
+            .padding(.horizontal, metrics.space(14))
+            .frame(minHeight: metrics.controlHeight(38))
             .foregroundStyle(solid ? token.foregroundColor : RadarGlass.primary)
             .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
                 .fill(solid ? token.backgroundColor : Color.white.opacity(0.06)))
@@ -960,7 +1160,7 @@ private struct DecisionOption: View {
             .opacity(dimmed ? 0.55 : 1)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TheaterPressStyle())
         .fixedSize()
         .accessibilityAddTraits(picked ? .isSelected : [])
     }
@@ -969,4 +1169,52 @@ private struct DecisionOption: View {
 /// How much coral tints the decision dock, over its solid band. The contrast tests read it.
 enum TheaterDockTint {
     static let coral = 0.14
+}
+
+
+// MARK: - Sending from the stage
+
+/// What happened to the last answer the user sent from the Theater stage.
+enum TheaterSendState: Equatable {
+    case idle, sending
+    case failed(String)
+}
+
+/// The words a stage button sends, and what the dock says before anything is sent.
+enum TheaterDecisionReply {
+    static func text(decisions: [TheaterDirectorScript.Decision], chosen: [Int: String]) -> String {
+        decisions.compactMap { d in chosen[d.id].map { "\(d.id + 1). \(d.question) \($0)" } }.joined(separator: "\n")
+    }
+
+    static func firstQuestion(action: String, question: String) -> String {
+        let label = action.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (label.isEmpty ? "" : label + ": ") + question
+    }
+
+    static func caption(count: Int, chosen: Int, canSend: Bool, sender: String) -> String {
+        if !canSend { return "\(sender) não recebe respostas pelo Radar" }
+        if chosen == 0 { return "escolha uma opção; o botão Enviar aparece aqui" }
+        return chosen == count ? "pronto para enviar a \(sender)" : "\(chosen) de \(count) escolhidas"
+    }
+}
+
+/// One line under stage buttons: the hint, "Enviando…", or a failure in red with what to do.
+struct TheaterSendLine: View {
+    @Environment(\.miniboxScale) private var metrics
+    let state: TheaterSendState
+    let idle: String
+
+    var body: some View {
+        switch state {
+        case .idle:
+            Text(idle).font(metrics.font(13)).foregroundStyle(RadarGlass.secondary)
+        case .sending:
+            Label("Enviando…", systemImage: "paperplane.fill")
+                .font(metrics.font(13, weight: .semibold)).foregroundStyle(RadarGlass.amber)
+        case .failed(let reason):
+            Label("Não foi salvo. " + reason, systemImage: "exclamationmark.triangle.fill")
+                .font(metrics.font(13, weight: .semibold)).foregroundStyle(TickerTheme.breaking)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
 }

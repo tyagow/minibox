@@ -49,7 +49,8 @@ struct TickerFocusDeck: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: compact ? 8 : 16) {
                     if order.items.isEmpty {
-                        TickerRadarEmpty(title: "Nenhum item por aqui")
+                        TickerRadarEmpty(title: TickerRadarChrome.emptyTitle(
+                            filtered: !controller.state.pinnedFilters.isEmpty || controller.browsing))
                             .frame(maxHeight: .infinity)
                     } else {
                         heading(order, width: width)
@@ -112,10 +113,14 @@ struct TickerFocusDeck: View {
     private func heading(_ order: TickerFocusOrder, width: CGFloat) -> some View {
         let layout = width < 480 * metrics.text ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
         return layout {
-            Text(order.items.count > 1 ? "Um item por vez · ← → para passar, Return para abrir" : "Um item por vez · Return para abrir")
-                .font(metrics.font(16, weight: .medium)).foregroundStyle(RadarGlass.secondary)
-                .lineLimit(1).minimumScaleFactor(0.72)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            let many = order.items.count > 1
+            // A narrow window gets the short hint instead of a cut one.
+            ViewThatFits(in: .horizontal) {
+                Text(many ? "Um item por vez · ← → para passar, Return para abrir" : "Um item por vez · Return para abrir")
+                Text(many ? "← → passa · Return abre" : "Return abre")
+            }
+            .font(metrics.font(16, weight: .medium)).foregroundStyle(RadarGlass.secondary).lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
             if order.items.count > 1 {
                 HStack(spacing: 4) {
                     MiniBoxBarButton(icon: "chevron.left", "Item à esquerda", keycap: "←") { _ = move(order, by: 1) }
@@ -128,38 +133,40 @@ struct TickerFocusDeck: View {
         }
     }
 
+    /// Below this width the front card uses smaller type, so the title, the numbers and every answer fit.
+    static let tightWidth: CGFloat = 600
+    /// Below this width a side card would show only an empty edge, so the deck shows the front card alone.
+    /// From here on each side keeps at least 140 pt, enough to read the next item's title.
+    static let sideCardWidth: CGFloat = 800
+
+    /// The layers the deck draws at this width. A narrow deck shows the front card alone; ← → still pass between items.
+    static func shownLayers(_ order: TickerFocusOrder, width: CGFloat, text: CGFloat) -> [TickerItem] {
+        width < sideCardWidth * max(1, text) ? Array(order.layers.prefix(1)) : order.layers
+    }
+
     private func cards(_ order: TickerFocusOrder, width: CGFloat) -> some View {
-        let narrow = width < 800
+        let narrow = width < Self.sideCardWidth * max(1, metrics.text)
+        let tight = width < Self.tightWidth * metrics.text
         let compact = width < 960 * metrics.text
         // Leave room for the actions and the three figures before showing full side previews.
         let typeFactor: CGFloat = width < 720 * metrics.text ? 0.80 : (compact ? 0.90 : 1)
         let scale = MiniBoxScaleMetrics(text: max(min(metrics.text, 1), metrics.text * typeFactor),
                                         density: compact ? .compact : metrics.density)
-        let frontWidth = narrow ? max(1, width - (order.items.count > 1 ? 64 : 0))
-            : min(width * 0.60, max(520 * scale.text, width * 0.50))
+        let frontWidth = narrow ? width : min(width * 0.60, max(520 * scale.text, width * 0.50))
         let exposed = (width - frontWidth) / 2
-        let wingWidth = narrow ? exposed + 18 : max(exposed + 18, frontWidth * 0.625)
-        let wingScale: CGFloat = !narrow && exposed < 240 ? 0.78 : 0.86
-        let layers = order.layers
+        let wingWidth = max(exposed + 18, frontWidth * 0.625)
+        let wingScale: CGFloat = exposed < 240 ? 0.78 : 0.86
+        let layers = Self.shownLayers(order, width: width, text: metrics.text)
         return ZStack {
             ForEach(layers) { item in
                 let front = item.id == layers.first?.id
                 let side: CGFloat = front ? 0 : item.id == order.item(at: 1)?.id ? -1 : 1
                 let size: CGFloat = front ? 1 : wingScale
-                let rim = RoundedRectangle(cornerRadius: narrow ? 24 : scale.corner(32), style: .continuous)
-                Group {
-                    if narrow && !front {
-                        // Only the edge is visible here. Do not crop words or show a partial button.
-                        rim.fill(RadarGlass.surface)
-                            .overlay(rim.strokeBorder(RadarGlass.hairline, lineWidth: 1))
-                            .frame(height: 366)
-                    } else {
-                        TickerRadarRow(controller: controller, palette: palette, item: item, layout: front ? .front : .wing,
-                                       wingOverlap: side * (wingWidth - exposed) / size)
-                            .environment(\.miniboxScale, scale)
-                            .disabled(!front).allowsHitTesting(front).accessibilityHidden(!front)
-                    }
-                }
+                let rim = RoundedRectangle(cornerRadius: scale.corner(32), style: .continuous)
+                TickerRadarRow(controller: controller, palette: palette, item: item, layout: front ? .front : .wing,
+                               wingOverlap: side * (wingWidth - exposed) / size, tight: tight)
+                    .environment(\.miniboxScale, scale)
+                    .disabled(!front).allowsHitTesting(front).accessibilityHidden(!front)
                 .frame(width: front ? frontWidth : wingWidth / size)
                 .overlay {
                     // The whole preview only brings the card forward. It cannot send a reply.

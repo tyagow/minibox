@@ -33,9 +33,10 @@ struct TickerReportDigest: Sendable {
         var extras: [String] = [], tableRows: [String] = []
         var numbers: [MiniBoxReading.Fact] = []
         func metric(_ name: String, _ value: String) {
+            let fact = MiniBoxReading.Fact(name: name, value: value)
             guard numbers.count < 3, !name.isEmpty, name.count <= 24, value.count <= 20,
-                  value.contains(where: \.isNumber), !numbers.contains(where: { $0.value == value }) else { return }
-            numbers.append(.init(name: name, value: value))
+                  value.contains(where: \.isNumber), !numbers.contains(where: { Self.repeats(fact, $0) }) else { return }
+            numbers.append(fact)
         }
         for entry in presentation?.metrics ?? [] { metric(entry.label, entry.value) }
         for fact in reading?.facts ?? [] { metric(fact.name, fact.value) }
@@ -126,6 +127,20 @@ struct TickerReportDigest: Sendable {
         case "próximo passo", "próximos passos": return "Próximo passo"
         default: return ""
         }
+    }
+
+    /// Two facts say the same number when their values are equal, or when they carry the same digits and one's
+    /// words sit inside the other's: "dias · 3" repeats "Prazo · 3 dias"; "Fila · 3" does not.
+    static func repeats(_ a: MiniBoxReading.Fact, _ b: MiniBoxReading.Fact) -> Bool {
+        func fold(_ text: String) -> String {
+            text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+                .split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ")
+        }
+        func digits(_ text: String) -> [Substring] { text.split(whereSeparator: { !$0.isNumber }) }
+        if fold(a.value) == fold(b.value) { return true }
+        guard !digits(a.value).isEmpty, digits(a.value) == digits(b.value) else { return false }
+        let x = fold(a.value + " " + a.name), y = fold(b.value + " " + b.name)
+        return x.contains(y) || y.contains(x)
     }
 
     private static func plain(_ raw: String) -> String {

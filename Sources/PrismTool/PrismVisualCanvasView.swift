@@ -24,7 +24,6 @@ struct PrismInlineVisual: View {
     var inStudio = false
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.prismAsk) private var onAsk
-    @State private var expanded = false
     @State private var pendingError: String?
 
     var body: some View {
@@ -47,10 +46,10 @@ struct PrismInlineVisual: View {
                 if isRunning { pendingError = message }
                 else { onMermaidError?(artifact.rawSource, message) }
             },
-            isExpanded: expanded,
-            onToggleExpand: inStudio ? nil : { expanded.toggle() }, onStudio: onStudio, inStudio: inStudio
+            onStudio: onStudio, inStudio: inStudio
         )
-        .frame(height: inStudio ? nil : (expanded ? 660 : min(420, max(300, metrics.space(320)))))
+        // Inline the page fits the column at a reading height; "Expandir" opens it large on the stage.
+        .frame(height: inStudio ? nil : min(420, max(300, metrics.space(320))))
         .onChange(of: artifact) { pendingError = nil }
         .onChange(of: isRunning) {
             if !isRunning, let pendingError {
@@ -67,10 +66,8 @@ public struct PrismVisualCanvasView: View {
     public let isHealing: Bool
     public let onMermaidError: (@MainActor (String) -> Void)?
 
-    private let isExpanded: Bool
     private let onStudio: (() -> Void)?
     private let inStudio: Bool
-    private let onToggleExpand: (() -> Void)?
     @Environment(\.miniboxScale) private var metrics
     @State private var webViewRef = WeakWebViewBox()
     @State private var zoom = 100
@@ -84,16 +81,12 @@ public struct PrismVisualCanvasView: View {
         artifact: PrismVisualArtifact,
         isHealing: Bool = false,
         onMermaidError: (@MainActor (String) -> Void)? = nil,
-        isExpanded: Bool = false,
-        onToggleExpand: (() -> Void)? = nil,
         onStudio: (() -> Void)? = nil,
         inStudio: Bool = false
     ) {
         self.artifact = artifact
         self.isHealing = isHealing
         self.onMermaidError = onMermaidError
-        self.isExpanded = isExpanded
-        self.onToggleExpand = onToggleExpand
         self.onStudio = onStudio
         self.inStudio = inStudio
     }
@@ -193,13 +186,7 @@ public struct PrismVisualCanvasView: View {
                 }
             }
             if let onStudio {
-                Button(action: onStudio) { Label("Abrir ao lado", systemImage: "rectangle.righthalf.inset.filled") }
-                    .fixedSize().padding(.horizontal, 6).padding(.vertical, 4)
-                    .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 6))
-            }
-            if let onToggleExpand {
-                control(isExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                        isExpanded ? "Recolher Canvas" : "Expandir Canvas", onToggleExpand)
+                control("arrow.up.left.and.arrow.down.right", "Expandir", onStudio)
             }
         }
         .buttonStyle(.plain)

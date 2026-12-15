@@ -19,7 +19,6 @@ struct ChatView: View {
     @Bindable var window: ChatWindowState
     /// Takes the conversation to the other window. Nil when there is no other window.
     var onMove: (() -> Void)?
-    var onShowArtifact: (CGFloat) -> Void = { _ in }
     var onPin: (Bool) -> Void = { _ in }
     var onHide: () -> Void = {}
 
@@ -35,6 +34,8 @@ struct ChatView: View {
     @State var voiceController = MiniBoxVoiceDictationController()
     @State var voiceBaseCommandText: String = ""
     @State private var width: CGFloat = 900
+    /// True while the picture of the conversation is open large on the stage.
+    @State var isSourceExpanded = false
     /// False until the first layout, so a window never opens in the middle of an animation.
     @State private var isSettled = false
     let splash = MiniBoxSplashTierState.shared
@@ -44,17 +45,16 @@ struct ChatView: View {
     var session: PrismCardSession { window.session }
     var sessionStore: PrismSessionStore { PrismSessionStore.shared }
     var isEmptyQuickChat: Bool { session.turns.isEmpty && !session.hasSource }
-    /// Share wide windows between the question and its answer. The side document has its own split.
-    var sideBySideTurn: Bool {
-        isGlassShell && !needsArtifactSpace && width - (showsInlineList ? listWidth : 54) >= 920 * metrics.text
-    }
-
-    var readingWidth: CGFloat { isGlassShell ? .infinity : 690 * metrics.text }
+    /// One reading column at every width: a question and its answer stack, never side by side (Tiago, 2026-12-14).
+    var readingWidth: CGFloat { ChatStyle.Thread.readingWidth(text: metrics.text) }
+    /// The page under the conversation, the source card and the composer share this width, so their edges line up.
+    var pageWidth: CGFloat { readingWidth + 2 * metrics.space(ChatStyle.Thread.pageInset) }
 
     var listWidth: CGFloat { (150 + 96 * metrics.text).rounded() }
     private var needsArtifactSpace: Bool { session.studioID != nil }
     private var fitsList: Bool { width - listWidth >= (needsArtifactSpace ? 760 : 300 + 120 * metrics.text) }
-    var showsInlineList: Bool { window.showsList && fitsList }
+    /// The Estúdio takes the whole page, so the list steps aside while it is open.
+    var showsInlineList: Bool { window.showsList && fitsList && !isStudioFullBleed }
 
     // MARK: - Header of the floating window
 
@@ -82,7 +82,7 @@ struct ChatView: View {
     @ViewBuilder private var title: some View {
         let text = Text(session.displayTitle).font(metrics.font(.callout).weight(.semibold))
         if session.hasSource { sourceButton { text } } else {
-            text.foregroundStyle(.white.opacity(0.84)).lineLimit(1)
+            text.foregroundStyle(MiniBoxTheme.Obsidian.ink).lineLimit(1)
         }
     }
 
@@ -91,7 +91,7 @@ struct ChatView: View {
             HStack(spacing: metrics.space(5)) {
                 label().lineLimit(1)
                 Image(systemName: session.showSourcePreview ? "chevron.up" : "chevron.down").imageScale(.small)
-            }.foregroundStyle(.white.opacity(0.84)).contentShape(Rectangle())
+            }.foregroundStyle(MiniBoxTheme.Obsidian.ink).contentShape(Rectangle())
         }.buttonStyle(.plain).help("Ver o original: " + sourceLabel)
     }
 
@@ -193,18 +193,7 @@ struct ChatView: View {
                 }
             )
         case .folder:
-            PrismWorkspacePopover(
-                session: session,
-                onInsertFileMention: { path in
-                    session.insertFileMention(path)
-                    self.panel = nil
-                    scheduleCommandFocus()
-                },
-                onNewQuickChatInWorkspace: { path in
-                    self.panel = nil
-                    chat.newChat(in: window, workspace: path)
-                }
-            )
+            PrismWorkspacePopover(session: session)
         }
     }
 
@@ -249,7 +238,7 @@ struct ChatView: View {
             try? await Task.sleep(for: .milliseconds(300))
             isSettled = true
         }
-        .animation(.easeOut(duration: 0.16), value: window.showModelSwitcherPopover)
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.fade, value: window.showModelSwitcherPopover)
         .environment(\.prismAsk) { question in
             session.run(tier: .quickSummary, instruction: question, includeVault: true,
                         executionProfile: session.resolvedExecutionProfile(for: session.chatMode.routingTier))
@@ -268,9 +257,9 @@ struct ChatView: View {
 
     private func modelSwitcher(in size: CGSize) -> some View {
         ZStack {
-            Button { window.showModelSwitcherPopover = false } label: { Color.black.opacity(0.42).contentShape(Rectangle()) }
-                .buttonStyle(.plain).focusable(false).accessibilityHidden(true).ignoresSafeArea()
-                .transition(.opacity)
+            // A click outside closes the switcher. Nothing dims (docs/DESIGN_SYSTEM.md §6.3): the conversation stays readable.
+            Color.clear.contentShape(Rectangle()).onTapGesture { window.showModelSwitcherPopover = false }
+                .accessibilityHidden(true).ignoresSafeArea()
             PrismModelCommandOverlay(window: window)
                 .frame(width: max(0, min(metrics.space(540), size.width - 32)), height: max(0, min(metrics.space(560), size.height - 40)))
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))
@@ -309,11 +298,15 @@ struct ChatView: View {
         contentWithEvents
             .overlay {
                 if isDropTargeted {
-                    ZStack {
-                        Color.black.opacity(0.8)
-                        Text("Solte o arquivo, o texto ou o link do YouTube").font(metrics.font(.headline)).foregroundStyle(.white)
+                    let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous)
+                    VStack(spacing: metrics.space(8)) {
+                        Image(systemName: "arrow.down.doc").font(.system(size: metrics.icon(26))).foregroundStyle(prismAccent)
+                        Text("Solte o arquivo, o texto ou o link do YouTube").font(metrics.font(.headline)).foregroundStyle(MiniBoxTheme.Obsidian.ink)
                     }
-                    .ignoresSafeArea()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background { MiniBoxGlassBackdrop(.popover, blurs: false).clipShape(shape) }
+                    .overlay(shape.strokeBorder(prismAccent.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
+                    .padding(metrics.space(MiniBoxTheme.Space.s3))
                     .allowsHitTesting(false)
                 }
             }
@@ -327,22 +320,25 @@ struct ChatView: View {
         VStack(spacing: 0) {
             if !isMain {
                 header
-                Rectangle().fill(.white.opacity(0.10)).frame(height: 1)
+                Rectangle().fill(ChatStyle.columnLine).frame(height: 1)
             }
             splashBanner
             HStack(spacing: 0) {
                 if showsInlineList {
                     if isGlassShell {
-                        VStack(spacing: metrics.space(12)) {
-                            list.clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        VStack(spacing: metrics.space(ChatStyle.Sidebar.margin)) {
+                            list
                             conversationTools
-                        }.padding(.leading, 12).padding(.vertical, 14)
+                        }
+                        .padding(.leading, metrics.space(ChatStyle.Sidebar.margin)).padding(.vertical, metrics.space(ChatStyle.Sidebar.margin))
+                        .transition(.move(edge: .leading).combined(with: .opacity))
                     } else {
                         list.transition(.move(edge: .leading).combined(with: .opacity))
                     }
                 } else if isMain, !isStudioFullBleed {
                     ChatRail(chat: chat, window: window, onToggleList: toggleList, onMove: onMove, onNew: newChat, onAnonymous: openAnonymous,
                              onSearch: openSearch)
+                        .transition(.opacity)
                 }
                 if !isGlassShell && (showsInlineList || (isMain && !isStudioFullBleed)) { Rectangle().fill(ChatStyle.columnLine).frame(width: 1) }
                 workspace
@@ -361,9 +357,9 @@ struct ChatView: View {
     }
 
     /// The Image Studio takes the whole page: no chat rail beside the darkroom.
-    private var isStudioFullBleed: Bool { session.imageStudio != nil && session.isImageStudioVisible }
+    var isStudioFullBleed: Bool { session.imageStudio != nil && session.isImageStudioVisible }
 
-    private var spring: Animation? { reduceMotion || !isSettled ? nil : .spring(response: 0.3, dampingFraction: 0.86) }
+    private var spring: Animation? { reduceMotion || !isSettled ? nil : MiniBoxTheme.Motion.settle }
 
     private var background: some View {
         ZStack {
@@ -373,20 +369,28 @@ struct ChatView: View {
         }
     }
 
-    private var list: some View {
+    private func sidebar(floats: Bool = false) -> some View {
         ChatList(chat: chat, window: window, onSearch: openSearch, showsTools: isMain,
-                 onToggleList: toggleList, onMove: onMove, onNew: newChat, onAnonymous: openAnonymous)
+                 onToggleList: toggleList, onMove: onMove, onNew: newChat, onAnonymous: openAnonymous, floats: floats)
             .frame(width: listWidth)
     }
 
+    private var list: some View { sidebar() }
+
+    /// The list over the conversation in a window too narrow for both: a floating rounded panel, inset from the
+    /// edges like the inline column. Nothing dims (docs/DESIGN_SYSTEM.md §6.3); a click outside closes it.
     @ViewBuilder private var drawer: some View {
         if window.isDrawerOpen, !showsInlineList {
+            let margin = metrics.space(ChatStyle.Sidebar.margin)
             ZStack(alignment: .leading) {
-                Button { window.isDrawerOpen = false } label: { Color.black.opacity(0.45).contentShape(Rectangle()) }
-                    .buttonStyle(.plain).focusable(false).accessibilityLabel("Fechar a lista")
-                list.background(ChatStyle.panel).shadow(color: .black.opacity(0.5), radius: 18, x: 6)
+                Color.clear.contentShape(Rectangle()).onTapGesture { window.isDrawerOpen = false }
+                    .accessibilityElement().accessibilityLabel("Fechar a lista").accessibilityAddTraits(.isButton)
+                    .accessibilityAction { window.isDrawerOpen = false }
+                sidebar(floats: true)
+                    .shadow(color: .black.opacity(0.45), radius: 22, y: 10)
+                    .padding(.leading, margin).padding(.vertical, margin)
             }
-            .transition(.move(edge: .leading).combined(with: .opacity))
+            .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
         }
     }
 
@@ -413,43 +417,35 @@ struct ChatView: View {
         .transition(.opacity)
     }
 
+    /// The conversation, always one column. A diagram, a chart, a page, code or a long answer opens large on a stage
+    /// over the Chat; the conversation never splits to make room for it. Esc closes the stage.
     private var chatWorkspace: some View {
-        GeometryReader { proxy in
-            let width = proxy.size.width
-            let items = session.studioID == nil ? [] : PrismChatArtifact.extract(session.turns)
-            let index = items.firstIndex { $0.id == session.studioID }
-            let split = index != nil && width >= 760
-            let pane = split ? min(width - 380, max(360, width * (window.isArtifactWide ? 0.62 : 0.44))) : width
-            HStack(spacing: 0) {
-                if index == nil || split {
-                    conversation.frame(width: split ? width - pane : width).clipped()
-                }
+        let items = session.studioID == nil ? [] : PrismChatArtifact.extract(session.turns)
+        let index = items.firstIndex { $0.id == session.studioID }
+        return conversation
+            .overlay {
                 if let index {
-                    ChatArtifactPane(session: session, artifacts: items, index: index,
-                                     isWide: split ? $window.isArtifactWide : nil) { id in
-                        session.studioID = id
-                        if id == nil { scheduleCommandFocus() }
+                    ChatStage {
+                        ChatArtifactPane(session: session, artifacts: items, index: index, isWide: nil) { id in
+                            session.studioID = id
+                            if id == nil { scheduleCommandFocus() }
+                        }
                     }
-                    .frame(width: pane)
-                    .overlay(alignment: .leading) { if split { Rectangle().fill(.white.opacity(0.1)).frame(width: 1) } }
-                    .transition(.opacity)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985)))
+                } else if isSourceExpanded, let image = session.ingested.imagePNGData.flatMap(NSImage.init(data:)) {
+                    ChatStage { ChatImageStage(image: image, title: sourceLabel) { isSourceExpanded = false } }
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985)))
                 }
             }
             .animation(spring, value: session.studioID)
-            .animation(spring, value: window.isArtifactWide)
-            .onChange(of: session.studioID) { old, new in
-                if old == nil, new != nil, width < 960 { onShowArtifact(960 - width) }
-            }
-        }
+            .animation(spring, value: isSourceExpanded)
+            .onChange(of: session.sessionID) { isSourceExpanded = false }
     }
 
     private var conversation: some View {
         VStack(spacing: 0) {
             if isMain, session.hasSource { mainSourceLine }
-            if session.showSourcePreview, session.hasSource {
-                sourceDrawer
-                Divider()
-            }
+            if session.showSourcePreview, session.hasSource { sourceDrawer }
             contentArea
                 .miniBoxPinch()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -459,7 +455,8 @@ struct ChatView: View {
                     if session.isEphemeral { ephemeralNote }
                     commandBar
                 }
-                .frame(maxWidth: readingWidth + 28)
+                // The composer's own 16 pt margins sit outside the page width, so the capsule lines up with the page.
+                .frame(maxWidth: pageWidth + 2 * metrics.space(MiniBoxTheme.Space.s4))
             } else { elsewhereBar }
             // An empty conversation is only the field, in the middle of the window.
             if isEmptyQuickChat { Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity) }
@@ -471,21 +468,23 @@ struct ChatView: View {
             Label(sourceLabel, systemImage: session.ingested.hasImage ? "photo" : "doc.text").font(metrics.font(.callout))
         }
         .padding(.horizontal, metrics.space(12)).frame(height: metrics.controlHeight(30))
-        .background(isGlassShell ? MiniBoxTheme.GlassShell.card : .white.opacity(0.06), in: Capsule())
+        .background(isGlassShell ? MiniBoxTheme.GlassShell.card : MiniBoxTheme.Obsidian.pressed, in: Capsule())
+        .overlay(Capsule().strokeBorder(MiniBoxTheme.GlassShell.hairline))
         .padding(.vertical, metrics.space(8))
     }
 
     private var elsewhereBar: some View {
         HStack(spacing: metrics.space(10)) {
             Image(systemName: "macwindow.on.rectangle").foregroundStyle(prismAccent)
-            Text(isMain ? "Aberta na janela flutuante" : "Aberta na janela principal").foregroundStyle(.white.opacity(0.86))
+            Text(isMain ? "Aberta na janela flutuante" : "Aberta na janela principal").foregroundStyle(MiniBoxTheme.Obsidian.ink)
             Button("Trazer para cá", action: bringHere)
                 .buttonStyle(ChatPrimaryButton()).keyboardShortcut(.defaultAction)
         }
         .font(metrics.font(.body).weight(.medium))
-        .padding(.horizontal, metrics.space(16)).padding(.vertical, metrics.space(10))
-        .background(ChatStyle.control, in: RoundedRectangle(cornerRadius: metrics.corner(14)))
-        .overlay(RoundedRectangle(cornerRadius: metrics.corner(14)).strokeBorder(prismAccent.opacity(0.35)))
+        .padding(.horizontal, metrics.space(16)).padding(.vertical, metrics.space(12))
+        .background(MiniBoxGlassAwareFill(solid: ChatStyle.control, glass: MiniBoxTheme.GlassShell.card),
+                    in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous).strokeBorder(prismAccent.opacity(0.35)))
         .padding(metrics.space(16))
     }
 
@@ -496,14 +495,14 @@ struct ChatView: View {
             Text(MiniBoxPrivateEndpoint.isPrivate(profile)
                  ? "Some ao fechar a janela. Nada sai da sua rede."
                  : "Some ao fechar a janela. O texto vai para \(profile.badgeLabel).")
-                .foregroundStyle(.white.opacity(0.78)).lineLimit(2)
-            Spacer(minLength: 4)
+                .foregroundStyle(MiniBoxTheme.Obsidian.muted).lineLimit(2)
+            Spacer(minLength: metrics.space(4))
             if !session.turns.isEmpty {
                 Button(action: chat.endAnonymous) { Label("Encerrar e apagar", systemImage: "trash") }
                     .buttonStyle(ChatActionButton(role: .destructive))
             }
         }
-        .font(metrics.font(.callout)).miniBoxGlassLabel().padding(.horizontal, metrics.space(18)).padding(.bottom, metrics.space(6))
+        .font(metrics.font(.callout)).miniBoxGlassLabel().padding(.horizontal, metrics.space(16)).padding(.bottom, metrics.space(8))
     }
 
     private var contentWithEvents: some View {

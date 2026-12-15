@@ -31,20 +31,11 @@ enum TheaterAge {
     }
 }
 
-/// Which voice reads the Theater aloud. Radar text never goes to an online voice:
-/// when the voice chosen in Ajustes › Voz sends text out (Edge, OpenAI), the Mac's own voice reads instead.
-enum TheaterSpeechRoute: Equatable {
-    case chosenVoice
-    case macVoice
+/// What the Theater's speaker button says when the voice chosen in Ajustes › Voz could not read.
+enum TheaterSpeech {
+    static let help = "Ouvir a resposta"
 
-    static func pick(chosenVoiceIsOnline: Bool) -> Self {
-        chosenVoiceIsOnline ? .macVoice : .chosenVoice
-    }
-
-    var help: String {
-        switch self {
-        case .chosenVoice: "Ouvir a resposta"
-        case .macVoice: "Ouvir (voz do Mac, offline)"
-        }
+    static func failureToast(_ reason: String) -> (title: String, subtitle: String) {
+        ("A voz não leu", reason)
     }
 }

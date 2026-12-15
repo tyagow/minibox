@@ -67,26 +67,28 @@ struct MobileCardReader: View {
 
     private func topBar(_ card: MobileRadarCard) -> some View {
         let index = (cards.firstIndex(of: card) ?? 0) + 1
-        return VStack(spacing: 2) {
-            Capsule().fill(Veto.mist.opacity(0.5)).frame(width: 38, height: 5).padding(.top, 4)
-                .accessibilityHidden(true)
-            HStack(spacing: 6) {
-                Button(action: actions.close) {
-                    Label("Veto", systemImage: "chevron.left").font(.subheadline.weight(.semibold))
-                        .frame(minWidth: 44, minHeight: 44).padding(.horizontal, 6).contentShape(Rectangle())
-                }
-                .accessibilityHint("Volta para a lista")
-                Spacer(minLength: 0)
-                Text("\(index) de \(cards.count)")
-                    .font(.footnote.monospacedDigit().weight(.semibold)).foregroundStyle(Veto.mist)
-                    .accessibilityLabel("Item \(index) de \(cards.count)")
-                Spacer(minLength: 0)
-                MobileFreshnessPill()
-                ShareLink(item: card.title) { MobileCircleIcon(name: "square.and.arrow.up") }
-                    .accessibilityLabel("Compartilhar título")
+        return HStack(spacing: 6) {
+            Button(action: actions.close) {
+                Label("Veto", systemImage: "chevron.left").font(.subheadline.weight(.semibold))
+                    .frame(minWidth: 44, minHeight: 44).padding(.horizontal, 6).contentShape(Rectangle())
             }
-            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            .accessibilityHint("Volta para a lista")
+            Spacer(minLength: 0)
+            if store.connection != .live || store.snapshotIssue != nil { MobileFreshnessPill() }
+            Button { actions.readAll(card) } label: {
+                Text("Ler tudo").font(.footnote.weight(.semibold)).foregroundStyle(Veto.mint)
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }
+            .fixedSize()
+            ShareLink(item: card.title) { MobileCircleIcon(name: "square.and.arrow.up") }
+                .accessibilityLabel("Compartilhar título")
         }
+        .overlay {
+            Text("\(index) de \(cards.count)")
+                .font(.footnote.monospacedDigit().weight(.semibold)).foregroundStyle(Veto.mist)
+                .accessibilityLabel("Item \(index) de \(cards.count)")
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .padding(.horizontal, 10)
     }
 
@@ -99,17 +101,9 @@ struct MobileCardReader: View {
                     Color.clear.preference(key: MobileReaderPullKey.self, value: proxy.frame(in: .named("page")).minY)
                 }
                 .frame(height: 0)
-                MobileConnectionNotice()
-                if item.isPendingDecision {
-                    Label(item.isAnswerable(at: .now) ? "Precisa de você" : "Rodada expirada",
-                          systemImage: item.isAnswerable(at: .now) ? "hand.raised.fill" : "clock.badge.xmark")
-                        .font(.footnote.weight(.bold))
-                        .foregroundStyle(item.isAnswerable(at: .now) ? Veto.coral : Veto.mist)
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background((item.isAnswerable(at: .now) ? Veto.coral : Veto.mist).opacity(0.16), in: Capsule())
-                        .padding(.horizontal, 15)
-                }
-                MobileCardStageView(card: item, layout: .phone, onProof: actions.proofSpans, onReadAll: { actions.readAll(item) })
+                MobileConnectionNotice().padding(.horizontal, 15)
+                MobileCardStageView(card: item, layout: .phone, onProof: actions.proofSpans, onReadAll: { actions.readAll(item) },
+                                    readAllInHeader: embedded)
             }
             .padding(.top, 6)
             .padding(.bottom, 24)
@@ -135,7 +129,9 @@ private struct MobileReaderPullKey: PreferenceKey {
 
 // MARK: - Bottom bar
 
-/// Fixed under the thumb. Arquivar is always here, in the same corner; when the Mac would refuse it says why.
+/// Fixed under the thumb, the same structure for every card (A · Manchete):
+/// - a decision: its choices on top, then Prova · Ouvir · Perguntar · Arquivar (Arquivar dimmed, it says why);
+/// - a plain update: Arquivar is the main button on top, then Prova · Ouvir · Perguntar.
 struct MobileReaderBar: View {
     let card: MobileRadarCard
     let brief: MobileAudioBriefPlayer
@@ -144,10 +140,14 @@ struct MobileReaderBar: View {
     @Environment(\.displayScale) private var scale
 
     var body: some View {
+        let band = MobileThumbActions.band(for: card)
+        let archiveIsMain = band == .archive
         VStack(spacing: 10) {
-            if card.isAnswerable(at: .now), card.visualMock == nil, card.decisionSheet != nil || !card.actions.isEmpty {
-                MobileReviewButtons(card: card) { actions.review(card, $0) }
+            if band == .decision {
+                MobileReviewButtons(card: card, large: true) { actions.review(card, $0) }
                     .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+            } else if archiveIsMain {
+                mainArchive
             }
             HStack(spacing: 6) {
                 tool("Prova", "doc.text.magnifyingglass") { actions.proof(card) }
@@ -156,7 +156,7 @@ struct MobileReaderBar: View {
                     brief.toggle(card: card, spec: store.scenes[card.id]?.current.spec)
                 }
                 tool("Perguntar", "bubble.left.and.text.bubble.right.fill") { actions.ask(card) }
-                archiveTool
+                if !archiveIsMain { archiveTool }
             }
             .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         }
@@ -169,21 +169,38 @@ struct MobileReaderBar: View {
         }
     }
 
+    /// A plain update has nothing to decide: archiving it is the main thing to do.
+    private var mainArchive: some View {
+        Button { actions.archive(card) } label: {
+            Label("Arquivar", systemImage: "archivebox.fill")
+                .font(.headline)
+                .foregroundStyle(Veto.darkInk)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .background(Capsule().fill(Veto.pearlFill))
+                .overlay(Capsule().strokeBorder(Veto.ActionRole.primary.border, lineWidth: max(1 / scale, 0.5)))
+                .contentShape(Capsule())
+        }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+        .accessibilityLabel("Arquivar")
+        .accessibilityHint("Arquiva e mostra Desfazer por 5 segundos")
+    }
+
+    /// In the tool row Arquivar only appears when it is not the main action, so it is dimmed and explains.
     private var archiveTool: some View {
-        let allowed = MobileThumbActions.archive(for: card) != nil
-        return Button { actions.archive(card) } label: {
+        Button { actions.archive(card) } label: {
             VStack(spacing: 3) {
                 Image(systemName: "archivebox.fill").font(.system(size: 18, weight: .semibold)).frame(height: 24)
                 Text("Arquivar").font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
             }
-            .foregroundStyle(allowed ? Veto.darkInk : Veto.mist)
+            .foregroundStyle(Veto.mist)
             .frame(maxWidth: .infinity, minHeight: 54)
-            .background(allowed ? AnyShapeStyle(Veto.pearlFill) : AnyShapeStyle(Veto.ActionRole.secondary.surface.opacity(0.6)),
+            .background(Veto.ActionRole.secondary.surface.opacity(0.6),
                         in: RoundedRectangle(cornerRadius: Veto.Radius.lg, style: .continuous))
             .contentShape(Rectangle())
         }
         .accessibilityLabel("Arquivar")
-        .accessibilityHint(allowed ? "Arquiva e mostra Desfazer por 5 segundos" : MobileThumbActions.archiveRefusal(for: card))
+        .accessibilityHint(MobileThumbActions.archive(for: card) == nil ? MobileThumbActions.archiveRefusal(for: card)
+                                                                        : "Arquiva e mostra Desfazer por 5 segundos")
     }
 
     private func tool(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {

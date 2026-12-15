@@ -18,7 +18,7 @@ struct PrismSystemContextPopover: View {
             HStack {
                 Label("Instruções desta conversa", systemImage: "cpu")
                     .font(metrics.font(12, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                 Spacer()
                 if let activeContext {
                     Text(activeContext.shortLabel)
@@ -57,7 +57,7 @@ struct PrismSystemContextPopover: View {
 
                     // Recent Files & Custom Contexts
                     if !recentContexts.isEmpty {
-                        sectionHeader("RECENT LOADED")
+                        sectionHeader("Usadas há pouco")
                         VStack(spacing: metrics.space(4)) {
                             ForEach(recentContexts) { recent in
                                 HStack(spacing: metrics.space(6)) {
@@ -75,8 +75,8 @@ struct PrismSystemContextPopover: View {
                                     } label: {
                                         Image(systemName: "xmark")
                                             .font(.system(size: metrics.icon(9), weight: .bold))
-                                            .foregroundStyle(.white.opacity(0.45))
-                                            .frame(width: metrics.controlHeight(20), height: metrics.controlHeight(20))
+                                            .foregroundStyle(MiniBoxTheme.Obsidian.faint)
+                                            .frame(width: metrics.controlHeight(24), height: metrics.controlHeight(24)).contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
                                     .miniBoxIconLabel(name: "Tirar das recentes")
@@ -87,54 +87,54 @@ struct PrismSystemContextPopover: View {
 
                     // Load File (.md / .txt)
                     Button(action: onOpenFilePicker) {
-                        HStack(spacing: metrics.space(7)) {
+                        HStack(spacing: metrics.space(8)) {
                             Image(systemName: "folder.badge.plus")
                                 .font(.system(size: metrics.icon(11.5), weight: .semibold))
                                 .foregroundStyle(prismAccent)
                             Text("Abrir arquivo (.md, .txt)…")
                                 .font(metrics.font(11.5, weight: .semibold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                             Spacer()
                             Text("≤ 16KB")
-                                .font(metrics.font(9.5, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.45))
+                                .font(metrics.font(10, design: .monospaced))
+                                .foregroundStyle(MiniBoxTheme.Obsidian.faint)
                         }
                         .padding(.horizontal, metrics.space(10))
                         .padding(.vertical, metrics.space(8))
-                        .background(RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous).fill(prismAccent.opacity(0.14)))
-                        .overlay(RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous).strokeBorder(prismAccent.opacity(0.38), lineWidth: 0.75))
+                        .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous).fill(prismAccent.opacity(0.14)))
+                        .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous).strokeBorder(prismAccent.opacity(0.38), lineWidth: 0.75))
                     }
                     .buttonStyle(.plain)
 
                     // Inline Custom System Editor
-                    sectionHeader("CUSTOM SYSTEM INSTRUCTIONS")
+                    sectionHeader("Suas instruções")
                     VStack(alignment: .leading, spacing: metrics.space(6)) {
-                        TextField("Name (e.g. Security Reviewer)", text: $customName)
+                        TextField("Nome (por exemplo: Revisor de segurança)", text: $customName)
                             .textFieldStyle(.plain)
                             .font(metrics.font(11.5))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                             .padding(.horizontal, metrics.space(8))
                             .padding(.vertical, metrics.space(6))
-                            .background(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).fill(Color.white.opacity(0.06)))
+                            .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.small), style: .continuous).fill(MiniBoxTheme.Obsidian.hover))
 
                         ZStack(alignment: .topLeading) {
                             if customInstructions.isEmpty {
                                 Text("Escreva as regras desta conversa…")
                                     .font(metrics.font(11.5))
-                                    .foregroundStyle(.white.opacity(0.32))
+                                    .foregroundStyle(MiniBoxTheme.Obsidian.faint)
                                     .padding(.horizontal, metrics.space(10))
                                     .padding(.vertical, metrics.space(8))
                                     .allowsHitTesting(false)
                             }
                             TextEditor(text: $customInstructions)
                                 .font(metrics.font(11.5))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                                 .scrollContentBackground(.hidden)
                                 .padding(metrics.space(5))
                                 .frame(height: 76)
                         }
-                        .background(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).fill(Color.white.opacity(0.06)))
-                        .overlay(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
+                        .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.small), style: .continuous).fill(MiniBoxTheme.Obsidian.hover))
+                        .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.small), style: .continuous).strokeBorder(MiniBoxTheme.Obsidian.lineStrong, lineWidth: 0.6))
 
                         HStack {
                             Spacer()
@@ -171,10 +171,10 @@ struct PrismSystemContextPopover: View {
 
     private func sectionHeader(_ text: String) -> some View {
         Text(text)
-            .font(metrics.font(9.5, weight: .bold, design: .monospaced))
-            .tracking(0.8)
-            .foregroundStyle(.white.opacity(0.45))
-            .padding(.top, metrics.space(2))
+            .font(metrics.font(.caption).weight(.semibold))
+            .foregroundStyle(MiniBoxTheme.Obsidian.faint)
+            .padding(.top, metrics.space(4))
+            .accessibilityAddTraits(.isHeader)
     }
 
     private func presetRow(
@@ -188,16 +188,16 @@ struct PrismSystemContextPopover: View {
             HStack(alignment: .center, spacing: metrics.space(8)) {
                 Image(systemName: symbol)
                     .font(.system(size: metrics.icon(11), weight: .semibold))
-                    .foregroundStyle(isSelected ? prismAccent : .white.opacity(0.60))
+                    .foregroundStyle(isSelected ? prismAccent : MiniBoxTheme.Obsidian.muted)
                     .frame(width: metrics.icon(16))
                 VStack(alignment: .leading, spacing: metrics.space(1.5)) {
                     Text(title)
                         .font(metrics.font(11.5, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                         .lineLimit(1)
                     Text(subtitle)
                         .font(metrics.font(10))
-                        .foregroundStyle(.white.opacity(0.50))
+                        .foregroundStyle(MiniBoxTheme.Obsidian.faint)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
@@ -211,12 +211,12 @@ struct PrismSystemContextPopover: View {
             .padding(.vertical, metrics.space(6))
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
-                    .fill(isSelected ? prismAccent.opacity(0.18) : Color.white.opacity(0.04))
+                RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
+                    .fill(isSelected ? prismAccent.opacity(0.18) : MiniBoxTheme.Obsidian.hover)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
-                    .strokeBorder(isSelected ? prismAccent.opacity(0.45) : Color.white.opacity(0.06), lineWidth: 0.7)
+                RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
+                    .strokeBorder(isSelected ? prismAccent.opacity(0.45) : MiniBoxTheme.Obsidian.hover, lineWidth: 0.7)
             )
         }
         .buttonStyle(.plain)
@@ -236,11 +236,11 @@ struct PrismItemMemoryPopover: View {
             HStack(spacing: metrics.space(8)) {
                 Label("Memória desta conversa", systemImage: "bookmark.fill")
                     .font(metrics.font(12, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(MiniBoxTheme.Obsidian.ink)
 
                 if !session.memory.isEmpty {
                     Text("\(session.memory.noteCount)")
-                        .font(metrics.font(9.5, weight: .semibold, design: .monospaced))
+                        .font(metrics.font(10, weight: .semibold, design: .monospaced))
                         .foregroundStyle(prismAccent)
                         .padding(.horizontal, metrics.space(6))
                         .padding(.vertical, metrics.space(1.5))
@@ -263,7 +263,7 @@ struct PrismItemMemoryPopover: View {
                         Text(session.isDistillingMemory ? "Resumindo…" : "Resumir agora")
                             .font(metrics.font(10.5, weight: .semibold))
                     }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                     .padding(.horizontal, metrics.space(8.5))
                     .padding(.vertical, metrics.space(4))
                     .background(Capsule().fill(prismAccent.opacity(0.35)))
@@ -277,18 +277,17 @@ struct PrismItemMemoryPopover: View {
             // Editable Summary
             VStack(alignment: .leading, spacing: metrics.space(5)) {
                 Text("Resumo")
-                    .font(metrics.font(9.5, weight: .bold, design: .monospaced))
-                    .tracking(0.8)
-                    .foregroundStyle(.white.opacity(0.45))
+                    .font(metrics.font(.caption).weight(.semibold))
+                    .foregroundStyle(MiniBoxTheme.Obsidian.faint)
 
                 TextField("Short persistent summary for future follow-ups…", text: $summaryDraft, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(metrics.font(11.5))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                     .lineLimit(2...4)
                     .padding(metrics.space(8))
-                    .background(RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous).fill(Color.white.opacity(0.06)))
-                    .overlay(RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
+                    .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous).fill(MiniBoxTheme.Obsidian.hover))
+                    .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous).strokeBorder(MiniBoxTheme.Obsidian.lineStrong, lineWidth: 0.6))
                     .onSubmit {
                         session.updateMemorySummary(summaryDraft)
                     }
@@ -300,27 +299,26 @@ struct PrismItemMemoryPopover: View {
             // Remembered Notes List
             VStack(alignment: .leading, spacing: metrics.space(6)) {
                 Text("Fatos e decisões")
-                    .font(metrics.font(9.5, weight: .bold, design: .monospaced))
-                    .tracking(0.8)
-                    .foregroundStyle(.white.opacity(0.45))
+                    .font(metrics.font(.caption).weight(.semibold))
+                    .foregroundStyle(MiniBoxTheme.Obsidian.faint)
 
                 if session.memory.notes.isEmpty {
                     Text("Nada salvo ainda. Escreva abaixo ou use “Resumir agora”.")
                         .font(metrics.font(11))
-                        .foregroundStyle(.white.opacity(0.45))
+                        .foregroundStyle(MiniBoxTheme.Obsidian.faint)
                         .padding(.vertical, metrics.space(4))
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: metrics.space(5)) {
                             ForEach(Array(session.memory.notes.enumerated()), id: \.offset) { idx, note in
-                                HStack(alignment: .top, spacing: metrics.space(7)) {
+                                HStack(alignment: .top, spacing: metrics.space(8)) {
                                     Circle()
                                         .fill(prismAccent)
                                         .frame(width: 5, height: 5)
                                         .padding(.top, metrics.space(5))
                                     Text(note)
                                         .font(metrics.font(11.5))
-                                        .foregroundStyle(.white.opacity(0.88))
+                                        .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                                         .fixedSize(horizontal: false, vertical: true)
                                     Spacer(minLength: 4)
                                     Button {
@@ -328,16 +326,16 @@ struct PrismItemMemoryPopover: View {
                                     } label: {
                                         Image(systemName: "xmark")
                                             .font(.system(size: metrics.icon(8.5), weight: .bold))
-                                            .foregroundStyle(.white.opacity(0.48))
+                                            .foregroundStyle(MiniBoxTheme.Obsidian.faint)
                                             .frame(width: metrics.controlHeight(18), height: metrics.controlHeight(18))
-                                            .background(Circle().fill(Color.white.opacity(0.07)))
+                                            .background(Circle().fill(MiniBoxTheme.Obsidian.pressed))
                                     }
                                     .buttonStyle(.plain)
                                     .miniBoxIconLabel(name: "Apagar")
                                 }
                                 .padding(.horizontal, metrics.space(8))
                                 .padding(.vertical, metrics.space(6))
-                                .background(RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous).fill(Color.white.opacity(0.045)))
+                                .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous).fill(MiniBoxTheme.Obsidian.hover))
                             }
                         }
                     }
@@ -350,11 +348,11 @@ struct PrismItemMemoryPopover: View {
                 TextField("+ Add fact or decision…", text: $newNoteText)
                     .textFieldStyle(.plain)
                     .font(metrics.font(11.5))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                     .padding(.horizontal, metrics.space(8))
                     .padding(.vertical, metrics.space(6))
-                    .background(RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous).fill(Color.white.opacity(0.06)))
-                    .overlay(RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
+                    .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous).fill(MiniBoxTheme.Obsidian.hover))
+                    .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous).strokeBorder(MiniBoxTheme.Obsidian.lineStrong, lineWidth: 0.6))
                     .onSubmit {
                         addNewNote()
                     }
@@ -438,21 +436,21 @@ struct PrismShortcutsHelperPopover: View {
                                  subtitle: "Em qualquer programa e no Chat", badge: "?")
             MiniBoxPopoverSection(title: "Aparência") {
                 HStack(spacing: metrics.space(8)) {
-                    Text("Tamanho do texto").font(metrics.font(12, weight: .medium)).foregroundStyle(.white.opacity(0.88))
+                    Text("Tamanho do texto").font(metrics.font(12, weight: .medium)).foregroundStyle(MiniBoxTheme.Obsidian.ink)
                     Spacer(minLength: 6)
                     ChatIconButton("textformat.size.smaller", "Texto menor", shortcut: "⌘−") { resize(-0.1) }
                     ChatIconButton("textformat.size.larger", "Texto maior", shortcut: "⌘+") { resize(0.1) }
                 }
                 HStack(spacing: metrics.space(8)) {
                     // The app-wide transparency: the same choice as Ajustes › Estilo e tema, for every window.
-                    Text("Transparência").font(metrics.font(12, weight: .medium)).foregroundStyle(.white.opacity(0.88))
+                    Text("Transparência").font(metrics.font(12, weight: .medium)).foregroundStyle(MiniBoxTheme.Obsidian.ink)
                     Spacer(minLength: 6)
                     MiniBoxTransparencyPicker()
                 }
             }
-            Divider()
+            Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(height: 1)
             section(title: "Global", rows: Self.globalShortcuts)
-            Divider()
+            Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(height: 1)
             section(title: "No Chat", rows: Self.localShortcuts)
         }
     }
@@ -468,7 +466,7 @@ struct PrismShortcutsHelperPopover: View {
                 HStack(spacing: metrics.space(8)) {
                     Text(row.label)
                         .font(metrics.font(12, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.88))
+                        .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 6)
                     HStack(spacing: metrics.space(3)) {
@@ -482,16 +480,16 @@ struct PrismShortcutsHelperPopover: View {
     private func keycap(_ text: String) -> some View {
         Text(text)
             .font(metrics.font(11, weight: .semibold, design: .monospaced))
-            .foregroundStyle(.white.opacity(0.92))
+            .foregroundStyle(MiniBoxTheme.Obsidian.ink)
             .padding(.horizontal, metrics.space(6))
             .frame(minHeight: metrics.controlHeight(19))
             .background(
-                RoundedRectangle(cornerRadius: metrics.corner(5), style: .continuous)
-                    .fill(Color.white.opacity(0.09))
+                RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.small), style: .continuous)
+                    .fill(MiniBoxTheme.Obsidian.pressed)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: metrics.corner(5), style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.65)
+                RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.small), style: .continuous)
+                    .strokeBorder(MiniBoxTheme.Obsidian.lineStrong, lineWidth: 0.65)
             )
     }
 }

@@ -109,12 +109,12 @@ struct TickerHUDWindowTests {
 
     @Test func numberKeysFollowTheIcons() throws {
         try isolated { hud, defaults in
-            #expect(hud.presentView(key: "3") && hud.layout.view == .columns)
+            #expect(hud.presentView(key: "2") && hud.layout.view == .columns)
             let report = try #require(hud.store.post(text: "Revisão semanal", messageType: "report"))
             hud.open(report)
-            #expect(hud.presentView(key: "4") && hud.layout.view == .focus)
+            #expect(hud.presentView(key: "3") && hud.layout.view == .focus)
             #expect(hud.state.selectedItemID == nil && hud.queue.first?.id == report.id)
-            #expect(!hud.presentView(key: "8") && !hud.presentView(key: "x"))
+            #expect(!hud.presentView(key: "7") && !hud.presentView(key: "x"))
             let main = TickerHUDController(store: hud.store, config: hud.config, place: .main, defaults: defaults)
             #expect(main.presentView(key: "1") && main.presentation == .list)
         }

@@ -14,6 +14,7 @@ let package = Package(
         .library(name: "SnapShotTool", targets: ["SnapShotTool"]),
         .library(name: "PrismTool", targets: ["PrismTool"]),
         .library(name: "TickerTool", targets: ["TickerTool"]),
+        .library(name: "DiskSweepTool", targets: ["DiskSweepTool"]),
         .executable(name: "MiniBox", targets: ["MiniBoxApp"])
     ],
     targets: [
@@ -75,12 +76,22 @@ let package = Package(
             ]
         ),
         .target(
+            name: "DiskSweepTool",
+            dependencies: ["MiniBoxCore"],
+            path: "Sources/DiskSweepTool",
+            linkerSettings: [
+                .linkedFramework("AppKit"),
+                .linkedFramework("SwiftUI")
+            ]
+        ),
+        .target(
             name: "MiniBoxCatalog",
             dependencies: [
                 "MiniBoxCore",
                 "SnapShotTool",
                 "PrismTool",
-                "TickerTool"
+                "TickerTool",
+                "DiskSweepTool"
             ],
             path: "Sources/MiniBoxCatalog"
         ),
@@ -91,7 +102,8 @@ let package = Package(
                 "MiniBoxCatalog",
                 "SnapShotTool",
                 "PrismTool",
-                "TickerTool"
+                "TickerTool",
+                "DiskSweepTool"
             ],
             path: "Sources/MiniBoxApp",
             linkerSettings: [
@@ -112,7 +124,8 @@ let package = Package(
                 "MiniBoxApp",
                 "SnapShotTool",
                 "PrismTool",
-                "TickerTool"
+                "TickerTool",
+                "DiskSweepTool"
             ],
             path: "Tests/MiniBoxTests"
         )

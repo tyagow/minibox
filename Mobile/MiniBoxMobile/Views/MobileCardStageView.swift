@@ -91,14 +91,17 @@ struct MobileCardStageView: View {
     let onProof: (MobileProofFocus) -> Void
     /// Phone: opens the full text. Nil falls back to the proof sheet in reading mode.
     var onReadAll: (() -> Void)? = nil
+    /// False when the full-screen reader already shows "Ler tudo" in its top bar.
+    var readAllInHeader = true
 
     @Environment(MobileRadarStore.self) private var store
     var body: some View {
         VStack(alignment: .leading, spacing: layout == .phone ? 8 : 17) {
             if layout == .phone {
-                MobileCardOverview(card: card) {
+                MobileHeadlineView(card: card, readAll: readAllInHeader ? {
                     if let onReadAll { onReadAll() } else { onProof(MobileProofFocus(cardID: card.id, spans: [], reading: true)) }
-                }
+                } : nil)
+                .padding(.horizontal, 7)
             } else {
                 identityLine
                 dominantChange

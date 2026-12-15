@@ -61,6 +61,11 @@ enum StudioDusk {
     static let thumbRadius: CGFloat = 12
 
     /// Springs for selection, hover and the sidebar. Reduce Motion gets a short fade instead.
+    /// The Estúdio's motion from the shared tokens: settle, or a short fade under Reduce Motion.
+    static func motion(_ reduceMotion: Bool) -> Animation {
+        reduceMotion ? MiniBoxTheme.Motion.fade : MiniBoxTheme.Motion.settle
+    }
+
     static func spring(_ reduceMotion: Bool, response: Double = 0.36) -> Animation {
         reduceMotion ? .easeInOut(duration: 0.12) : .spring(response: response, dampingFraction: 0.84)
     }

@@ -206,7 +206,7 @@ Tiago picks how much of the desktop shows through in **Ajustes → Estilo e tema
 
 | Step | Level | What it does |
 |---|---|---|
-| Vidro | 0 | The navy pane over a `.hudWindow` blur. The desktop shows through, blurred. |
+| Vidro | 0 | Adapts to the wallpaper under the window: clear glass over a dark desktop, darker only as far as text needs over a light one. |
 | Fosco | 0.6 | A 60% Theater-stage veil under the pane, blur still on. The desktop almost disappears. |
 | Sólido | 1 | The opaque Theater stage under the pane, no blur. No desktop at all. |
 
@@ -218,6 +218,27 @@ Tiago picks how much of the desktop shows through in **Ajustes → Estilo e tema
   the popover shell, `.miniBoxPopoverGlass()`, `.miniAppFloatingCard`, the toast, the Chat search panel, the slash menu and the
   Radar panes. Inside a window that already has a blur, pass `blurs: false`. The main window's `MainGlassBackdrop` reads the same level.
   Because the body reads the store, an open window changes when the setting changes, with no reopen.
+- **Replay** wears the main window glass like every place (its header was a black strip before 2026-12-14). Its bars and its
+  short states (off, waiting, failed) sit on `GlassShell.card`, so their words stay legible at every step.
+- **Vidro adapts to the desktop** (Tiago, option C, 2026-12-14). `MiniBoxAdaptiveGlass.veil(desktopLuminance:level:surface:)`
+  is a pure function: the wallpaper's luminance under the window (0 black … 1 white) and the step in, the stage veil and
+  the pane out. It returns the fixed look when every ink on that glass keeps `targetRatio` (4.5 × 1.06); otherwise it moves
+  the pane toward today's opaque pane first, then lays the stage veil, and stops at the least darkening that passes.
+  Over a black desktop Vidro is the glass before bd36c5c: the detached pane at 88/82.5/79%, the main-window Radar clear tint
+  and sheen. Over white it reads at least as well as the opaque pane did. Fosco and Sólido never get lighter than their fixed
+  look. Three surfaces: `.window` (every `MiniBoxGlassBackdrop(.window)`), `.mainReading` (the main-window Radar),
+  `.mainClear` (Chat and Replay in the main window: their text sits on their own cards, so the veil defends Obsidian
+  faint on the 85% `column`, the most see-through card). The Estúdio keeps its own sky; popovers stay at 98%.
+- **How the desktop is read.** `MiniBoxDesktopTone` reads only the wallpaper file (`NSWorkspace.desktopImageURL(for:)`),
+  never the screen: a 128-px copy, placed as System Settings places it (fill, fit, stretch, center), then the 90th
+  percentile of a 12 × 8 grid under the window. Appearance wallpapers read the light or dark frame; time-of-day ones read
+  every frame and keep the brightest. An unreadable wallpaper counts as 1 on a light Mac and 0.5 on a dark one. It re-reads
+  when the window moves 48 pt or more, changes screen or size, the space changes, the app activates or the Dock posts a
+  wallpaper change; decoded wallpapers are cached. `MiniBoxGlassHysteresis` takes a brighter desktop past +0.03 and a
+  darker one only past −0.10, so the glass never flickers; the change animates with `Motion.settle` (none under Reduce
+  Motion). Until the first reading, and in offscreen renders, the glass draws the white-desktop look;
+  `\.miniboxDesktopLuminance` forces a value in previews and tests.
+- **Limit.** Another app's window between the wallpaper and MiniBox is not seen: the veil follows the wallpaper.
 - **Reduce Transparency** (macOS Accessibility) forces Sólido. The picker is then disabled and says why.
 - **Contrast.** Every ink (primary, secondary, tertiary, filtered) stays at 4.5:1 or more over a white and a black desktop at every
   step, on the pane, the popover and the main-window card. `MiniBoxAppearanceTests` checks each step.

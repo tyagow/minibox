@@ -1,4 +1,5 @@
 import AppKit
+import DiskSweepTool
 import MiniBoxCatalog
 import MiniBoxCore
 import PrismTool
@@ -53,7 +54,14 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
     )
 
     private var mainView: AnyView {
-        let view = MainWindowView(navigation: navigation, updater: .shared, onSearch: commands.search) { [unowned self] in
+        let view = MainWindowView(
+            navigation: navigation,
+            updater: .shared,
+            onSearch: commands.search,
+            onDiskHealth: { [weak self] in
+                (self?.registry.app(withID: "disk-sweep") as? DiskSweepMiniApp)?.openWindow()
+            }
+        ) { [unowned self] in
             SettingsHome(navigation: settingsNavigation)
                 .safeAreaInset(edge: .bottom, spacing: 0) { MobileSettingsView() }
         }
@@ -79,6 +87,27 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
         }
         (registry.app(withID: "snapshot") as? SnapShotMiniApp)?.onOpenGallery = { [weak self] in self?.main.show(.snapshot) }
         (registry.app(withID: "prism") as? PrismMiniApp)?.onOpenMainWindow = { [weak self] in self?.main.show(.chat) }
+        if let diskSweep = registry.app(withID: "disk-sweep") as? DiskSweepMiniApp {
+            diskSweep.onOpenMainWindow = { [weak self, weak diskSweep] in
+                guard let self, let diskSweep, let view = diskSweep.makeMainView() else { return }
+                self.showWindow(diskSweep.id, title: diskSweep.name, size: NSSize(width: 860, height: 700), view: view)
+            }
+            diskSweep.onPostRadarReport = { [weak registry] report in
+                guard let ticker = registry?.app(withID: "ticker") as? TickerMiniApp else { return }
+                _ = ticker.store.post(
+                    text: report.headline,
+                    details: report.summary,
+                    fullContent: report.markdown,
+                    source: "Saúde do Mac",
+                    channel: "system",
+                    messageType: report.isAlert ? "alert" : "report",
+                    priority: report.isAlert ? .urgent : .normal,
+                    dedupeKey: report.dedupeKey,
+                    symbolName: report.symbolName
+                )
+            }
+            diskSweep.startBackgroundMonitor()
+        }
         (registry.app(withID: "prism") as? PrismMiniApp)?.latestCaptureForStudio = { [weak self] in
             (self?.registry.app(withID: "snapshot") as? SnapShotMiniApp)?.latestStudioHandoff()
         }

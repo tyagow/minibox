@@ -28,6 +28,7 @@ struct TickerDesktopReading: View {
             }
         }
         .buttonStyle(.plain)
+        .tickerTheaterShortcut(controller, itemID: item.id)
     }
 }
 
@@ -67,6 +68,11 @@ struct TickerReadingView: View {
     private var canAnswer: Bool { item.isAnswerablePendingInteraction }
 
     private var richBody: String { item.reportBody }
+
+    /// Teatro opens from the top bar of every Radar window and from ⌘⇧T, never from inside a reading: inside Teatro a
+    /// pill here reopened Teatro and lost the depth and the question. Only a desk card, which has no top bar, keeps one.
+    private var theaterAction: (() -> Void)? { Self.showsTheaterEntry(desktop: desktop) ? { controller.openTheater(item) } : nil }
+    static func showsTheaterEntry(desktop: Bool) -> Bool { desktop }
 
     private var original: String {
         [item.text, item.details, item.fullContent].compactMap { $0 }.joined(separator: "\n\n")
@@ -234,7 +240,7 @@ struct TickerReadingView: View {
         if let parsed = item.visual?.visualMock, let mock = Self.sandboxMock(from: parsed) {
             if suppressDetachedLens == .visualMock {
                 detachedPrototypeNotice(
-                    title: "Protótipo aberto na Lente ao lado (\(mock.variants.count) \(mock.variants.count == 1 ? "opção" : "opções"))",
+                    title: "Protótipo aberto ao lado (\(mock.variants.count) \(mock.variants.count == 1 ? "opção" : "opções"))",
                     symbol: "rectangle.on.rectangle.angled"
                 )
             } else {
@@ -248,9 +254,7 @@ struct TickerReadingView: View {
                     selectedVariantID: selectedBinding,
                     pins: Self.pinsBinding(for: draft, mock: mock),
                     isStageMode: false,
-                    onToggleTheater: {
-                        TickerTheaterWindowController.shared.open(item: item, controller: controller)
-                    }
+                    onToggleTheater: theaterAction
                 )
             }
         }
@@ -262,16 +266,14 @@ struct TickerReadingView: View {
         if !links.isEmpty {
             if suppressDetachedLens == .localPrototype {
                 detachedPrototypeNotice(
-                    title: "Protótipo ao vivo aberto na Lente ao lado",
+                    title: "Protótipo ao vivo aberto ao lado",
                     symbol: "globe"
                 )
             } else {
                 MiniBoxLocalPrototypeStageView(
                     links: links,
                     onOpenExternal: { NSWorkspace.shared.open($0) },
-                    onToggleTheater: {
-                        TickerTheaterWindowController.shared.open(item: item, controller: controller)
-                    }
+                    onToggleTheater: theaterAction
                 )
             }
         }
@@ -286,17 +288,17 @@ struct TickerReadingView: View {
                 .font(metrics.font(12, weight: .semibold))
                 .foregroundStyle(palette.secondaryText)
             Spacer(minLength: 0)
-            Button {
-                TickerTheaterWindowController.shared.open(item: item, controller: controller)
-            } label: {
-                Label("Teatro", systemImage: "arrow.up.left.and.arrow.down.right")
-                    .font(metrics.font(11.5, weight: .semibold))
-                    .foregroundStyle(RadarGlass.metric)
-                    .padding(.horizontal, metrics.space(9))
-                    .padding(.vertical, metrics.space(4))
-                    .background(RadarGlass.metric.opacity(0.14), in: Capsule())
+            if let theaterAction {
+                Button(action: theaterAction) {
+                    Label(TickerTheaterEntry.title, systemImage: TickerTheaterEntry.symbol)
+                        .font(metrics.font(11.5, weight: .semibold))
+                        .foregroundStyle(RadarGlass.metric)
+                        .padding(.horizontal, metrics.space(9))
+                        .padding(.vertical, metrics.space(4))
+                        .background(RadarGlass.metric.opacity(0.14), in: Capsule())
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
         }
         .padding(.horizontal, metrics.space(12))
         .padding(.vertical, metrics.space(8))
@@ -351,9 +353,7 @@ struct TickerReadingView: View {
                     compiledSceneKey = TickerReader.key(item)
                     sceneHistory = history
                 },
-                onToggleTheater: {
-                    TickerTheaterWindowController.shared.open(item: item, controller: controller)
-                },
+                onToggleTheater: theaterAction,
                 onAskFollowUp: { excerpt in
                     let prefix = draft.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
                     let quote = "Sobre este trecho: \"\(excerpt)\" — "

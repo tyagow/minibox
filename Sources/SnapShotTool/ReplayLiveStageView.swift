@@ -32,18 +32,49 @@ struct ReplayLiveStageView: View {
             } else {
                 switch coordinator.state {
                 case .failed(let message):
-                    Text(message)
+                    ReplayStateNotice(symbol: "exclamationmark.triangle", text: message, tone: .warning)
                 case .paused(let reason):
-                    Label(reason, systemImage: "pause.circle")
+                    ReplayStateNotice(symbol: "pause.circle", text: reason)
                 case .recording, .off, .starting:
-                    ProgressView("Iniciando Replay…")
+                    ReplayStateNotice(symbol: nil, text: "Iniciando Replay…")
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.miniboxPageCanvas)
-        .foregroundStyle(.white)
+        .foregroundStyle(MiniBoxTheme.Obsidian.ink)
         .preferredColorScheme(.dark)
+    }
+}
+
+/// Replay starting, paused or failed: one line on the main window's glass card, never bare text on black.
+struct ReplayStateNotice: View {
+    enum Tone { case normal, warning }
+
+    let symbol: String?
+    let text: String
+    var tone: Tone = .normal
+
+    @Environment(\.miniboxScale) private var metrics
+
+    var body: some View {
+        HStack(spacing: metrics.space(10)) {
+            if let symbol {
+                Image(systemName: symbol).font(metrics.font(15, weight: .semibold))
+                    .foregroundStyle(tone == .warning ? MiniBoxTheme.actionToken(for: .warning).foregroundColor : MiniBoxTheme.Obsidian.muted)
+            } else {
+                ProgressView().controlSize(.small)
+            }
+            Text(text).font(metrics.font(13, weight: .medium)).foregroundStyle(MiniBoxTheme.Obsidian.ink)
+                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, metrics.space(16))
+        .frame(minHeight: metrics.space(44))
+        .frame(maxWidth: metrics.space(520))
+        .background(MiniBoxTheme.GlassShell.card, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.panel, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.panel, style: .continuous)
+            .strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 1))
+        .accessibilityElement(children: .combine)
     }
 }
 

@@ -117,8 +117,11 @@ struct MiniBoxAppearanceTests {
     /// How much magenta shows: red and blue above green.
     static func magenta(_ c: (r: Double, g: Double, b: Double)) -> Double { max(0, min(c.r, c.b) - c.g) }
 
+    /// Drawn with the veil of a black desktop: there Vidro is clear, so each step must show less than the one before.
+    /// Over a light desktop Vidro darkens toward Fosco on purpose (AdaptiveGlassVeilTests).
     static func seen(_ view: some View, level: Double) async throws -> Double {
-        let colors = try await RadarGlassBackgroundTests.pixels(view.environment(\.miniboxAppearanceLevel, level),
+        let colors = try await RadarGlassBackgroundTests.pixels(view.environment(\.miniboxAppearanceLevel, level)
+                                                                    .environment(\.miniboxDesktopLuminance, 0),
                                                                 size: NSSize(width: 320, height: 220), at: RadarGlassBackgroundTests.samples)
         return colors.map(Self.magenta).reduce(0, +) / Double(colors.count)
     }

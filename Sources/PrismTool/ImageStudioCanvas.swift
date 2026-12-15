@@ -14,6 +14,9 @@ struct ImageStudioCanvasLayout: Equatable {
     var rail: CGRect?
     var strip: CGRect?
     var composer: CGRect
+    /// The pro tools on the left, and the inspector between the picture and the rail. Nil when not shown.
+    var tools: CGRect? = nil
+    var inspector: CGRect? = nil
 
     static let margin: CGFloat = 16
     static let gap: CGFloat = 14
@@ -21,23 +24,34 @@ struct ImageStudioCanvasLayout: Equatable {
     static let railWidth: CGFloat = 50
     static let composerHeight: CGFloat = 54
     static let stripHeight: CGFloat = 88
+    static let inspectorWidth: CGFloat = 300
+    /// Below this canvas width the inspector floats over the picture instead of taking a column.
+    static let inspectorColumnMin: CGFloat = 960
 
-    static func make(canvas: CGSize, imageAspect: CGFloat?, showsRail: Bool, showsStrip: Bool) -> ImageStudioCanvasLayout {
+    static func make(canvas: CGSize, imageAspect: CGFloat?, showsRail: Bool, showsStrip: Bool,
+                     showsTools: Bool = false, inspector: CGFloat = 0) -> ImageStudioCanvasLayout {
         let m = margin
         let width = max(1, canvas.width), height = max(1, canvas.height)
         let railReserve = showsRail ? railWidth + gap : 0
+        let inspectorReserve = inspector > 0 ? inspector + gap : 0
+        let toolsReserve = showsTools ? railWidth + gap : 0
         let composer = CGRect(x: m, y: height - m - composerHeight, width: max(1, width - 2 * m), height: composerHeight)
         let header = CGRect(x: m, y: m, width: max(1, width - 2 * m - railReserve), height: headerHeight)
         let rail = showsRail ? CGRect(x: width - m - railWidth, y: m, width: railWidth, height: max(1, composer.minY - gap - m)) : nil
+        let top = header.maxY + 8
+        let columnWidth = max(1, width - 2 * m - railReserve - inspectorReserve - toolsReserve)
         let strip = showsStrip
-            ? CGRect(x: m, y: composer.minY - gap - stripHeight, width: max(1, width - 2 * m - railReserve), height: stripHeight)
+            ? CGRect(x: m + toolsReserve, y: composer.minY - gap - stripHeight, width: columnWidth, height: stripHeight)
             : nil
         let bottom = (strip?.minY ?? composer.minY) - gap
-        let top = header.maxY + 8
-        let area = CGRect(x: m, y: top, width: max(1, width - 2 * m - railReserve), height: max(1, bottom - top))
+        let area = CGRect(x: m + toolsReserve, y: top, width: columnWidth, height: max(1, bottom - top))
         let aspect = imageAspect.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? 1.6
+        let tools = showsTools ? CGRect(x: m, y: top, width: railWidth, height: max(1, composer.minY - gap - top)) : nil
+        let panel = inspector > 0
+            ? CGRect(x: width - m - railReserve - inspector, y: top, width: inspector, height: max(1, composer.minY - gap - top))
+            : nil
         return ImageStudioCanvasLayout(header: header, heroArea: area, hero: fit(aspect, in: area), rail: rail, strip: strip,
-                                       composer: composer)
+                                       composer: composer, tools: tools, inspector: panel)
     }
 
     static func fit(_ aspect: CGFloat, in box: CGRect) -> CGRect {
@@ -85,7 +99,8 @@ enum StudioImageCache {
 
 // MARK: - Hero
 
-/// The picture: zoom, the before/after curtain, the mask brush and the crop, in a rounded glass frame.
+/// The picture: zoom and pan, the before/after curtain or side by side, the selection, the mask brush and the crop,
+/// in a rounded glass frame.
 struct ImageStudioHeroView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var state: ChatImageStudioState
@@ -97,13 +112,16 @@ struct ImageStudioHeroView: View {
         let shown = CGSize(width: size.width * state.zoom, height: size.height * state.zoom)
         let shape = RoundedRectangle(cornerRadius: StudioDusk.cardRadius + 2, style: .continuous)
         ZStack {
-            ScrollView([.horizontal, .vertical], showsIndicators: state.zoom > 1) {
-                ImageStudioStage(state: state, image: image, size: shown)
-                    .frame(minWidth: size.width, minHeight: size.height)
+            if state.pro.isSideBySide, state.cropRect == nil, let before = state.compareVersion {
+                sideBySide(before: before, after: version)
+                    .transition(.opacity)
+            } else {
+                ImageStudioStage(state: state, image: image, size: shown, frame: size)
+                    .offset(state.pro.pan)
+                    .frame(width: size.width, height: size.height)
+                    .id(version.id)
+                    .transition(.opacity)
             }
-            .scrollDisabled(state.zoom <= 1 || state.isMaskBrushActive || state.cropRect != nil)
-            .id(version.id)
-            .transition(.opacity)
             if state.cropRect != nil {
                 ImageStudioCropOverlay(state: state, size: size,
                                        imagePixels: ChatImageStudioState.pixelSize(of: version.imageData) ?? size)
@@ -115,12 +133,46 @@ struct ImageStudioHeroView: View {
         .overlay(shape.strokeBorder(StudioDusk.rim, lineWidth: 0.75))
         .background(shape.fill(Color.black.opacity(0.25)).shadow(color: .black.opacity(0.5), radius: 30, y: 16))
         .overlay(alignment: .topLeading) { if state.cropRect == nil { compareTags } }
+        .background {
+            ImageStudioKeyCatcher(onCommand: { state.perform($0) }, onScroll: { delta in
+                guard state.zoom > 1 else { return false }
+                state.panBy(delta, frame: size)
+                return true
+            })
+        }
+        .onChange(of: state.zoom) { _, zoom in
+            state.pro.pan = ChatImageStudioState.clampPan(state.pro.pan, frame: size, zoom: zoom)
+        }
         .animation(reduceMotion ? .easeInOut(duration: 0.12) : .easeInOut(duration: 0.24), value: version.id)
-        .animation(StudioDusk.spring(reduceMotion), value: state.cropRect != nil)
+        .animation(StudioDusk.motion(reduceMotion), value: state.cropRect != nil)
+        .animation(StudioDusk.motion(reduceMotion), value: state.pro.isSideBySide)
+    }
+
+    /// A and B next to each other, each fitted in its half, with its name on top.
+    private func sideBySide(before: ImageStudioVersion, after: ImageStudioVersion) -> some View {
+        HStack(spacing: 2) {
+            ForEach([before, after], id: \.id) { side in
+                ZStack {
+                    if let picture = StudioImageCache.image(side) {
+                        Image(nsImage: picture).resizable().interpolation(.high).scaledToFit()
+                            .background(ImageStudioCheckerboard())
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .top) {
+                    tag((side.id == before.id ? "A · " : "B · ") + side.label).padding(10)
+                }
+                .frame(width: (size.width - 2) / 2, height: size.height)
+                .clipped()
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Lado a lado: \(before.label) e \(after.label)")
     }
 
     @ViewBuilder private var compareTags: some View {
-        if state.isComparingBeforeAfter, let before = state.compareVersion {
+        if state.isComparingBeforeAfter, !state.pro.isSideBySide, let before = state.compareVersion {
             HStack {
                 tag(before.label)
                 Spacer(minLength: 8)
@@ -139,22 +191,31 @@ struct ImageStudioHeroView: View {
     }
 }
 
-/// The picture at its shown size, with the curtain and the mask. Points go to the state in 0...1 image space.
+/// The picture at its shown size: the layer mix or the adjusted preview, the selection, the curtain and the mask brush.
+/// Points go to the state in 0...1 image space. One gesture layer does what the tool says.
 struct ImageStudioStage: View {
     @Bindable var state: ChatImageStudioState
     let image: NSImage?
     let size: CGSize
+    /// The frame of the hero, for panning.
+    var frame: CGSize = .zero
     @State private var isDraggingStroke = false
+    @State private var panStart: CGSize?
 
     var body: some View {
         ZStack {
             if let image {
-                Image(nsImage: image).resizable().interpolation(.high).antialiased(true)
+                ImageStudioCheckerboard()
+                picture(image)
                     .frame(width: size.width, height: size.height)
-                if state.isComparingBeforeAfter, state.cropRect == nil, let before = state.compareVersion.flatMap(StudioImageCache.image) {
+                if state.isComparingBeforeAfter, !state.pro.isSideBySide, state.cropRect == nil,
+                   let before = state.compareVersion.flatMap(StudioImageCache.image) {
                     curtain(before: before)
                 }
                 maskOverlay
+                ImageStudioSelectionOverlay(tint: state.pro.maskTint, outline: state.pro.maskOutline,
+                                            lasso: state.pro.lassoPoints, size: size)
+                if state.cropRect == nil { gestureLayer }
             } else {
                 VStack(spacing: 8) {
                     Image(systemName: "photo").font(.system(size: 28, weight: .light)).foregroundStyle(StudioDusk.faint)
@@ -163,6 +224,105 @@ struct ImageStudioStage: View {
             }
         }
         .frame(width: size.width, height: size.height)
+    }
+
+    /// The adjusted preview while sliders move, else the visible layers, else the picture.
+    @ViewBuilder private func picture(_ image: NSImage) -> some View {
+        if let adjusted = state.pro.adjustedPreview {
+            Image(decorative: adjusted, scale: 1).resizable().interpolation(.high).antialiased(true)
+        } else if state.isLayerMix {
+            ZStack {
+                ForEach(state.drawnLayers, id: \.version.id) { layer in
+                    if let layerImage = StudioImageCache.image(layer.version) {
+                        Image(nsImage: layerImage).resizable().interpolation(.high).opacity(layer.opacity)
+                    }
+                }
+            }
+        } else {
+            Image(nsImage: image).resizable().interpolation(.high).antialiased(true)
+        }
+    }
+
+    /// The curtain takes the drag with the Mover tool; every other tool (or the space bar) gets this layer.
+    private var gestureTakesDrag: Bool {
+        state.pro.isSpacePanning || state.pro.tool != .select || !state.isComparingBeforeAfter
+    }
+
+    private var gestureLayer: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .frame(width: size.width, height: size.height)
+            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local).onChanged(dragChanged).onEnded(dragEnded))
+            .allowsHitTesting(gestureTakesDrag)
+            .onContinuousHover { phase in
+                switch phase {
+                case .active: cursor.set()
+                case .ended: NSCursor.arrow.set()
+                }
+            }
+            .accessibilityHidden(true)
+    }
+
+    private var cursor: NSCursor {
+        if state.pro.isSpacePanning { return panStart == nil ? .openHand : .closedHand }
+        switch state.pro.tool {
+        case .select: return state.zoom > 1 ? .openHand : .arrow
+        case .magic, .lasso, .brush, .erase: return .crosshair
+        case .crop: return .arrow
+        }
+    }
+
+    private func unit(_ location: CGPoint) -> CGPoint {
+        CGPoint(x: location.x / max(1, size.width), y: location.y / max(1, size.height))
+    }
+
+    private var combine: ImageStudioMask.Combine {
+        let flags = NSEvent.modifierFlags
+        return ImageStudioMask.Combine(shift: flags.contains(.shift), option: flags.contains(.option))
+    }
+
+    private func dragChanged(_ value: DragGesture.Value) {
+        if state.pro.isSpacePanning || state.pro.tool == .select {
+            let start = panStart ?? state.pro.pan
+            panStart = start
+            state.pro.pan = ChatImageStudioState.clampPan(CGSize(width: start.width + value.translation.width,
+                                                                 height: start.height + value.translation.height),
+                                                          frame: frame, zoom: state.zoom)
+            return
+        }
+        switch state.pro.tool {
+        case .lasso:
+            let point = ChatImageStudioState.clampUnit(unit(value.location))
+            if let last = state.pro.lassoPoints.last, hypot(last.x - point.x, last.y - point.y) < 0.002 { return }
+            state.pro.lassoPoints.append(point)
+        case .brush, .erase:
+            let point = unit(value.location)
+            if !isDraggingStroke {
+                isDraggingStroke = true
+                state.beginMaskStroke(at: point, imageWidth: size.width)
+            } else {
+                state.continueMaskStroke(to: point)
+            }
+        case .select, .magic, .crop:
+            break
+        }
+    }
+
+    private func dragEnded(_ value: DragGesture.Value) {
+        defer { panStart = nil }
+        if panStart != nil { return }
+        switch state.pro.tool {
+        case .magic:
+            guard hypot(value.translation.width, value.translation.height) < 6 else { return }
+            state.magicSelect(at: unit(value.location), combine: combine)
+        case .lasso:
+            state.finishLasso(combine: combine)
+        case .brush, .erase:
+            isDraggingStroke = false
+            state.commitBrushStroke(subtract: state.pro.tool == .erase || NSEvent.modifierFlags.contains(.option))
+        case .select, .crop:
+            break
+        }
     }
 
     private func curtain(before: NSImage) -> some View {
@@ -183,7 +343,7 @@ struct ImageStudioStage: View {
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .contentShape(Rectangle())
-        .allowsHitTesting(!state.isMaskBrushActive)
+        .allowsHitTesting(!state.isMaskBrushActive && state.pro.tool == .select && !state.pro.isSpacePanning)
         .gesture(DragGesture(minimumDistance: 0).onChanged { value in
             state.splitPosition = ChatImageStudioState.clampSplit(value.location.x / max(1, size.width))
         })
@@ -221,24 +381,7 @@ struct ImageStudioStage: View {
         }
         .frame(width: size.width, height: size.height)
         .blendMode(.screen)
-        .allowsHitTesting(state.isMaskBrushActive)
-        .contentShape(Rectangle())
-        .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-            let point = CGPoint(x: value.location.x / max(1, size.width), y: value.location.y / max(1, size.height))
-            if !isDraggingStroke {
-                isDraggingStroke = true
-                state.beginMaskStroke(at: point, imageWidth: size.width)
-            } else {
-                state.continueMaskStroke(to: point)
-            }
-        }.onEnded { _ in isDraggingStroke = false }, including: state.isMaskBrushActive ? .all : .none)
-        .onContinuousHover { phase in
-            guard state.isMaskBrushActive else { return }
-            switch phase {
-            case .active: NSCursor.crosshair.set()
-            case .ended: NSCursor.arrow.set()
-            }
-        }
+        .allowsHitTesting(false)
     }
 
     static func pixelSize(_ image: NSImage) -> CGSize {
@@ -375,7 +518,7 @@ struct ImageStudioVersionStrip: View {
                             }
                             VersionChip(version: version, library: state.library, cache: cache, isSelected: version.id == state.selectedVersion?.id,
                                         isBefore: state.isComparingBeforeAfter && version.id == state.compareVersion?.id) {
-                                withAnimation(StudioDusk.spring(reduceMotion)) { state.select(version.id) }
+                                withAnimation(StudioDusk.motion(reduceMotion)) { state.select(version.id) }
                             }
                             .id(version.id)
                         }
@@ -392,12 +535,12 @@ struct ImageStudioVersionStrip: View {
                 }
                 .onChange(of: state.selectedVersionID, initial: true) { _, id in
                     guard let id else { return }
-                    withAnimation(StudioDusk.spring(reduceMotion)) { reader.scrollTo(id, anchor: .center) }
+                    withAnimation(StudioDusk.motion(reduceMotion)) { reader.scrollTo(id, anchor: .center) }
                 }
             }
             if state.canCompare {
                 Button {
-                    withAnimation(StudioDusk.spring(reduceMotion)) { state.isComparingBeforeAfter.toggle() }
+                    withAnimation(StudioDusk.motion(reduceMotion)) { state.isComparingBeforeAfter.toggle() }
                 } label: {
                     if compact {
                         Image(systemName: "rectangle.split.2x1")
@@ -405,8 +548,22 @@ struct ImageStudioVersionStrip: View {
                         Label("Antes / Depois", systemImage: "rectangle.split.2x1")
                     }
                 }
-                .buttonStyle(StudioCapsuleButtonStyle(primary: state.isComparingBeforeAfter, height: 32))
+                .buttonStyle(StudioCapsuleButtonStyle(primary: state.isComparingBeforeAfter && !state.pro.isSideBySide, height: 32))
                 .miniBoxIconLabel(name: "Comparar com a versão anterior")
+                Button {
+                    withAnimation(StudioDusk.motion(reduceMotion)) {
+                        state.pro.isSideBySide.toggle()
+                        if state.pro.isSideBySide { state.isComparingBeforeAfter = false }
+                    }
+                } label: {
+                    if compact {
+                        Image(systemName: "square.split.2x1")
+                    } else {
+                        Label("Lado a lado", systemImage: "square.split.2x1")
+                    }
+                }
+                .buttonStyle(StudioCapsuleButtonStyle(primary: state.pro.isSideBySide, height: 32))
+                .miniBoxIconLabel(name: "Ver A e B lado a lado")
             }
         }
         .padding(.leading, 4).padding(.trailing, 14).padding(.vertical, 3)
@@ -449,7 +606,7 @@ private struct VersionChip: View {
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
         .animation(StudioDusk.spring(reduceMotion, response: 0.26), value: isHovering)
-        .animation(StudioDusk.spring(reduceMotion), value: isSelected)
+        .animation(StudioDusk.motion(reduceMotion), value: isSelected)
         .miniBoxTooltip(version.prompt ?? version.modelDisplayName)
         .accessibilityLabel(version.label)
         .accessibilityAddTraits(isSelected ? .isSelected : [])

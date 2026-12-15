@@ -419,10 +419,50 @@ extension SettingsContext {
     // MARK: Chat
 
     var chatEntries: [SettingEntry] {
-        [
+        [defaultFolderEntry, folderEditEntry] + [
             elsewhere("chat-reading", "Modo de leitura: alívio, um por vez ou completo", "leitura alívio completo passo", "Fica na barra de ferramentas do Chat."),
             elsewhere("chat-memory", "Memória, contexto e pastas", "memória contexto skills pasta biblioteca blocos projeto", "Fica ao lado do campo de pergunta.")
         ] + [.replay]
+    }
+
+    /// The folder every new chat starts with. Off by default. The folder popover sets it too ("Usar como pasta padrão").
+    var defaultFolderEntry: SettingEntry {
+        let folders = PrismWorkspaceStore.shared
+        let current = folders.defaultFolder
+        let state: SettingState = current.map { .good("Toda conversa nova começa em \(PrismWorkspaceStore.shortDisplayPath($0)).") }
+            ?? .off("Nenhuma. Cada conversa nova começa sem pasta.")
+        var controls: [SettingControl] = [.button(current == nil ? "Escolher pasta…" : "Trocar…", symbol: "folder") {
+            let panel = NSOpenPanel()
+            panel.title = "Pasta padrão do Chat"
+            panel.prompt = "Usar como padrão"
+            panel.canChooseFiles = false
+            panel.canChooseDirectories = true
+            panel.allowsMultipleSelection = false
+            panel.canCreateDirectories = true
+            if let current, let url = PrismWorkspaceStore.validateDirectory(current) { panel.directoryURL = url }
+            MiniBoxFilePicker.open(panel) { urls in
+                if let url = urls.first { folders.setDefaultFolder(url.path) }
+            }
+            return nil
+        }]
+        if current != nil {
+            controls.append(.button("Sem pasta padrão", style: .quiet) {
+                folders.setDefaultFolder(nil)
+                return { folders.setDefaultFolder(current) }
+            })
+        }
+        return .init(id: "chat-default-folder", pane: .chat, group: "Pasta", title: "Pasta padrão do Chat",
+                     words: "pasta padrão projeto diretório folder default workspace nova conversa", state: state, controls: controls)
+    }
+
+    /// Attaching a folder can also let the AI edit its files (Pi). The choice used to sit in the folder popover.
+    var folderEditEntry: SettingEntry {
+        let folders = PrismWorkspaceStore.shared
+        let on = folders.autoActivatePiOnFolderAttach
+        return .init(id: "chat-folder-edit", pane: .chat, group: "Pasta", title: "Ao anexar uma pasta, permitir editar os arquivos",
+                     words: "pi full power editar bash arquivos ferramentas pasta anexar",
+                     state: .plain(on ? "A IA pode ler e editar os arquivos da pasta (Pi)." : "A IA só lê a pasta. Você libera a edição na própria pasta."),
+                     controls: [.toggle(on) { folders.autoActivatePiOnFolderAttach = $0 }])
     }
 
     // MARK: Voz

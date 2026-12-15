@@ -143,6 +143,7 @@ struct TickerFluidStripView: View {
             }
 
             HStack(spacing: metrics.space(2)) {
+                TickerTheaterButton(controller: controller)
                 MiniBoxBarButton(icon: "macwindow", "Usar modo Clássico") {
                     controller.setPresentationMode(.classic)
                 }
@@ -180,6 +181,7 @@ struct TickerFluidStripView: View {
         .onChange(of: controller.visibleItems, initial: true) { _, live in
             controller.handsFree.reconcileFaixaSlots(items: live, reader: controller.reader)
         }
+        .tickerTheaterShortcut(controller)
         .environment(\.colorScheme, .dark)
         .buttonStyle(.plain)
         .miniBoxPinch(store: controller.config.displayScale)
@@ -472,6 +474,7 @@ struct TickerFluidReadingView: View {
         .onHover { hovering in
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.1)) { isHovered = hovering }
         }
+        .tickerTheaterShortcut(controller, itemID: itemID)
         .environment(\.colorScheme, .dark)
         .buttonStyle(.plain)
         .font(metrics.font(12, weight: .medium))
@@ -534,9 +537,7 @@ struct TickerFluidReadingView: View {
                                  keycap: TickerWhisperChrome.keycap, color: TickerTheme.radar, isOn: whisperOn) {
                     controller.toggleAudioWhisper(for: item)
                 }
-                MiniBoxBarButton(icon: "rectangle.expand.vertical", "Expandir no Teatro", keycap: "⌘⇧T") {
-                    TickerTheaterWindowController.shared.open(item: item, controller: controller)
-                }
+                TickerTheaterButton(controller: controller, item: item)
             }
             MiniBoxBarButton(icon: isMaximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                              isMaximized ? "Restaurar tamanho" : "Maximizar", keycap: "⌘⇧F", action: onToggleMaximize)
@@ -638,6 +639,7 @@ struct TickerFluidLensView: View {
         .onHover { hovering in
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.1)) { isHovered = hovering }
         }
+        .tickerTheaterShortcut(controller, itemID: itemID)
         .environment(\.colorScheme, .dark)
         .buttonStyle(.plain)
         .miniBoxPinch(store: displayScale)
@@ -658,7 +660,8 @@ struct TickerFluidLensView: View {
                 .lineLimit(1)
             Spacer(minLength: 0)
             if let onOpenTheater {
-                MiniBoxBarButton(icon: "rectangle.expand.vertical", "Abrir no Teatro", action: onOpenTheater)
+                MiniBoxBarButton(TickerTheaterEntry.title, symbol: TickerTheaterEntry.symbol, keycap: TickerTheaterEntry.keycap,
+                                 help: TickerTheaterEntry.hint, color: RadarGlass.amber, isIconOnly: true, action: onOpenTheater)
             }
             if let controller,
                let itemID,

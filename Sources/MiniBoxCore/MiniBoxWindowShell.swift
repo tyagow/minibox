@@ -16,20 +16,29 @@ public extension MiniBoxTheme {
         public static let filteredSRGB = SRGB(r: 0.76, g: 0.82, b: 0.88)
         public static let filtered = filteredSRGB.color
         /// Warm accents of the Radar bar and lens buttons, and the mint of numbers that move.
-        public static let amber = SRGB(r: 1, g: 0.82, b: 0.55).color
-        public static let orange = SRGB(r: 1, g: 0.76, b: 0.49).color
+        public static let amberSRGB = SRGB(r: 1, g: 0.82, b: 0.55)
+        public static let amber = amberSRGB.color
+        public static let orangeSRGB = SRGB(r: 1, g: 0.76, b: 0.49)
+        public static let orange = orangeSRGB.color
         public static let edge = SRGB(r: 1, g: 0.62, b: 0.28).color
+        public static let metricSRGB = GlassShell.sendSRGB
         public static let metric = GlassShell.send
 
         // The window pane over a blur: three navy stops, top to bottom. The numbers feed the contrast tests of each style.
+        // The opacities come from rendered pixels over a white desktop at Vidro: below them orange and filtered text
+        // drop under 4.5:1 (RadarGlassTextContrastTests). The main window's Radar reads on this pane too.
         public static let paneStops: [(color: SRGB, opacity: Double)] = [
-            (SRGB(r: 0.165, g: 0.225, b: 0.418), 0.88), (SRGB(r: 0.153, g: 0.156, b: 0.32), 0.825), (SRGB(r: 0.086, g: 0.142, b: 0.235), 0.79),
+            (SRGB(r: 0.165, g: 0.225, b: 0.418), 0.96), (SRGB(r: 0.153, g: 0.156, b: 0.32), 0.92), (SRGB(r: 0.086, g: 0.142, b: 0.235), 0.90),
         ]
         public static let paneTop = paneStops[0].color.color.opacity(paneStops[0].opacity)
         public static let paneMiddle = paneStops[1].color.color.opacity(paneStops[1].opacity)
         public static let paneBottom = paneStops[2].color.color.opacity(paneStops[2].opacity)
         public static var pane: LinearGradient {
             LinearGradient(colors: [paneTop, paneMiddle, paneBottom], startPoint: .top, endPoint: .bottom)
+        }
+        /// The pane at other opacities, one per stop: the adaptive veil lightens it over a dark desktop (§6.5).
+        public static func pane(opacities: [Double]) -> LinearGradient {
+            LinearGradient(colors: zip(paneStops, opacities).map { $0.color.color.opacity($1) }, startPoint: .top, endPoint: .bottom)
         }
 
         // Cards on the pane.

@@ -579,7 +579,7 @@ public struct MiniBoxVisualCanvasView: View {
                         .keyboardShortcut("z", modifiers: .command)
                 }
                 if showTheater, let onToggleTheater {
-                    CanvasPillButton(title: "Teatro", symbol: "arrow.up.left.and.arrow.down.right",
+                    CanvasPillButton(title: MiniBoxTheaterEntry.title, symbol: MiniBoxTheaterEntry.symbol,
                                      style: .action(.secondary), action: onToggleTheater)
                 }
             }

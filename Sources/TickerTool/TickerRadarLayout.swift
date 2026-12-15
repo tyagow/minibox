@@ -10,6 +10,10 @@ public enum TickerHUDPresentation: String, CaseIterable, Identifiable, Codable, 
 
     public var id: String { rawValue }
 
+    /// The modes of the Radar, in the order of their icons and number keys, in the main window and the detached one.
+    /// Barra is the detached window folded into a strip; its own button reaches it, so it is not one of the modes.
+    static let radarModes: [TickerHUDPresentation] = allCases.filter { $0 != .bar }
+
     public var title: String {
         switch self {
         case .bar: "Barra"

@@ -1,4 +1,5 @@
 import AppKit
+import DiskSweepTool
 import MiniBoxCore
 import PrismTool
 import SnapShotTool
@@ -9,18 +10,23 @@ struct MainWindowView<SettingsPage: View>: View {
     let navigation: MainNavigation
     let updater: MiniBoxUpdater
     let onSearch: () -> Void
+    let onDiskHealth: (() -> Void)?
     /// The view of a place. Radar, Chat and SnapShot are the main view of their app; Estúdio and Replay are a second view of one.
     var placeView: @MainActor (MainPlace, MiniApp) -> AnyView? = MainPlaceViews.standard
     @ViewBuilder let settings: () -> SettingsPage
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The tools the place on screen puts in the glass bar (the Radar's Teatro), through `miniBoxPlaceTool(_:)`.
+    @State private var placeTools: [MiniBoxPlaceTool] = []
 
     init(navigation: MainNavigation, updater: MiniBoxUpdater, onSearch: @escaping () -> Void,
+         onDiskHealth: (() -> Void)? = nil,
          placeView: @escaping @MainActor (MainPlace, MiniApp) -> AnyView? = MainPlaceViews.standard,
          @ViewBuilder settings: @escaping () -> SettingsPage) {
         self.navigation = navigation
         self.updater = updater
         self.onSearch = onSearch
+        self.onDiskHealth = onDiskHealth
         self.placeView = placeView
         self.settings = settings
     }
@@ -29,10 +35,13 @@ struct MainWindowView<SettingsPage: View>: View {
         let place = navigation.place
         return VStack(spacing: 0) {
             MainGlassBar(navigation: navigation, update: UpdateNotice(updater.state), onSearch: onSearch,
-                         onUpdate: updater.downloadAndInstallUpdate)
+                         onDiskHealth: onDiskHealth, onUpdate: updater.downloadAndInstallUpdate, placeTools: placeTools)
             ZStack {
                 page(place).id(place)
                     .transition(reduceMotion ? .opacity : .asymmetric(insertion: .offset(y: 8).combined(with: .opacity), removal: .opacity))
+            }
+            .onPreferenceChange(MiniBoxPlaceToolsKey.self) { tools in
+                MainActor.assumeIsolated { placeTools = tools }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
             // Every page inside paints nothing: one sheet of frosted glass from the bar to the bottom edge.
@@ -41,9 +50,9 @@ struct MainWindowView<SettingsPage: View>: View {
         .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86), value: place)
         .background {
             // The Estúdio paints its dusk sky behind the bar too, so the window is one surface.
+            // Replay wears the same glass as every other place: its header is never a black strip.
             if place == .studio { ImageStudioBackdrop() }
-            else if place == .replay { MainGlassPalette.darkroom }
-            else { MainGlassBackdrop() }
+            else { MainGlassBackdrop(reading: MainGlassBackdrop.readsOnPane(place)) }
         }
         .clipShape(RoundedRectangle(cornerRadius: MiniBoxTheme.GlassShell.windowRadius, style: .continuous))
         .overlay { MainGlassEdge().allowsHitTesting(false) }
@@ -81,7 +90,7 @@ enum MainPlaceViews {
     }
 }
 
-/// The colors of the glass shell. Darkroom is the OLED black of Replay; the badges keep dark ink.
+/// The colors of the glass shell. Darkroom is the near-black of a pressed bar button; the badges keep dark ink.
 enum MainGlassPalette {
     static let darkroomSRGB = MiniBoxTheme.SRGB(r: 5 / 255, g: 5 / 255, b: 7 / 255)
     static let darkInkSRGB = MiniBoxTheme.Obsidian.RGB.darkInk
@@ -121,23 +130,42 @@ enum MainGlassPalette {
 }
 
 /// The desktop is sampled by AppKit. Only a cool tint and a highlight cover the full window.
-/// The app-wide transparency (`MiniBoxAppearance`) lays the opaque Radar stage under them: none at Vidro,
-/// a veil at Fosco, all of it at Sólido and with Reduce Transparency.
+/// The app-wide transparency (`MiniBoxAppearance`) lays the opaque Radar stage under them: at Vidro only as much as the
+/// wallpaper under the window needs for 4.5:1 (none over a dark one), a veil at Fosco, all of it at Sólido and with
+/// Reduce Transparency.
 struct MainGlassBackdrop: View {
     @Environment(\.mainGlassNativeBlur) private var nativeBlur
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.miniboxAppearanceLevel) private var forcedLevel
     @Environment(\.miniboxAppearanceStore) private var store
+    /// The Radar sets its text straight on the glass: headings, hints, section names, empty states. Over a light desktop
+    /// it reads on the detached window's navy pane, so that text keeps 4.5:1 (R18); over a dark one the pane fades out
+    /// and the Radar is clear glass, as before bd36c5c (`MiniBoxAdaptiveGlass`, surface `.mainReading`).
+    var reading = false
+
+    /// The places whose text sits straight on the glass and so read on the pane as the desktop gets lighter.
+    static func readsOnPane(_ place: MainPlace) -> Bool { place == .radar }
+
+    /// The glass this backdrop draws: the Radar's pane, or the clear tint of Chat and Replay.
+    var surface: MiniBoxGlassSurface { reading ? .mainReading : .mainClear }
 
     var body: some View {
         let level = reduceTransparency ? 1 : forcedLevel ?? (store ?? .shared).effectiveLevel
-        let veil = MiniBoxAppearanceMath.veil(level)
-        ZStack {
-            // An offscreen preview cannot sample the desktop, so it draws its own blurred desktop under the tint instead.
-            if nativeBlur && MiniBoxAppearanceMath.usesBlur(level) { GlassVibrancy() }
-            if veil > 0 { MiniBoxTheaterGlass.stage.opacity(veil) }
-            MiniBoxTheme.GlassShell.tint
-            MiniBoxTheme.GlassShell.sheen
+        let surface = surface
+        // Vidro follows the wallpaper under the window (§6.5): over a dark one the Radar is clear glass again,
+        // over a light one the veil and the pane come back only as far as the faintest text needs for 4.5:1.
+        MiniBoxAdaptiveVeilLayer(level: level, surface: surface, sampling: nativeBlur) { glass in
+            ZStack {
+                // An offscreen preview cannot sample the desktop, so it draws its own blurred desktop under the tint instead.
+                if nativeBlur && MiniBoxAppearanceMath.usesBlur(level) { GlassVibrancy() }
+                MiniBoxTheaterGlass.stage.opacity(glass.veil)
+                ZStack {
+                    MiniBoxTheme.GlassShell.tint
+                    MiniBoxTheme.GlassShell.sheen
+                }
+                .opacity(glass.clearLayerOpacity(surface))
+                if surface == .mainReading { MiniBoxTheme.VetoGlass.pane(opacities: glass.paneOpacities(surface)) }
+            }
         }
         .ignoresSafeArea()
     }
@@ -177,7 +205,10 @@ struct MainGlassBar: View {
     let navigation: MainNavigation
     let update: UpdateNotice?
     let onSearch: () -> Void
+    let onDiskHealth: (() -> Void)?
     let onUpdate: () -> Void
+    /// The place's own tools, first in the right group (the Radar's Teatro).
+    var placeTools: [MiniBoxPlaceTool] = []
     @Namespace private var glide
 
     /// Room for the close, minimize and zoom buttons of the window.
@@ -189,9 +220,18 @@ struct MainGlassBar: View {
             pills
             Spacer(minLength: metrics.space(12))
             HStack(spacing: metrics.space(4)) {
+                ForEach(placeTools) { tool in
+                    GlassGhostButton(symbol: tool.symbol, name: tool.name, shortcut: tool.shortcut) { tool.action() }
+                        .background(MainGlassPalette.groupFill, in: Circle())
+                        .disabled(!tool.isEnabled).opacity(tool.isEnabled ? 1 : 0.45)
+                        .transition(.scale(scale: 0.9).combined(with: .opacity))
+                }
                 if let update {
                     GlassUpdatePill(update: update, action: onUpdate)
                         .transition(.scale(scale: 0.9).combined(with: .opacity))
+                }
+                if let onDiskHealth {
+                    diskHealthButton(action: onDiskHealth)
                 }
                 styleSwitch
                 GlassGhostButton(symbol: "magnifyingglass", name: "Buscar em tudo", shortcut: "⌘K", action: onSearch)
@@ -206,6 +246,25 @@ struct MainGlassBar: View {
         .miniBoxWindowDragHandle(zoomOnDoubleClick: true)
         .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.80), value: navigation.place)
         .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.72), value: update)
+    }
+
+    /// Direct top-bar trigger for Saúde do Mac (Disk + M4 System Pulse), lighting up when disk/swap/simulators need attention.
+    private func diskHealthButton(action: @escaping () -> Void) -> some View {
+        let badge = DiskSweepStore.shared.topBarBadge
+        let dotColor: Color? = switch badge.health {
+        case .healthy: nil
+        case .attention: MainGlassPalette.badgeAmberSRGB.color
+        case .critical: MainGlassPalette.badgeCoralSRGB.color
+        }
+        return GlassGhostButton(
+            symbol: "internaldrive",
+            name: badge.tooltip,
+            shortcut: "",
+            dot: dotColor,
+            action: action
+        )
+        .background(MainGlassPalette.groupFill, in: Circle())
+        .accessibilityLabel(badge.tooltip)
     }
 
     /// The quick switch of the app-wide transparency: one click goes Vidro → Fosco → Sólido, in every window at once.

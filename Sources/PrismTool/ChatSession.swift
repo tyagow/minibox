@@ -503,10 +503,21 @@ public final class PrismCardSession {
         }
     }
 
+    /// A new chat starts in the default folder, when there is one. A folder already chosen is never replaced,
+    /// and an anonymous chat reads no folder.
+    func startInDefaultFolder(_ store: PrismWorkspaceStore = .shared) {
+        guard !isEphemeral, workspacePath == nil, let folder = store.defaultFolder else { return }
+        setWorkspacePath(folder, announces: false, store: store)
+    }
+
     /// Attaches, navigates, or detaches a workspace folder on this session without losing turns or memory.
     /// When attaching a folder on an HTTP backend with `autoEnableFullPower == true` and `pi` installed,
     /// automatically activates Pi CLI Full Power (`default`, `.low`).
     public func setWorkspacePath(_ path: String?, autoEnableFullPower: Bool = true) {
+        setWorkspacePath(path, autoEnableFullPower: autoEnableFullPower, announces: true, store: .shared)
+    }
+
+    private func setWorkspacePath(_ path: String?, autoEnableFullPower: Bool = true, announces: Bool, store: PrismWorkspaceStore) {
         guard let rawPath = path else {
             if workspacePath != nil {
                 workspacePath = nil
@@ -520,13 +531,14 @@ public final class PrismCardSession {
         }
         let validPath = validURL.path
         workspacePath = validPath
-        PrismWorkspaceStore.shared.recordRecentFolder(validPath)
+        store.recordRecentFolder(validPath)
 
         if autoEnableFullPower,
-           PrismWorkspaceStore.shared.autoActivatePiOnFolderAttach,
+           store.autoActivatePiOnFolderAttach,
            PrismWorkspaceStore.isPiCLIInstalled(),
            effectiveProfile.backend.usesHTTP {
             profileOverride = PrismProfile(backend: .piCLI, model: "default", effort: .low)
+            guard announces else { persistToStore(); return }
             let folderLabel = validURL.lastPathComponent.isEmpty ? "/" : validURL.lastPathComponent
             ToastHUD.shared.show(
                 title: "Pi Full Power Ativo · \(folderLabel)",
@@ -567,6 +579,14 @@ public final class PrismCardSession {
         } else {
             commandText += " \(token)"
         }
+    }
+
+    /// True when a first answer comes as the calm digest (a status, the one thing that matters, what to ignore).
+    /// The Estúdio's chat is a conversation about the picture, never that Radar-style digest.
+    func usesCalmDigest(instruction: String?, tier: PrismTier, useWebSearch: Bool = false) -> Bool {
+        let asked = instruction?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        return !asked && imageStudio == nil && tier == .quickSummary && !useWebSearch
+            && PrismReadingMode.current().usesCalmStructuredPrompt
     }
 
     public func run(
@@ -634,11 +654,8 @@ public final class PrismCardSession {
             loadedSystemInstructions = [loadedSystemInstructions, note].compactMap { $0 }.joined(separator: "\n\n")
         }
         let activeWorkspacePath = workspacePath
-        let shouldUseCalmMode = normalizedPrompt == nil
-            && effectiveTier == .quickSummary
-            && !useWebSearch
-            && priorContext.isEmpty
-            && PrismReadingMode.current().usesCalmStructuredPrompt
+        let shouldUseCalmMode = priorContext.isEmpty
+            && usesCalmDigest(instruction: normalizedPrompt, tier: effectiveTier, useWebSearch: useWebSearch)
 
         // A search sends words to the web. Private evidence stays here unless the user chose the web mode.
         let canUseTools = normalizedPrompt != nil && !isTickerDraft && (useWebSearch || injection?.text.isEmpty ?? true)

@@ -247,6 +247,76 @@ extension StyleSweepPreviewTests {
                                  NSSize(width: 820, height: 600), "chat-\(step.rawValue)", level: step.level, blurBehind: true, bright: true)
         }
     }
+
+    /// The Replay place in the main window: its header, chrome and states, over the same light desktop, at each step.
+    @Test func replayPlace() async throws {
+        let suite = "minibox.test.replay.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let registry = MiniAppRegistry(defaults: defaults, registerSystemHotkeys: false)
+        registry.register(SweepApp("snapshot"))
+        let navigation = MainNavigation(registry: registry, defaults: defaults, questions: { 0 }, problems: { 0 })
+        navigation.open(.replay)
+        let metrics = MiniBoxScaleMetrics(text: 1.25)
+
+        let now = Date(timeIntervalSince1970: 1_760_000_900)
+        let recording = ReplayScrubberViewModel(isReplayEnabled: true, isRecording: true, recordingStatusLabel: "Gravando")
+        recording.displays = [ReplayTimelineDisplay(id: 1, name: "Monitor", width: 1920, height: 1080)]
+        recording.selectedDisplayID = 1
+        recording.segmentsByDisplay = [1: [ReplayTimelineSegment(id: "exemplo", displayID: 1,
+                                                                 url: URL(fileURLWithPath: "/tmp/exemplo.mov"),
+                                                                 start: now.addingTimeInterval(-900), end: now)]]
+        recording.selectedTimestamp = now.addingTimeInterval(-165)
+        recording.referenceNow = now
+        recording.previewImage = try Self.inventedScreen()
+        let off = ReplayScrubberViewModel(isReplayEnabled: false, isRecording: false, recordingStatusLabel: "Replay desativado")
+
+        func main(_ stage: some View) -> some View {
+            MainWindowView(navigation: navigation, updater: .shared, onSearch: {}, placeView: { _, _ in AnyView(stage) }) { EmptyView() }
+                .environment(\.mainGlassNativeBlur, false)
+                .environment(\.miniboxScale, metrics).font(metrics.font(.body))
+        }
+        let size = NSSize(width: 1180, height: 760)
+        try await Self.write(main(ReplayScrubberStageView(viewModel: recording, retentionMinutes: 15)),
+                             size, "19-replay-gravando", level: 0, blurBehind: true, bright: true)
+        try await Self.write(main(ReplayScrubberStageView(viewModel: off, retentionMinutes: 15, onEnableReplay: {})),
+                             size, "20-replay-desativado", level: 0, blurBehind: true, bright: true)
+        try await Self.write(main(ReplayStateNotice(symbol: "exclamationmark.triangle",
+                                                    text: "O Replay parou: falta a permissão de Gravação de Tela.", tone: .warning)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)),
+                             size, "21-replay-aviso", level: 0, blurBehind: true, bright: true)
+        for step in MiniBoxTransparency.allCases {
+            try await Self.write(main(ReplayScrubberStageView(viewModel: recording, retentionMinutes: 15)),
+                                 size, "replay-\(step.rawValue)", level: step.level, blurBehind: true, bright: true)
+        }
+    }
+
+    /// An invented screen recording frame: a window, a sidebar and lines of text. Never a real capture.
+    private static func inventedScreen() throws -> CGImage {
+        let context = try #require(CGContext(data: nil, width: 1600, height: 900, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(NSColor(hue: 0.58, saturation: 0.35, brightness: 0.55, alpha: 1).cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: 1600, height: 900))
+        context.setFillColor(NSColor(white: 0.97, alpha: 1).cgColor)
+        context.fill(CGRect(x: 160, y: 90, width: 1280, height: 720))
+        context.setFillColor(NSColor(white: 0.88, alpha: 1).cgColor)
+        context.fill(CGRect(x: 160, y: 90, width: 260, height: 720))
+        for line in 0..<9 {
+            context.setFillColor(NSColor(hue: 0.6, saturation: 0.2, brightness: line == 0 ? 0.3 : 0.6, alpha: 1).cgColor)
+            context.fill(CGRect(x: 470, y: 720 - line * 64, width: line == 0 ? 520 : 820 - (line % 3) * 140, height: line == 0 ? 34 : 18))
+        }
+        return try #require(context.makeImage())
+    }
+}
+
+/// A stand-in app, so the main window opens a place. Its page is never shown: the test passes the place view.
+@MainActor
+private final class SweepApp: MiniApp {
+    let id: String, name = "Exemplo", tagline = "Exemplo", symbolName = "star", accentColor = Color.blue
+    let category = MiniAppCategory.productivity, defaultHotkey: HotkeyDescriptor? = nil, menuActions: [MiniAppMenuAction] = []
+    init(_ id: String) { self.id = id }
+    func triggerPrimaryAction() {}
+    func makeMainView() -> AnyView? { nil }
 }
 
 /// An invented desktop, so translucent glass shows what it sits on. Never the real wallpaper.

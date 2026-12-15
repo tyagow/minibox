@@ -4,26 +4,16 @@ import Testing
 @testable import PrismTool
 @testable import TickerTool
 
-/// A speaker that says nothing about where its text goes and has no offline voice.
-@MainActor
-private final class SilentSpeaker: MiniBoxVoiceSpeaker {
-    func voiceName(for language: String) -> String { "Teste" }
-    func speak(text: String, language: String, completion: @escaping @MainActor (MiniBoxVoiceOutcome) -> Void) { completion(.finished) }
-    func stop() {}
-}
-
-/// An online speaker that records which path read the text. It never touches audio.
+/// An online speaker (like Edge) that records what it read. It never touches audio.
 @MainActor
 private final class OnlineSpeaker: MiniBoxVoiceSpeaker {
     var online: [String] = []
-    var onDevice: [String] = []
+    var failWith: String?
     func voiceName(for language: String) -> String { "Thalita (natural, Edge)" }
     func sendsTextOnline(for language: String) -> Bool { true }
     func speak(text: String, language: String, completion: @escaping @MainActor (MiniBoxVoiceOutcome) -> Void) {
-        online.append(text); completion(.finished)
-    }
-    func speakOnDevice(text: String, language: String, completion: @escaping @MainActor (MiniBoxVoiceOutcome) -> Void) {
-        onDevice.append(text); completion(.finished)
+        online.append(text)
+        completion(failWith.map { .failed($0) } ?? .finished)
     }
     func stop() {}
 }
@@ -31,48 +21,53 @@ private final class OnlineSpeaker: MiniBoxVoiceSpeaker {
 @Suite("Theater chrome")
 @MainActor
 struct TheaterChromeTests {
-    @Test func anOnlineVoiceNeverReadsTheRadarTheMacDoes() throws {
-        let suite = "minibox.test.theater-voice.\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let config = AudioBriefConfigStore(defaults: defaults)
-        let voice = PrismSharedVoice(engine: SpeechEngine(), config: config)
-
-        config.voiceProvider = .edgeNeural
-        #expect(voice.sendsTextOnline(for: "pt-BR"))
-        let edge = TheaterSpeechRoute.pick(chosenVoiceIsOnline: voice.sendsTextOnline(for: "pt-BR"))
-        #expect(edge == .macVoice)
-        #expect(edge.help == "Ouvir (voz do Mac, offline)")
-
-        config.voiceProvider = .openAI
-        #expect(TheaterSpeechRoute.pick(chosenVoiceIsOnline: voice.sendsTextOnline(for: "pt-BR")) == .macVoice)
-
-        config.voiceProvider = .macOSNative
-        let mac = TheaterSpeechRoute.pick(chosenVoiceIsOnline: voice.sendsTextOnline(for: "pt-BR"))
-        #expect(mac == .chosenVoice)
-        #expect(mac.help == "Ouvir a resposta")
-    }
-
-    @Test func theTheaterSpeakerSendsNothingToTheOnlineVoice() async {
+    /// Tiago, 2026-12-14: no feature reads with the Mac's robotic voice unless he chose it in Ajustes › Voz.
+    @Test func theTheaterReadsWithTheChosenVoice() async {
         let voice = MiniBoxVoice()
         let speaker = OnlineSpeaker()
         voice.register(speaker)
-        let route = TheaterSpeechRoute.pick(chosenVoiceIsOnline: voice.sendsTextOnline(for: "pt-BR"))
-        let outcome = await voice.speak(text: "Três provas conferidas.", language: "pt-BR", onDeviceOnly: route == .macVoice)
+        let outcome = await voice.speak(text: "Três provas conferidas.", language: "pt-BR")
         #expect(outcome == .finished)
-        #expect(speaker.onDevice == ["Três provas conferidas."])
-        #expect(speaker.online.isEmpty)
+        #expect(speaker.online == ["Três provas conferidas."])
         #expect(!voice.isSpeaking)
+        #expect(TheaterSpeech.help == "Ouvir a resposta")
     }
 
-    @Test func aVoiceThatDoesNotSayCountsAsOnlineAndReadsNothing() async {
-        #expect(SilentSpeaker().sendsTextOnline(for: "pt-BR"))
-        // Before the Chat registers its voice, the Theater still treats it as online.
-        #expect(MiniBoxVoice().sendsTextOnline(for: "pt-BR"))
+    @Test func aFailedVoiceSaysWhyAndNothingElseReads() async {
         let voice = MiniBoxVoice()
-        voice.register(SilentSpeaker())
-        let outcome = await voice.speak(text: "x", language: "pt-BR", onDeviceOnly: true)
-        #expect(outcome == .failed(MiniBoxVoice.noOfflineVoiceMessage))
+        let speaker = OnlineSpeaker()
+        speaker.failWith = "Sem internet: a voz Edge não respondeu."
+        voice.register(speaker)
+        let outcome = await voice.speak(text: "x", language: "pt-BR")
+        #expect(outcome == .failed("Sem internet: a voz Edge não respondeu."))
+        #expect(voice.lastFailure == "Sem internet: a voz Edge não respondeu.")
+        let toast = TheaterSpeech.failureToast("Sem internet: a voz Edge não respondeu.")
+        #expect(toast.title == "A voz não leu")
+        #expect(toast.subtitle.contains("Edge"))
+    }
+
+    /// The Mac voice is reached only through the engine's own `.macOSNative` branch, which runs when Ajustes › Voz
+    /// chooses it. No caller may force it again.
+    @Test func noCallerForcesTheMacVoice() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let sources = root.appendingPathComponent("Sources")
+        let files = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
+        var offenders: [String] = []
+        for case let url as URL in files where url.pathExtension == "swift" {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            for (number, line) in text.components(separatedBy: .newlines).enumerated() {
+                let code = line.trimmingCharacters(in: .whitespaces)
+                if code.hasPrefix("//") { continue }
+                let forced = code.contains("speakOnDevice") || code.contains("provider: .macOSNative")
+                    || (code.contains("speakWithMacOSNative(") && !code.contains("func speakWithMacOSNative")
+                        && url.lastPathComponent != "SpeechEngine.swift")
+                if forced { offenders.append("\(url.lastPathComponent):\(number + 1)") }
+            }
+        }
+        #expect(offenders.isEmpty, "the Mac voice is forced at \(offenders)")
+        let engine = try String(contentsOf: sources.appendingPathComponent("PrismTool/SpeechEngine.swift"), encoding: .utf8)
+        #expect(engine.components(separatedBy: "speakWithMacOSNative(text:").count - 1 == 1,
+                "the engine reads with the Mac voice from one place: its .macOSNative branch")
     }
 
     @Test func theHeaderSaysTheRealAge() {
