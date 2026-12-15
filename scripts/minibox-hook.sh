@@ -142,6 +142,9 @@ context)
     exit 0
     ;;
 rewake)
+    # A live listener for this session already wakes it; replacing it would wake the agent
+    # for nothing when the older one (perhaps its own background command) exits 75.
+    listener_alive && exit 0
     cards=$(open_cards) || exit 0
     count=${cards%% *}
     until=${cards##* }
