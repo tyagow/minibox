@@ -2367,6 +2367,22 @@ public final class TickerResponseBroker {
 
     public init() {}
 
+    // Set by the handler so a Radar reset uses the same principal store as the transport.
+    var onSessionKeyReset: ((String) -> Void)?
+
+    public func resetSessionKey(principalID: String) {
+        guard principalID.hasPrefix("local:") else { return }
+        supersedeWaits(for: principalID)
+        closeSSEStreams(forPrincipalID: principalID)
+        onSessionKeyReset?(principalID)
+    }
+
+    func hasSessionWaiter(_ id: String) -> Bool {
+        inboxWaits[id] != nil || waiters.values.contains { bucket in
+            bucket.values.contains { $0.principalID == id }
+        }
+    }
+
     public var activeWaiterCount: Int {
         waiters.values.reduce(0) { $0 + $1.count } + inboxWaits.count
     }
@@ -4104,17 +4120,23 @@ public final class TickerPrincipalStore {
     }
 
     func issueSessionKey(_ id: String) -> String? {
-        guard id.hasPrefix("local:"), sessionDigest(id) == nil else { return nil }
+        guard id.hasPrefix("local:") else { return nil }
         let key = Self.generatePrincipalToken()
         defaults.set(MiniBoxContextVault.sha256Hex(key), forKey: "minibox.ticker.session." + id)
         return key
     }
 
-    func originOwner(_ origin: TickerReplyOrigin, bindIfNew owner: String? = nil) -> String? {
+    func clearSessionKeyAndOrigins(_ id: String) {
+        defaults.removeObject(forKey: "minibox.ticker.session." + id)
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("minibox.ticker.origin.") && defaults.string(forKey: key) == id {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
+    func originOwner(_ origin: TickerReplyOrigin, bindTo owner: String? = nil) -> String? {
         let key = "minibox.ticker.origin." + MiniBoxContextVault.sha256Hex(origin.link.absoluteString)
-        if let bound = defaults.string(forKey: key) { return bound }
         if let owner { defaults.set(owner, forKey: key) }
-        return owner
+        return defaults.string(forKey: key)
     }
     private let secretStore: any TickerPrincipalSecretStore
     private let responseBroker: TickerResponseBroker
