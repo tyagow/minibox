@@ -707,6 +707,7 @@ struct SnapShotTickerDraft: Identifiable {
 struct SnapShotTickerPreview: View {
     let draft: SnapShotTickerDraft
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.miniboxScale) private var metrics
     @State private var text = ""
     @State private var reading = true
     @State private var unavailable = false
@@ -714,8 +715,9 @@ struct SnapShotTickerPreview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            // 13 pt bold and 13 pt are the macOS headline and body at 1.0×; they grow with the text size.
             Label("Mandar ao Radar", systemImage: "dot.radiowaves.left.and.right")
-                .font(.headline)
+                .font(metrics.font(13, weight: .bold))
             if reading {
                 ProgressView("Lendo no dispositivo… Você já pode digitar.").controlSize(.small)
             } else {
@@ -723,10 +725,10 @@ struct SnapShotTickerPreview: View {
                     .foregroundStyle(.secondary)
             }
             TextEditor(text: $text)
-                .font(.body)
+                .font(metrics.font(13))
                 .focused($editing)
                 .onChange(of: text) { reading = false }
-                .frame(height: 180)
+                .frame(height: 180 * metrics.text)
                 .padding(6)
                 .background(.background, in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
@@ -749,8 +751,9 @@ struct SnapShotTickerPreview: View {
                 .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
+        .font(metrics.font(13))
         .padding(20)
-        .frame(width: 480)
+        .frame(width: 480 * metrics.text)
         .task {
             editing = true
             if let prefilled = draft.initialText?.trimmingCharacters(in: .whitespacesAndNewlines),

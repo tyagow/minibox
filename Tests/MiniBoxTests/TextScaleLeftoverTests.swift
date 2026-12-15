@@ -3,6 +3,7 @@ import SwiftUI
 import Testing
 @testable import MiniBoxCore
 @testable import PrismTool
+@testable import SnapShotTool
 @testable import TickerTool
 
 /// Leftovers of the text-size pass: views that stayed small at 1.44× while their neighbours grew.
@@ -54,5 +55,102 @@ struct TextScaleLeftoverTests {
             await Task.yield()
         }
         #expect(box.height >= ideal - 1, "card got \(box.height) pt of its \(ideal) pt")
+    }
+
+    private static func source(_ path: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        return try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+    }
+
+    /// The header's language menu used `.menuStyle(.borderlessButton)`, which adds its own arrow left of the label and
+    /// drops the label's background: "AudioBrief ⌄ AUTO · PT-BR ⌄" with no capsule. It now draws the same label as the
+    /// engine and voice menus: one ↕ glyph, a capsule, and the system arrow hidden.
+    @Test func audioBriefLanguageMenuHasOneChevronAndACapsule() throws {
+        let hud = try Self.source("Sources/PrismTool/AudioBriefPlayerHUD.swift")
+        let picker = try Self.source("Sources/PrismTool/AudioBriefVoicePicker.swift")
+        #expect(!hud.contains(".menuStyle(.borderlessButton)"))
+        #expect(hud.components(separatedBy: ".audioBriefMenuStyle()").count - 1 == 2, "language and engine menus")
+        #expect(hud.contains("form: .badge"))
+        #expect(!hud.contains("Image(systemName: \"chevron.down\")"))
+        let label = try #require(picker.range(of: "struct AudioBriefMenuLabel")).upperBound
+        let labelEnd = try #require(picker.range(of: "extension View {")).lowerBound
+        #expect(picker[label..<labelEnd].components(separatedBy: "Image(systemName:").count - 1 == 1, "one glyph")
+        #expect(picker.contains(".menuIndicator(.hidden)"))
+
+        let badge = AudioBriefMenuLabel(title: "AUTO · PT-BR", form: .badge, ink: AudioBriefTheme.accent).fixedSize()
+        let small = try size(badge.environment(\.miniboxScale, MiniBoxScaleMetrics(text: 1)))
+        let large = try size(badge.environment(\.miniboxScale, MiniBoxScaleMetrics(text: 1.44)))
+        #expect(small.height == 18)
+        #expect(abs(large.height - 18 * 1.44) < 1)
+        #expect(large.width > small.width * 1.3)
+    }
+
+    /// In the stalled card at 1.44× and XL, a column of 370 pt left about 3 pt between "21:48:46 21:48:46" and between
+    /// "Entregue Recebido". The rail now takes the widest form whose words keep a gap in a fifth of the column.
+    @Test(arguments: [300, 370, 520] as [CGFloat])
+    func stalledRailKeepsAGapBetweenStepsAtXL(width: CGFloat) throws {
+        let t0 = Date(timeIntervalSince1970: 1_797_284_926)
+        let utc = try #require(TimeZone(identifier: "UTC"))
+        var facts = TickerDeliveryFacts(sender: "Agente Demo", status: .responded, respondedAt: t0)
+        facts.nextRecoveryAt = t0.addingTimeInterval(300)
+        let stalled = TickerDeliveryPhase.evaluate(facts, now: t0.addingTimeInterval(120), timeZone: utc)
+        let metrics = MiniBoxScaleMetrics(text: 1.44, density: .xl)
+        let inner = width - 2 * metrics.space(12)
+
+        // The form `ViewThatFits` takes: the first whose ideal width fits the column.
+        var chosen: TickerDeliveryRail.RailForm?
+        for form in TickerDeliveryRail.RailForm.allCases {
+            let ideal = try size(TickerDeliveryRail(evaluation: stalled, form: form).fixedSize().environment(\.miniboxScale, metrics)).width
+            if ideal <= inner + 0.5 { chosen = form; break }
+        }
+        let form = try #require(chosen)
+
+        // Measured apart from the view: the widest word of the form against a fifth of the column.
+        if form.showsStepText {
+            let scale = metrics.text
+            var widths: [CGFloat] = []
+            for step in stalled.steps {
+                let weight: NSFont.Weight = step.state == .current ? .semibold : .regular
+                widths.append((step.label as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: form.labelSize * scale, weight: weight)]).width)
+                let time = form.dropsSeconds ? "00:00" : "00:00:00"
+                widths.append((time as NSString).size(withAttributes: [.font: NSFont.monospacedSystemFont(ofSize: form.timeSize * scale, weight: .medium)]).width)
+            }
+            let gap = inner / CGFloat(stalled.steps.count) - (widths.max() ?? 0)
+            #expect(gap >= 4, "\(width) pt, \(form): \(gap) pt between steps")
+        }
+        switch width {
+        case 520: #expect(form == .full)
+        case 370: #expect(form.showsStepText)
+        default: break
+        }
+        #expect(!(try Self.source("Sources/TickerTool/TickerDeliveryTrack.swift")).contains(".minimumScaleFactor("))
+    }
+
+    @Test func deliveryShortTimeDropsSecondsOnly() {
+        #expect(TickerDeliveryRail.shortTime("21:48:46") == "21:48")
+        #expect(TickerDeliveryRail.shortTime(TickerDeliveryPhase.unknownTimePlaceholder) == TickerDeliveryPhase.unknownTimePlaceholder)
+    }
+
+    /// The SnapShot "Mandar ao Radar" sheet used `.font(.headline)` and `.font(.body)`, which keep the system size.
+    @Test func snapShotRadarSheetFollowsTheTextSize() throws {
+        let file = try Self.source("Sources/SnapShotTool/FloatingToolbarView.swift")
+        let sheet = try #require(file.range(of: "struct SnapShotTickerPreview")).upperBound
+        let body = file[sheet...]
+        #expect(!body.contains(".font(.headline)"))
+        #expect(!body.contains(".font(.body)"))
+
+        _ = NSApplication.shared
+        let image = try #require(CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
+                                           space: CGColorSpaceCreateDeviceRGB(),
+                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage())
+        let draft = SnapShotTickerDraft(image: image, initialText: "Texto de exemplo.", onSent: {})
+        func fitting(_ text: Double) -> NSSize {
+            NSHostingView(rootView: SnapShotTickerPreview(draft: draft).environment(\.miniboxScale, MiniBoxScaleMetrics(text: text))).fittingSize
+        }
+        let small = fitting(1), large = fitting(1.44)
+        #expect(small.width == 480)
+        #expect(abs(large.width - 480 * 1.44) < 1)
+        // Padding and spacing keep their size, so the sheet grows a little less than its text. Before: 1.0×.
+        #expect(large.height > small.height * 1.2)
     }
 }

@@ -18,11 +18,10 @@ public extension EnvironmentValues {
 
 /// Compact 5-step delivery track (Enviado → Na fila → Entregue → Recebido → Feito) with exact reached timestamps,
 /// tone-highlighted current step, truthful pt-BR sentence, and post-deadline escalation actions.
-/// Designed for Vidro, Fosco and Sólido glass modes and narrow widths (wraps to sentence only below ~260 pt).
+/// Designed for Vidro, Fosco and Sólido glass modes. In a narrow column the rail drops seconds, then steps its text one
+/// size down, then keeps only the markers and one line for the current step, and leaves the rail out when not even the markers
+/// fit: no step text ever shrinks or touches its neighbour.
 public struct TickerDeliveryTrack: View {
-    /// Minimum container width at 1.0× text scale required to display the 5-step rail alongside the sentence.
-    public static let trackMinimumWidth: CGFloat = 260
-
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showReroutePicker = false
@@ -67,10 +66,6 @@ public struct TickerDeliveryTrack: View {
         metrics.space(12)
     }
 
-    private var innerTrackMinimumWidth: CGFloat {
-        max(0, Self.trackMinimumWidth - horizontalPadding * 2) * max(1, metrics.text)
-    }
-
     private var hasRerouteAction: Bool {
         (!rerouteSessions.isEmpty && onRerouteToSession != nil) || onReroute != nil
     }
@@ -110,13 +105,15 @@ public struct TickerDeliveryTrack: View {
         let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
         return VStack(alignment: .leading, spacing: 0) {
             statusHeader
+            // The first form whose widest step text, plus a gap, fits a fifth of the column. Every form keeps its ideal
+            // height, so a parent stack short on height grows the card instead of squeezing the rail.
             ViewThatFits(in: .horizontal) {
-                // Rigid height: the step labels may shrink to fit a narrow column, so without this a parent stack
-                // short on height squeezed them instead of growing the card (small labels at 1.44× in XL).
-                fiveStepRail
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, metrics.space(10))
-                    .frame(minWidth: innerTrackMinimumWidth, idealWidth: innerTrackMinimumWidth, maxWidth: .infinity)
+                ForEach(TickerDeliveryRail.RailForm.allCases, id: \.self) { form in
+                    TickerDeliveryRail(evaluation: evaluation, form: form)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, metrics.space(10))
+                }
+                // Not even the markers fit: the sentence above says it alone.
                 Color.clear
                     .frame(width: 0, height: 0)
             }
@@ -196,133 +193,6 @@ public struct TickerDeliveryTrack: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-    }
-
-    // MARK: - 5-step horizontal rail
-
-    private var fiveStepRail: some View {
-        HStack(alignment: .top, spacing: 0) {
-            ForEach(Array(evaluation.steps.enumerated()), id: \.element.id) { index, step in
-                stepColumn(step, index: index)
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(trackAccessibilitySummary)
-    }
-
-    private func stepColumn(_ step: TickerDeliveryStep, index: Int) -> some View {
-        let total = evaluation.steps.count
-        let leadingActive = index > 0 && step.isReached
-        let trailingActive = index + 1 < total && evaluation.steps[index + 1].isReached
-
-        return VStack(spacing: metrics.space(4)) {
-            HStack(spacing: 0) {
-                connector(visible: index > 0, active: leadingActive)
-                stepMarker(step)
-                connector(visible: index + 1 < total, active: trailingActive)
-            }
-            .frame(height: metrics.icon(18))
-
-            Text(step.label)
-                .font(metrics.font(.micro).weight(step.state == .current ? .semibold : .regular))
-                .foregroundStyle(stepLabelColor(step))
-                .lineLimit(1)
-                .minimumScaleFactor(0.62)
-                .padding(.horizontal, 1)
-
-            if let time = step.formattedTime {
-                Text(time)
-                    .font(metrics.font(9, weight: .medium, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundStyle(step.state == .current ? style.inkColor : MiniBoxTheme.VetoGlass.tertiary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.62)
-                    .padding(.horizontal, 1)
-            } else {
-                Text("00:00:00")
-                    .font(metrics.font(9, weight: .medium, design: .monospaced))
-                    .monospacedDigit()
-                    .padding(.horizontal, 1)
-                    .hidden()
-                    .accessibilityHidden(true)
-            }
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    @ViewBuilder
-    private func connector(visible: Bool, active: Bool) -> some View {
-        if visible {
-            Rectangle()
-                .fill(active ? style.dotColor.opacity(0.85) : MiniBoxTheme.VetoGlass.hairline.opacity(0.5))
-                .frame(height: active ? 1.5 : 1)
-                .frame(maxWidth: .infinity)
-        } else {
-            Color.clear
-                .frame(height: 1)
-                .frame(maxWidth: .infinity)
-        }
-    }
-
-    private var markerSymbolName: String {
-        if evaluation.tone == .attention {
-            return "exclamationmark.triangle.fill"
-        }
-        switch evaluation.phase {
-        case .sent: return "paperplane.fill"
-        case .waking: return evaluation.symbolName == MiniBoxTheme.DeliveryTone.queued.symbolName ? "clock" : "paperplane.fill"
-        case .queued: return "clock"
-        case .unclaimed: return "exclamationmark.triangle.fill"
-        case .delivered: return "arrow.down"
-        case .received, .completed: return "checkmark"
-        case .failed: return "xmark"
-        case .pending, .expired, .cancelled: return evaluation.symbolName
-        }
-    }
-
-    @ViewBuilder
-    private func stepMarker(_ step: TickerDeliveryStep) -> some View {
-        switch step.state {
-        case .current:
-            ZStack {
-                Circle()
-                    .fill(style.badgeFillColor)
-                Circle()
-                    .strokeBorder(style.dotColor, lineWidth: 1.25)
-                Image(systemName: markerSymbolName)
-                    .font(metrics.iconFont(9, weight: .bold))
-                    .foregroundStyle(style.badgeInkColor)
-            }
-            .frame(width: metrics.icon(18), height: metrics.icon(18))
-        case .reached:
-            Circle()
-                .fill(style.dotColor)
-                .frame(width: metrics.icon(8), height: metrics.icon(8))
-        case .upcoming:
-            Circle()
-                .strokeBorder(MiniBoxTheme.VetoGlass.hairline, lineWidth: 1.25)
-                .frame(width: metrics.icon(8), height: metrics.icon(8))
-        }
-    }
-
-    private func stepLabelColor(_ step: TickerDeliveryStep) -> Color {
-        switch step.state {
-        case .current:
-            style.inkColor
-        case .reached:
-            MiniBoxTheme.VetoGlass.secondary
-        case .upcoming:
-            MiniBoxTheme.VetoGlass.tertiary
-        }
-    }
-
-    private var trackAccessibilitySummary: String {
-        evaluation.steps.filter(\.isReached).map { step in
-            if step.timestamp != nil, let time = step.formattedTime {
-                return "\(step.label) às \(time)"
-            }
-            return step.label
-        }.joined(separator: ", ")
     }
 
     // MARK: - Escalation actions (only at `unclaimed`)
@@ -454,6 +324,186 @@ public struct TickerDeliveryTrack: View {
     }
 }
 
+/// The 5-step rail of `TickerDeliveryTrack` in one `RailForm`. Its own view so it reads the text size where it is drawn.
+struct TickerDeliveryRail: View {
+    @Environment(\.miniboxScale) private var metrics
+    let evaluation: TickerDeliveryPhase.Evaluation
+    let form: RailForm
+
+    private var style: MiniBoxTheme.DeliveryToneStyle {
+        MiniBoxTheme.VetoGlass.deliveryToneStyle(for: evaluation.tone)
+    }
+
+    /// How much text each step shows, widest first.
+    enum RailForm: CaseIterable {
+        /// Label and time with seconds, today's sizes.
+        case full
+        /// Label and hours:minutes.
+        case shortTime
+        /// Label and time with seconds, one size down.
+        case smaller
+        /// Label and hours:minutes, one size down.
+        case smallerShortTime
+        /// Markers only, with the current step's label and time on one line below.
+        case markers
+
+        var showsStepText: Bool { self != .markers }
+        var dropsSeconds: Bool { self == .shortTime || self == .smallerShortTime }
+        var labelSize: CGFloat { self == .smaller || self == .smallerShortTime ? 9 : MiniBoxScaleMetrics.Style.micro.rawValue }
+        var timeSize: CGFloat { self == .smaller || self == .smallerShortTime ? 8 : 9 }
+    }
+
+    /// "21:48:46" → "21:48"; anything else ("—") stays.
+    static func shortTime(_ time: String) -> String {
+        let parts = time.split(separator: ":")
+        guard parts.count == 3 else { return time }
+        return parts.prefix(2).joined(separator: ":")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: metrics.space(6)) {
+            TickerDeliveryEqualColumns(gap: metrics.space(4)) {
+                ForEach(Array(evaluation.steps.enumerated()), id: \.element.id) { index, step in
+                    stepColumn(step, index: index, form: form)
+                }
+            }
+            if !form.showsStepText, let step = evaluation.steps.last(where: \.isReached) {
+                currentStepLine(step)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(trackAccessibilitySummary)
+    }
+
+    private func currentStepLine(_ step: TickerDeliveryStep) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: metrics.space(6)) {
+            Text(step.label)
+                .font(metrics.font(.micro).weight(.semibold))
+                .foregroundStyle(stepLabelColor(step))
+            if let time = step.formattedTime {
+                Text(time)
+                    .font(metrics.font(9, weight: .medium, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(step.state == .current ? style.inkColor : MiniBoxTheme.VetoGlass.tertiary)
+            }
+        }
+        .lineLimit(1)
+    }
+
+    private func stepColumn(_ step: TickerDeliveryStep, index: Int, form: RailForm) -> some View {
+        let total = evaluation.steps.count
+        let leadingActive = index > 0 && step.isReached
+        let trailingActive = index + 1 < total && evaluation.steps[index + 1].isReached
+        let placeholder = form.dropsSeconds ? "00:00" : "00:00:00"
+
+        return VStack(spacing: metrics.space(4)) {
+            HStack(spacing: 0) {
+                connector(visible: index > 0, active: leadingActive)
+                stepMarker(step)
+                connector(visible: index + 1 < total, active: trailingActive)
+            }
+            .frame(height: metrics.icon(18))
+
+            if form.showsStepText {
+                // No `minimumScaleFactor`: a column too narrow for its words makes the rail pick a smaller form.
+                Text(step.label)
+                    .font(metrics.font(form.labelSize, weight: step.state == .current ? .semibold : .regular))
+                    .foregroundStyle(stepLabelColor(step))
+                    .lineLimit(1)
+
+                Group {
+                    if let time = step.formattedTime {
+                        Text(form.dropsSeconds ? Self.shortTime(time) : time)
+                            .foregroundStyle(step.state == .current ? style.inkColor : MiniBoxTheme.VetoGlass.tertiary)
+                    } else {
+                        Text(placeholder)
+                            .hidden()
+                            .accessibilityHidden(true)
+                    }
+                }
+                .font(metrics.font(form.timeSize, weight: .medium, design: .monospaced))
+                .monospacedDigit()
+                .lineLimit(1)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func connector(visible: Bool, active: Bool) -> some View {
+        if visible {
+            Rectangle()
+                .fill(active ? style.dotColor.opacity(0.85) : MiniBoxTheme.VetoGlass.hairline.opacity(0.5))
+                .frame(height: active ? 1.5 : 1)
+                .frame(maxWidth: .infinity)
+        } else {
+            Color.clear
+                .frame(height: 1)
+                .frame(maxWidth: .infinity)
+        }
+    }
+
+    private var markerSymbolName: String {
+        if evaluation.tone == .attention {
+            return "exclamationmark.triangle.fill"
+        }
+        switch evaluation.phase {
+        case .sent: return "paperplane.fill"
+        case .waking: return evaluation.symbolName == MiniBoxTheme.DeliveryTone.queued.symbolName ? "clock" : "paperplane.fill"
+        case .queued: return "clock"
+        case .unclaimed: return "exclamationmark.triangle.fill"
+        case .delivered: return "arrow.down"
+        case .received, .completed: return "checkmark"
+        case .failed: return "xmark"
+        case .pending, .expired, .cancelled: return evaluation.symbolName
+        }
+    }
+
+    @ViewBuilder
+    private func stepMarker(_ step: TickerDeliveryStep) -> some View {
+        switch step.state {
+        case .current:
+            ZStack {
+                Circle()
+                    .fill(style.badgeFillColor)
+                Circle()
+                    .strokeBorder(style.dotColor, lineWidth: 1.25)
+                Image(systemName: markerSymbolName)
+                    .font(metrics.iconFont(9, weight: .bold))
+                    .foregroundStyle(style.badgeInkColor)
+            }
+            .frame(width: metrics.icon(18), height: metrics.icon(18))
+        case .reached:
+            Circle()
+                .fill(style.dotColor)
+                .frame(width: metrics.icon(8), height: metrics.icon(8))
+        case .upcoming:
+            Circle()
+                .strokeBorder(MiniBoxTheme.VetoGlass.hairline, lineWidth: 1.25)
+                .frame(width: metrics.icon(8), height: metrics.icon(8))
+        }
+    }
+
+    private func stepLabelColor(_ step: TickerDeliveryStep) -> Color {
+        switch step.state {
+        case .current:
+            style.inkColor
+        case .reached:
+            MiniBoxTheme.VetoGlass.secondary
+        case .upcoming:
+            MiniBoxTheme.VetoGlass.tertiary
+        }
+    }
+
+    private var trackAccessibilitySummary: String {
+        evaluation.steps.filter(\.isReached).map { step in
+            if step.timestamp != nil, let time = step.formattedTime {
+                return "\(step.label) às \(time)"
+            }
+            return step.label
+        }.joined(separator: ", ")
+    }
+}
+
 /// Persistent bar/Radar attention row for an escalated, unreceipted answer.
 /// Pairs Obsidian dark ink (`#071013`) with amber fill (R18) and stays visible until a receipt arrives or Tiago dismisses it.
 public struct TickerOverdueAttentionRow: View {
@@ -579,5 +629,36 @@ public struct TickerOverdueAttentionRow: View {
         }
         .buttonStyle(.plain)
         .miniBoxIconLabel(name: "Dispensar aviso de entrega")
+    }
+}
+
+/// Equal columns, each at least as wide as the widest column's content plus `gap`. Its ideal width is that sum, so a
+/// `ViewThatFits` around it moves to a smaller form before any two neighbours' words come closer than `gap`.
+struct TickerDeliveryEqualColumns: Layout {
+    var gap: CGFloat
+
+    private func widest(_ subviews: Subviews) -> CGFloat {
+        subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        let ideal = (widest(subviews) + gap) * CGFloat(subviews.count)
+        let width = proposal.width.map { $0.isFinite ? max($0, 0) : ideal } ?? ideal
+        let column = width / CGFloat(subviews.count)
+        let height = subviews.map { $0.sizeThatFits(ProposedViewSize(width: column, height: nil)).height }.max() ?? 0
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        let column = bounds.width / CGFloat(subviews.count)
+        for (index, subview) in subviews.enumerated() {
+            subview.place(
+                at: CGPoint(x: bounds.minX + column * (CGFloat(index) + 0.5), y: bounds.minY),
+                anchor: .top,
+                proposal: ProposedViewSize(width: column, height: nil)
+            )
+        }
     }
 }
