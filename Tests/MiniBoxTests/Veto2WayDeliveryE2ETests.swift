@@ -6,6 +6,11 @@ import Testing
 @MainActor
 struct Veto2WayDeliveryE2ETests {
     private typealias JSON = [String: Any]
+    private static let scripts = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("scripts")
+    /// The listener the fixture advertises: no harness in the temporary home, so the bundled copy.
+    private static let listen = scripts.appendingPathComponent("minibox-listen.sh").path + " --session-id asker"
 
     @MainActor private final class Fixture {
         let suite = UUID().uuidString
@@ -28,6 +33,8 @@ struct Veto2WayDeliveryE2ETests {
             handler = TickerMCPHandler(store: board, config: config, broker: broker,
                 templateStore: .init(storageURL: dir.appendingPathComponent("templates.json")),
                 principalStore: .init(defaults: defaults, secretStore: TickerInMemoryPrincipalSecretStore(), responseBroker: broker))
+            let home = dir.appendingPathComponent("home")
+            handler.listenerCommand = { TickerMCPHandler.resolveListenerCommand(home: home, resources: Veto2WayDeliveryE2ETests.scripts) }
             server = TickerMCPServer(handler: handler)
         }
 
@@ -116,7 +123,7 @@ struct Veto2WayDeliveryE2ETests {
     private func listenerRound(_ f: Fixture) async throws -> (Double, Double) {
         let card = try await f.post(["text": "Review \(UUID().uuidString)?", "request_session_key": true])
         let id = try #require(card["interaction_id"] as? String)
-        #expect((card["next"] as? JSON)?["listen"] as? String == FileManager.default.homeDirectoryForCurrentUser.path + "/.minibox/bin/minibox-listen --session-id asker")
+        #expect((card["next"] as? JSON)?["listen"] as? String == Self.listen)
         let url = try #require(URL(string: f.base + "/api/inbox/wait?session_id=asker&wait_ms=55000"))
         var request = URLRequest(url: url)
         request.setValue(f.keys["asker"], forHTTPHeaderField: "X-MiniBox-Session-Key")
@@ -140,6 +147,42 @@ struct Veto2WayDeliveryE2ETests {
         #expect(f.broker.liveSessions().contains { $0.principalID == "local:asker" })
         func ms(_ d: Duration) -> Double { Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15 }
         return (ms(elapsed), ms(receipted))
+    }
+
+    /// next.listen never names a file that is not there: the installed harness first, then the app's
+    /// bundled copy, otherwise no command and a hint that says how to wait without one.
+    @Test func advertisedListenerExistsOrFallsBack() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let home = root.appendingPathComponent("home"), resources = root.appendingPathComponent("My Resources")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        #expect(TickerMCPHandler.resolveListenerCommand(home: home, resources: resources) == nil)
+        #expect(TickerMCPHandler.resolveListenerCommand(home: home, resources: nil) == nil)
+
+        func script(_ url: URL) throws {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("#!/bin/bash\n".utf8).write(to: url)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        }
+        let bundled = resources.appendingPathComponent("minibox-listen.sh")
+        try script(bundled)
+        // A path with a space is quoted; the hook's transcript pattern accepts the closing quote.
+        #expect(TickerMCPHandler.resolveListenerCommand(home: home, resources: resources) == "'\(bundled.path)'")
+        let installed = home.appendingPathComponent(".minibox/bin/minibox-listen")
+        try script(installed)
+        #expect(TickerMCPHandler.resolveListenerCommand(home: home, resources: resources) == installed.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: installed.path)
+        #expect(TickerMCPHandler.resolveListenerCommand(home: home, resources: resources) == "'\(bundled.path)'")
+
+        let f = try Fixture()
+        defer { f.cleanup() }
+        f.handler.listenerCommand = { nil }
+        try await f.start()
+        let card = try await f.post()
+        let next = try #require(card["next"] as? JSON)
+        #expect(next["listen"] == nil)
+        #expect((next["listen_unavailable"] as? String)?.contains("/api/inbox/wait?session_id=asker") == true)
     }
 
     @Test func idleListener() async throws {
@@ -168,7 +211,7 @@ struct Veto2WayDeliveryE2ETests {
         defer { f.cleanup() }
         try await f.start()
         let card = try await f.post(["wait_ms": 1, "request_session_key": true], tool: "ticker_ask")
-        #expect((card["next"] as? JSON)?["listen"] as? String == FileManager.default.homeDirectoryForCurrentUser.path + "/.minibox/bin/minibox-listen --session-id asker")
+        #expect((card["next"] as? JSON)?["listen"] as? String == Self.listen)
         let id = try #require(card["interaction_id"] as? String)
         let answer = try f.commit(id)
         let pending = await f.handler.handleAsync(.init(method: "GET", path: "/api/inbox/wait?session_id=asker&wait_ms=1", headers: ["X-MiniBox-Session-Key": f.keys["asker"] ?? ""]))
@@ -183,7 +226,7 @@ struct Veto2WayDeliveryE2ETests {
         let note = try await f.mcp("ticker_reply", ["session_id": "asker", "interaction_id": id,
                                                      "response_id": answer.id.uuidString, "mode": "inform", "message": "Checking"])
         #expect(note["status"] as? String == "responded")
-        #expect((note["next"] as? JSON)?["listen"] as? String == FileManager.default.homeDirectoryForCurrentUser.path + "/.minibox/bin/minibox-listen --session-id asker")
+        #expect((note["next"] as? JSON)?["listen"] as? String == Self.listen)
         let timeout = try await f.mcp("ticker_wait", ["session_id": "asker", "wait_ms": 1])
         #expect(timeout["timed_out"] as? Bool == true)
     }

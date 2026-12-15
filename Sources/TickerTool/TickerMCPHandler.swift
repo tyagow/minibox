@@ -231,6 +231,8 @@ public final class TickerMCPHandler {
     private let config: TickerConfigStore
     private let broker: TickerResponseBroker
     var reader = TickerReader.shared
+    /// The listener command `next.listen` advertises. Tests replace it; the app resolves a file that exists.
+    var listenerCommand: () -> String? = { TickerMCPHandler.resolveListenerCommand() }
     private let templateStore: TickerTemplateStore
     private let principalStore: TickerPrincipalStore
     private var pendingWrites: [String: Int] = [:]
@@ -2442,9 +2444,28 @@ public final class TickerMCPHandler {
         guard principal.id.hasPrefix("local:") else { return }
         var next = payload["next"] as? [String: Any] ?? [:]
         let url = config.mcpPort == 4789 ? "" : " --url http://127.0.0.1:\(config.mcpPort)"
-        let path = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".minibox/bin/minibox-listen").path
-        next["listen"] = "\(path) --session-id \(principal.id.dropFirst(6))\(url)"
+        let session = principal.id.dropFirst(6)
+        if let command = listenerCommand() {
+            next["listen"] = "\(command) --session-id \(session)\(url)"
+        } else {
+            next["listen_unavailable"] = "No minibox-listen script was found on this Mac. Wait with GET /api/inbox/wait?session_id=\(session) (up to 55000 ms) or ticker_wait, recover with ticker_inbox, or post with a t3code origin."
+        }
         payload["next"] = next
+    }
+
+    /// The installed `~/.minibox/bin/minibox-listen` when the harness installed it, else the copy
+    /// build-app.sh bundles in MiniBox.app's Resources. Nil when neither file exists, so an agent
+    /// is never told to run a missing command.
+    nonisolated static func resolveListenerCommand(
+        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        resources: URL? = Bundle.main.resourceURL,
+        fileManager: FileManager = .default
+    ) -> String? {
+        let candidates = [home.appendingPathComponent(".minibox/bin/minibox-listen").path,
+                          resources?.appendingPathComponent("minibox-listen.sh").path].compactMap { $0 }
+        guard let path = candidates.first(where: { fileManager.isExecutableFile(atPath: $0) }) else { return nil }
+        guard path.contains(where: \.isWhitespace) else { return path }
+        return "'" + path.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
     }
 
     private func createdPayload(_ created: CreatedInteractionResult, _ arguments: [String: Any], principal: TickerAuthenticatedPrincipal, request: TickerHTTPRequest) -> [String: Any] {

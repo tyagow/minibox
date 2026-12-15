@@ -99,6 +99,19 @@ struct DecisionSheetContractTests {
         }
     }
 
+    /// A visual review asks for a variant and pins. Its passive "need more context" button is not a missing decision sheet.
+    @Test func visualReviewNeverGetsThePassiveDecisionWarning() {
+        let actions = [(id: "ok", label: "OK", style: "secondary"),
+                       (id: "need_more_context", label: "Need more context", style: "secondary")]
+        let body = "1. Qual variante fica? 2. Onde a dica cobre o texto?"
+        #expect(Ingestion.detectPassiveDecisionCardWarning(
+            templateID: "visual_review", text: "Revisar o card", details: nil, fullContent: body, actions: actions, hasDecisionSheet: false
+        ) == nil)
+        #expect(Ingestion.detectPassiveDecisionCardWarning(
+            templateID: "decision", text: "Revisar o card", details: nil, fullContent: body, actions: actions, hasDecisionSheet: false
+        ) != nil)
+    }
+
     @Test func warnsOnlyForMissingDecisionControls() throws {
         let passive = [(id: "duvida", label: "Enviar dúvida", style: "secondary")]
         let active = [(id: "approve", label: "Approve", style: "primary"),

@@ -50,7 +50,7 @@ field() {
 transcript=$(field transcript_path) || transcript=
 [[ -n $transcript && -f $transcript && -r $transcript ]] || exit 0
 
-hint=$(grep -Eo 'minibox-listen(\.sh)? --session-id [A-Za-z0-9._-]+' "$transcript" 2>/dev/null | tail -n 1)
+hint=$(grep -Eo "minibox-listen(\\.sh)?'? --session-id [A-Za-z0-9._-]+" "$transcript" 2>/dev/null | tail -n 1)
 session=${hint##* }
 [[ -n $hint && $session =~ ^[A-Za-z0-9._-]{1,128}$ ]] || exit 0
 

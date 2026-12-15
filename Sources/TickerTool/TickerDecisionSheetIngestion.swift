@@ -202,7 +202,8 @@ public enum TickerDecisionSheetIngestion {
         templateID: String?, text: String, details: String?, fullContent: String?,
         actions: [(id: String, label: String, style: String)], hasDecisionSheet: Bool
     ) -> PassiveDecisionWarning? {
-        guard !hasDecisionSheet else { return nil }
+        // A visual review collects a variant and pins, not decisions: its own template is the right one.
+        guard !hasDecisionSheet, templateID?.lowercased() != "visual_review" else { return nil }
         func normalized(_ value: String) -> String {
             value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "pt_BR"))
         }

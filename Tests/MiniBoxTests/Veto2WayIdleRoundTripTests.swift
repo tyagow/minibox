@@ -43,6 +43,8 @@ struct Veto2WayIdleRoundTripTests {
             handler = TickerMCPHandler(store: board, config: .init(defaults: defaults), broker: broker,
                 templateStore: .init(storageURL: dir.appendingPathComponent("templates.json")),
                 principalStore: .init(defaults: defaults, secretStore: TickerInMemoryPrincipalSecretStore(), responseBroker: broker))
+            let home = dir.appendingPathComponent("home")
+            handler.listenerCommand = { TickerMCPHandler.resolveListenerCommand(home: home, resources: Veto2WayIdleRoundTripTests.scripts) }
             server = TickerMCPServer(handler: handler)
         }
 
