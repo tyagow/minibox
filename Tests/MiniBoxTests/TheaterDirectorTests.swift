@@ -58,7 +58,8 @@ struct TheaterDirectorTests {
         #expect(cut.total == 26)
         #expect(cut.shown > 0 && cut.shown < cut.total)
         #expect(!cut.byAI)
-        #expect(cut.firstQuestion == "Ponto sem prova: Nada foi testado no monitor vertical.")
+        // In the reader's voice, to the agent: no "Ponto sem prova:" heading, no button name.
+        #expect(cut.firstQuestion == "O que você vai fazer sobre isto: Nada foi testado no monitor vertical?")
     }
 
     @Test func noAnswerCarriesMarkdown() {
@@ -90,7 +91,32 @@ struct TheaterDirectorTests {
         #expect(applied.question(.proof)?.answer == script.question(.proof)?.answer)
         #expect(applied.question(.risk)?.answer == "Monitor vertical não foi testado.")
         #expect(applied.cut.byAI && applied.cut.shown == 9)
-        #expect(applied.cut.firstQuestionAction == "Pedir teste")
+        #expect(applied.cut.firstQuestion == "Você usa monitor vertical. Peço teste nele antes de você aprovar?")
+    }
+
+    @Test func oldStagingWithAButtonNameStillDecodesAndTheNameIsIgnored() throws {
+        let raw = #"{"respostas":[{"tipo":"risk","resposta":"Nada foi testado no monitor vertical."}],"#
+            + #""primeira_pergunta":"Como eu testo isso no monitor vertical?","acao":"Instalar"}"#
+        let pass = try #require(TheaterDirectorScript.AIPass.decode(raw))
+        #expect(pass.acao == "Instalar")
+        let applied = script.applying(pass, source: TheaterReportFixture.body)
+        #expect(applied.cut.firstQuestion == "Como eu testo isso no monitor vertical?")
+        #expect(TheaterDirectorScript.Cut.askLabel == "Perguntar ao agente")
+        #expect(!String(describing: applied.cut).contains("Instalar"), "the AI's button name is kept nowhere")
+    }
+
+    @Test func thePromptAsksForTheReadersQuestionAndNoButtonName() {
+        let prompt = TheaterDirectorScript.instructions
+        #expect(!prompt.contains("\"acao\""))
+        #expect(prompt.contains("na voz do leitor"))
+        #expect(prompt.contains("ao agente"))
+        #expect(!prompt.contains("faria ao leitor"))
+    }
+
+    @Test func aLongOpenRiskStillMakesAShortQuestion() {
+        #expect(TheaterDirectorScript.askAbout(open: "") == "")
+        let long = String(repeating: "risco aberto ", count: 12)
+        #expect(TheaterDirectorScript.askAbout(open: long) == "O que você vai fazer sobre o risco que ficou aberto?")
     }
 
     @Test func aiPassDecodesThroughProseAndFences() {

@@ -42,12 +42,13 @@ struct TheaterSendButtonTests {
         #expect(TickerTheaterAnswerState.evaluate(store.items.first?.interaction, sender: item.source) != nil)
     }
 
-    @Test("The first-question button sends the label and the question the user saw")
+    @Test("The suggested question goes out as the user read it, with no button name in front")
     func firstQuestionSendsWhatItShows() throws {
         let (store, item, dir) = try reportStore()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let text = TheaterDecisionReply.firstQuestion(action: "Aprovar plano", question: "Você aceita o novo prazo?")
-        #expect(text == "Aprovar plano: Você aceita o novo prazo?")
+        let text = TheaterDecisionReply.firstQuestion("  Como eu testo isso?\n")
+        #expect(text == "Como eu testo isso?")
+        #expect(!text.contains(":"))
         guard case .committed = TickerResponseBroker().say(text, itemID: item.id, store: store) else {
             Issue.record("The first-question button did not store an answer")
             return

@@ -24,10 +24,25 @@ struct TeatroW16LRenderTests {
      "decisoes":[{"pergunta":"Publicar o build 2.1.300 agora?","opcoes":["Publicar","Adiar"]}]}
     """
 
+    /// A plain report with nothing to answer: the cut card's one suggested question. The old staging asked the
+    /// reader something and named a button ("Instalar"); the new one writes what the reader would ask the agent.
+    static var cutStaging: String {
+        let old = ProcessInfo.processInfo.environment["MINIBOX_W16L_LABEL"] == "before"
+        let first = old ? "Quer que eu instale o build 2.1.301 no seu Mac agora?" : "Como eu confiro que o Radar abre em 0,4 s?"
+        return """
+        {"respostas":[
+         {"tipo":"happened","resumo":"O build 2.1.301 foi instalado.","resposta":"O build 2.1.301 está instalado e o Radar abre em 0,4 s.",
+          "legenda":"O build está instalado."},
+         {"tipo":"proof","resumo":"412 testes, 0 falhas.","resposta":"412 testes passaram, nenhum falhou.","legenda":"412 testes passaram."}],
+         "cortes":"Cortei o log do build.","mostrados":3,"primeira_pergunta":"\(first)","acao":"Instalar"}
+        """
+    }
+
     struct Rig {
         let hud: TickerHUDController
         let decision: TickerItem
         let report: TickerItem
+        let plain: TickerItem
         let cleanup: () -> Void
     }
 
@@ -35,9 +50,9 @@ struct TeatroW16LRenderTests {
         let suite = "minibox.test.w16l.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".json")
-        let decisionStaging = Self.decisionStaging, reportStaging = TheaterDirectorRenderTests.staging
+        let decisionStaging = Self.decisionStaging, reportStaging = TheaterDirectorRenderTests.staging, cutStaging = Self.cutStaging
         let reader = TickerReader(infer: { _, prompt in
-            prompt.contains("2.1.300") ? decisionStaging : reportStaging
+            prompt.contains("2.1.300") ? decisionStaging : prompt.contains("2.1.301") ? cutStaging : reportStaging
         })
         let hud = TickerHUDController(store: TickerStore(storageURL: url), config: .init(defaults: defaults),
                                       urgency: .init(defaults: defaults), defaults: defaults, reader: reader)
@@ -80,8 +95,18 @@ struct TeatroW16LRenderTests {
             interaction: TickerInteractionState(templateID: "decision", ownerPrincipalID: "agente-build",
                                                 actions: [.init(id: "publish", label: "Publicar", style: .primary),
                                                           .init(id: "later", label: "Adiar")])))
+        let plain = try reachable(store.post(
+            text: "Build 2.1.301 instalado: o Radar abre em 0,4 s",
+            fullContent: """
+            # Build 2.1.301 instalado
+            O build 2.1.301 está instalado. O Radar abre em 0,4 s, antes levava 2 s.
+            ## Prova
+            - 412 testes passaram, nenhum falhou.
+            - Build conferido no Mac.
+            """,
+            source: "Agente Build", messageType: "report"))
         for item in store.items { await hud.reader.direct(item) }
-        return Rig(hud: hud, decision: decision, report: report, cleanup: {
+        return Rig(hud: hud, decision: decision, report: report, plain: plain, cleanup: {
             defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: url)
         })
@@ -98,7 +123,8 @@ struct TeatroW16LRenderTests {
         for (sizeName, size) in Self.sizes {
             for text in Self.texts {
                 let suffix = "\(sizeName)-t\(text == 1 ? "100" : "144")"
-                for scene in Scene.allCases {
+                let only = ProcessInfo.processInfo.environment["MINIBOX_W16L_SCENES"]
+                for scene in Scene.allCases where only.map({ $0.contains(scene.rawValue) }) ?? true {
                     let rig = try await Self.rig()
                     defer { rig.cleanup() }
                     let stage = try await scene.stage(rig)
@@ -118,6 +144,7 @@ struct TeatroW16LRenderTests {
         case reportOK = "5b-relatorio-ok"
         case mapOpen = "6-itens-abertos"
         case mapCollapsed = "7-itens-recolhidos"
+        case cutSuggestion = "8-relatorio-simples-sugestao"
 
         func stage(_ rig: Rig) async throws -> AnyView {
             let hud = rig.hud
@@ -145,6 +172,8 @@ struct TeatroW16LRenderTests {
                 hud.theaterOK(rig.report, navigator: navigator)
                 return AnyView(TickerTheaterStageView(itemID: rig.report.id, controller: hud, onToggleNativeFullScreen: {}, onClose: {},
                                                       navigator: navigator))
+            case .cutSuggestion:
+                return AnyView(TickerTheaterStageView(itemID: rig.plain.id, controller: hud, onToggleNativeFullScreen: {}, onClose: {}))
             case .mapOpen, .mapCollapsed:
                 Self.setMap(hud, open: self == .mapOpen)
                 return AnyView(TickerTheaterStageView(itemID: rig.report.id, controller: hud, onToggleNativeFullScreen: {}, onClose: {},

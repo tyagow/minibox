@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+@testable import MiniBoxCore
 @testable import TickerTool
 
 /// W16L: the Teatro answers through the Radar's undo window, a report gets OK and Arquivar, and the Radar's items
@@ -79,6 +80,30 @@ struct TeatroAnswerMapTests {
         let saved = try #require(rig.store.items.first { $0.id == item.id }?.interaction)
         #expect(saved.response?.inputText == words)
         #expect(TickerTheaterAnswerState.evaluate(saved, sender: item.source) != nil, "the receipt band takes the dock's place")
+    }
+
+    @Test("A plain report suggests one question; a click sends only the question, once, after the undo window")
+    func reportSuggestsOneQuestion() throws {
+        let rig = try Self.rig()
+        defer { rig.cleanup() }
+        let item = try Self.report(rig.store)
+        #expect(TickerTheaterDock.suggestsFirstQuestion(item, decisionDock: false, alreadySent: false))
+        #expect(!TickerTheaterDock.suggestsFirstQuestion(item, decisionDock: true, alreadySent: false), "the dock's answers come first")
+        #expect(!TickerTheaterDock.suggestsFirstQuestion(item, decisionDock: false, alreadySent: true), "sent once, never offered again")
+        let ask = try Self.ask(rig.store, "Publicar o build agora?")
+        #expect(!TickerTheaterDock.suggestsFirstQuestion(ask, decisionDock: false, alreadySent: false), "a card with its own question")
+
+        let question = TheaterDecisionReply.firstQuestion("Como eu testo isso?")
+        var sent: [Bool] = []
+        #expect(rig.hud.scheduleWords(question, label: TheaterDirectorScript.Cut.askLabel, actionID: TickerTheaterWords.firstQuestion,
+                                      about: item) { sent.append($0) })
+        // A second click inside the window changes nothing: one message, not two.
+        #expect(rig.hud.scheduleWords(question, label: TheaterDirectorScript.Cut.askLabel, actionID: TickerTheaterWords.firstQuestion,
+                                      about: item) { sent.append($0) })
+        #expect(rig.hud.choiceUndo.pending[item.id]?.headline == "Enviando “Perguntar ao agente”…")
+        rig.hud.choiceUndo.fire(item.id)
+        #expect(sent == [true])
+        #expect(rig.store.items.first { $0.id == item.id }?.interaction?.response?.inputText == "Como eu testo isso?")
     }
 
     @Test("A decision card keeps its own buttons in the Teatro; their click is the Radar's scheduleChoice")

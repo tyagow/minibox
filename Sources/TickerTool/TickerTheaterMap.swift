@@ -170,6 +170,12 @@ extension TickerHUDController {
         guard item.isAnswerablePendingInteraction, let actions = item.interaction?.actions else { return false }
         return actions.contains { !$0.requiresInput && TickerDecisionSession.Draft.replyAction(in: [$0]) == nil }
     }
+
+    /// The cut card's one-line "Perguntar ao agente: “…”" shows only on a card that asks nothing now: no decision
+    /// dock, no pending question of its own, and not already sent from this stage.
+    static func suggestsFirstQuestion(_ item: TickerItem, decisionDock: Bool, alreadySent: Bool) -> Bool {
+        !alreadySent && !decisionDock && !item.isAnswerablePendingInteraction
+    }
 }
 
 /// When the Teatro offers OK and Arquivar: a card that asks nothing of the user now (a report, or a card already

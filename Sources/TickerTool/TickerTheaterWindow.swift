@@ -218,6 +218,8 @@ struct TickerTheaterStageView: View {
     @State private var itemsChoice: Bool?
     /// OK on a report without a navigator (pictures and tests).
     @State private var localOK: Date?
+    /// The suggested question went to the agent: the cut card stops suggesting it, so a second click cannot repeat it.
+    @State private var firstQuestionSent = false
 
     private static let talkEnd = "theater-talk-end"
 
@@ -483,11 +485,15 @@ struct TickerTheaterStageView: View {
                     conversation: isChatRailVisible(for: item) ? AnyView(conversationCard(item: item)) : nil,
                     onSeeAll: { depth = .all },
                     onAskAgent: { text in
-                        send(text, label: script.cut.firstQuestionAction, kind: TickerTheaterWords.firstQuestion, about: item)
+                        send(text, label: TheaterDirectorScript.Cut.askLabel, kind: TickerTheaterWords.firstQuestion, about: item) {
+                            firstQuestionSent = true
+                        }
                     },
                     sendState: theaterSend,
                     itemsPanel: itemsOpen && entries.count > 1 ? itemsPanel(entries) : nil,
                     firstQuestionWaiting: waiting(item, TickerTheaterWords.firstQuestion),
+                    suggestsQuestion: TickerTheaterDock.suggestsFirstQuestion(item, decisionDock: showsDecisionDock(item),
+                                                                             alreadySent: firstQuestionSent),
                     onUndo: { controller.choiceUndo.cancel(item.id) }
                 )
                 if let dockWaiting {
