@@ -76,7 +76,9 @@ public struct PrismVisualCanvasView: View {
     private let viewerZoom: MiniBoxViewerStepZoom?
     @Environment(\.miniboxScale) private var metrics
     @State private var webViewRef = WeakWebViewBox()
-    @State private var zoom = 100
+    /// The scale the page applied last, exactly as it reports it. Inline its percent shows rounded; in the viewer it
+    /// is the viewer's level (`MiniBoxViewerStepZoom.contentApplied`), so the two never drift (W16N).
+    @State private var pageScale: CGFloat = 1
     @State private var showSource = false
 
     private var supportsSourceToggle: Bool {
@@ -141,24 +143,23 @@ public struct PrismVisualCanvasView: View {
                     html: Self.wrappedHTML(for: artifact),
                     artifact: artifact,
                     box: webViewRef,
-                    zoom: $zoom,
-                    onMermaidError: onMermaidError
+                    scale: $pageScale,
+                    onMermaidError: onMermaidError,
+                    onLoad: applyViewerZoom
                 )
                 .id(artifact.kind)
                 .frame(minHeight: 0, maxHeight: .infinity)
             }
         }
         .onChange(of: artifact) {
-            zoom = 100
+            pageScale = 1
             showSource = false
             if artifact.kind == .html { webViewRef.webView?.pageZoom = 1 }
         }
-        // In the viewer its − % + set the page's zoom, and a pinch inside the page shows in its percent.
-        .onChange(of: viewerZoom?.level) { _, level in if let level { apply(level) } }
-        .onChange(of: zoom) { _, percent in
-            guard let viewerZoom, abs(viewerZoom.level * 100 - CGFloat(percent)) >= 0.5 else { return }
-            viewerZoom.level = CGFloat(percent) / 100
-        }
+        // In the viewer one number is the zoom: its − % +, ⌘+ ⌘− ⌘0 set the level and the page applies it exactly;
+        // a pinch inside the page reports the exact scale it applied, and that scale becomes the level.
+        .onChange(of: viewerZoom?.level) { _, _ in applyViewerZoom() }
+        .onChange(of: pageScale) { _, scale in viewerZoom?.contentApplied(scale) }
         .background(MiniBoxTheme.Obsidian.canvas)
         .clipShape(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
@@ -227,7 +228,7 @@ public struct PrismVisualCanvasView: View {
         if !showSource && viewerZoom == nil {
             HStack(spacing: 0) {
                 control("minus", "Reduzir") { adjust(0.8) }
-                Button("\(zoom)%") { adjust(0) }
+                Button("\(Int((pageScale * 100).rounded()))%") { adjust(0) }
                     .monospacedDigit()
                     .fixedSize()
                     .help("Restaurar zoom")
@@ -316,23 +317,28 @@ public struct PrismVisualCanvasView: View {
         .miniBoxIconLabel(name: title, side: .bottom)
     }
 
-    /// The viewer's level on the page: 1 is the page at its own size, fitted.
-    private func apply(_ level: CGFloat) {
-        guard let webView = webViewRef.webView, abs(level * 100 - CGFloat(zoom)) >= 0.5 else { return }
+    /// Puts the viewer's level on the page, when the page does not show it yet: 1 is the page at its own size, fitted.
+    /// The page gets the level itself, never a step relative to a rounded percent.
+    private func applyViewerZoom() {
+        guard let viewerZoom, let level = viewerZoom.pendingLevel, let webView = webViewRef.webView else { return }
         if artifact.kind == .html {
             webView.pageZoom = level
-            zoom = Int((level * 100).rounded())
+            pageScale = level
+            viewerZoom.contentApplied(level)
             return
         }
-        let script = abs(level - 1) < 0.001 ? "window.prismZoom(0)" : "window.prismZoom(\(Double(level) / max(0.01, Double(zoom) / 100)))"
-        webView.evaluateJavaScript(script, in: nil, in: .defaultClient, completionHandler: nil)
+        // The page answers with the scale it applied (`prismScale`), which lands in `pageScale`.
+        webView.evaluateJavaScript(Self.zoomScript(to: level), in: nil, in: .defaultClient, completionHandler: nil)
     }
+
+    /// The call that sets the page's scale to `level`, exactly.
+    static func zoomScript(to level: CGFloat) -> String { "window.prismZoomTo(\(Double(level)))" }
 
     private func adjust(_ factor: Double) {
         guard let webView = webViewRef.webView else { return }
         if artifact.kind == .html {
             webView.pageZoom = factor == 0 ? 1 : min(4, max(0.5, webView.pageZoom * factor))
-            zoom = Int((webView.pageZoom * 100).rounded())
+            pageScale = webView.pageZoom
             return
         }
         webView.evaluateJavaScript("window.prismZoom(\(factor))", in: nil, in: .defaultClient, completionHandler: nil)
@@ -363,14 +369,25 @@ public struct PrismVisualCanvasView: View {
           scene.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')';
         });
       }
+      const clamp = s => Math.min(8, Math.max(.25, s));
+      // Every scale the page applies goes back exactly, never rounded: the viewer shows this number (W16N).
+      const report = () => { window.webkit.messageHandlers.prismScale.postMessage(scale); return scale; };
       window.prismZoom = (factor, cx = 0, cy = 0) => {
-        const next = factor ? Math.min(8, Math.max(.25, scale * factor)) : 1;
+        const next = factor ? clamp(scale * factor) : 1;
         x = factor ? cx + (x - cx) * next / scale : 0;
         y = factor ? cy + (y - cy) * next / scale : 0;
         scale = next;
         draw();
-        window.webkit.messageHandlers.prismScale.postMessage(Math.round(scale * 100));
-        return scale;
+        return report();
+      };
+      // The viewer's level, as is: its − % + and ⌘+ ⌘− ⌘0 set the scale itself, around the middle.
+      window.prismZoomTo = level => {
+        const next = clamp(level);
+        x = x * next / scale;
+        y = y * next / scale;
+        scale = next;
+        draw();
+        return report();
       };
       function zoomAt(e, factor) {
         e.preventDefault();
@@ -560,8 +577,10 @@ private struct PrismWebCanvasRepresentable: NSViewRepresentable {
     let html: String
     let artifact: PrismVisualArtifact
     let box: WeakWebViewBox
-    @Binding var zoom: Int
+    @Binding var scale: CGFloat
     let onMermaidError: (@MainActor (String) -> Void)?
+    /// The page finished loading: a level set before it could apply is applied now.
+    let onLoad: @MainActor () -> Void
 
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
@@ -576,13 +595,14 @@ private struct PrismWebCanvasRepresentable: NSViewRepresentable {
             controller.addUserScript(WKUserScript(source: PrismVisualCanvasView.zoomScript,
                 injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
             controller.add(context.coordinator, contentWorld: .defaultClient, name: "prismScale")
-            context.coordinator.zoom = $zoom
+            context.coordinator.scale = $scale
         }
         let webView = PrismCanvasWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
         webView.setValue(false, forKey: "drawsBackground")
         box.webView = webView
         context.coordinator.onMermaidError = onMermaidError
+        context.coordinator.onLoad = onLoad
         context.coordinator.expectedMermaidSource = mermaidSource(for: artifact)
         context.coordinator.lastHTML = html
         webView.loadHTMLString(html, baseURL: nil)
@@ -592,6 +612,7 @@ private struct PrismWebCanvasRepresentable: NSViewRepresentable {
     func updateNSView(_ nsView: WKWebView, context: Context) {
         box.webView = nsView
         context.coordinator.onMermaidError = onMermaidError
+        context.coordinator.onLoad = onLoad
         if context.coordinator.lastHTML != html {
             context.coordinator.expectedMermaidSource = mermaidSource(for: artifact)
             context.coordinator.lastHTML = html
@@ -601,6 +622,7 @@ private struct PrismWebCanvasRepresentable: NSViewRepresentable {
 
     static func dismantleNSView(_ nsView: WKWebView, coordinator: Coordinator) {
         coordinator.onMermaidError = nil
+        coordinator.onLoad = nil
         nsView.navigationDelegate = nil
         nsView.configuration.userContentController.removeScriptMessageHandler(forName: "prismScale", contentWorld: .defaultClient)
         nsView.configuration.userContentController.removeScriptMessageHandler(forName: "miniboxMermaidError")
@@ -618,10 +640,15 @@ private struct PrismWebCanvasRepresentable: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var lastHTML: String = ""
-        var zoom: Binding<Int>?
+        var scale: Binding<CGFloat>?
+        var onLoad: (@MainActor () -> Void)?
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            if let percent = message.body as? Int { zoom?.wrappedValue = percent }
+            if let applied = message.body as? NSNumber { scale?.wrappedValue = CGFloat(applied.doubleValue) }
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            onLoad?()
         }
 
         var expectedMermaidSource: String?

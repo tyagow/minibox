@@ -241,10 +241,7 @@ struct ChatView: View {
             isSettled = true
         }
         .animation(reduceMotion ? nil : MiniBoxTheme.Motion.fade, value: window.showModelSwitcherPopover)
-        .environment(\.prismAsk) { question in
-            session.run(tier: .quickSummary, instruction: question, includeVault: true,
-                        executionProfile: session.resolvedExecutionProfile(for: session.chatMode.routingTier))
-        }
+        .environment(\.prismAsk) { question in askChat(question) }
         .background { keys }
         .background { ChatKeyMonitor(onWindow: { window.host = $0 }, onKey: handleKey) }
         .onChange(of: session.turns.count) { _, _ in
@@ -604,6 +601,12 @@ struct ChatView: View {
         guard !ids.isEmpty else { return }
         let index = ids.firstIndex(of: session.sessionID).map { $0 + offset } ?? 0
         chat.open(ids[min(max(index, 0), ids.count - 1)], in: window)
+    }
+
+    /// Sends a question to the open conversation (a diagram's "Explicar este ponto", the viewer's "Perguntar sobre isto").
+    func askChat(_ question: String) {
+        session.run(tier: .quickSummary, instruction: question, includeVault: true,
+                    executionProfile: session.resolvedExecutionProfile(for: session.chatMode.routingTier))
     }
 
     func scheduleCommandFocus() {

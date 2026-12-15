@@ -101,11 +101,14 @@ public struct MiniBoxDiagramView: View {
         var actions = [MiniBoxDockItem(id: "walk", symbol: "play", title: "Percorrer", hint: "← →", color: MiniBoxTheme.signalAmber,
                                      isOn: focus != nil) { if focus == nil { _ = walk(1) } else { select(nil) } }]
         actions.append(.init(id: "image", symbol: "photo", title: "Copiar imagem", action: copyImage))
-        actions.append(.init(id: "source", symbol: "doc.on.doc", title: "Copiar Mermaid") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(source, forType: .string)
-            ToastHUD.shared.show(title: "Mermaid copiado", symbolName: "doc.on.clipboard", accent: accent)
-        })
+        // In the viewer the code's copy sits in the viewer's bar, beside "Ver código" (W16N): one copy on screen.
+        if zoom == nil {
+            actions.append(.init(id: "source", symbol: "doc.on.doc", title: "Copiar Mermaid") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(source, forType: .string)
+                ToastHUD.shared.show(title: "Mermaid copiado", symbolName: "doc.on.clipboard", accent: accent)
+            })
+        }
         return [views, actions]
     }
 
@@ -256,11 +259,9 @@ public struct MiniBoxDiagramView: View {
             arrow("chevron.right", "Próximo", isDisabled: index == order.count - 1) { _ = walk(1) }
             Spacer(minLength: 0)
             if let onAsk {
-                Button { onAsk("Explique “\(label)” deste diagrama, em poucas frases.") } label: {
-                    Label("Explicar este ponto", systemImage: "bubble.left.and.text.bubble.right")
-                        .padding(.horizontal, chrome.space(12)).frame(height: chrome.controlHeight(30))
-                        .background(accent.opacity(0.2), in: Capsule()).contentShape(Capsule())
-                }.buttonStyle(.plain).font(chrome.font(.callout).weight(.medium))
+                // Words only, on the drawn push button: no round pill with an icon and words (§6).
+                Button("Explicar este ponto") { onAsk("Explique “\(label)” deste diagrama, em poucas frases.") }
+                    .buttonStyle(.miniBoxSecondary)
             }
         }
         .foregroundStyle(.white.opacity(0.88))

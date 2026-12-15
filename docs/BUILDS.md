@@ -29,6 +29,10 @@ Formato de cada entrada: `### O que mudou` com itens `- `, e `### Como testar` c
 - Teatro: enquanto o "Precisa de você" tem decisões sem resposta, o canto de baixo mostra só "Arquivar". O "OK, li" volta quando as decisões forem respondidas. Return só vale OK quando o botão aparece.
 - Teatro: "OK, li" agora passa ao próximo item, como o Arquivar, mas sem arquivar: o item fica no Radar, marcado como lido. No último item da lista o Teatro fica nele e mostra "OK · marcado como lido".
 - Teatro: ⌘Z depois do OK desfaz: o item volta a não lido (se estava assim) e volta ao palco. ⌘Z depois do Arquivar continua trazendo o item de volta.
+- Chat, visualizador em tela cheia: todo visual (imagem, gráfico, diagrama, página, SVG) tem na barra de cima o botão "Perguntar sobre isto". Ele manda uma pergunta sobre aquele visual para a mesma conversa, fecha o visualizador e deixa o cursor no campo do Chat, pronto para você escrever mais. Antes, num diagrama aberto em tela cheia, perguntar não funcionava.
+- No diagrama em tela cheia, "Explicar este ponto" (ao percorrer os passos) também pergunta na conversa, como já fazia dentro do Chat. Ele agora é um botão só com palavras.
+- Diagrama em tela cheia: botão "Ver código" ao lado de "Copiar o código". Ele troca o desenho pelo texto do diagrama, em letra de código, que dá para selecionar. Clique de novo para voltar ao desenho. Passar para outro visual com ← → volta sempre ao desenho.
+- Página e SVG em tela cheia: o zoom mostrado é sempre o zoom da página. Pinça, ⌘+, ⌘−, ⌘0 e os botões − % + mexem no mesmo número, em qualquer ordem. Antes os dois podiam se afastar: depois de uma pinça até 149,5%, o ⌘+ ia para 199% em vez de 150%.
 
 ### Como testar
 
@@ -38,6 +42,10 @@ Formato de cada entrada: `### O que mudou` com itens `- `, e `### Como testar` c
 4. Abra um relatório sem decisões que não seja o último da lista e clique "OK, li" (ou Return): o Teatro passa ao próximo item. Volte com ↑: o relatório está lá, lido.
 5. Logo depois de um OK, aperte ⌘Z: o relatório volta ao palco e fica não lido de novo.
 6. Vá ao último item da lista e clique "OK, li": o Teatro fica nele e mostra "OK · marcado como lido".
+7. No Chat, peça "desenhe um fluxograma da minha manhã". Passe o mouse no diagrama e clique no botão de expandir. Na barra de cima, passe o mouse nos ícones novos e leia "Ver código" e "Perguntar sobre isto".
+8. Clique "Ver código": aparece o texto do diagrama. Selecione uma linha com o mouse e copie. Clique de novo: o desenho volta.
+9. Clique "Perguntar sobre isto": o visualizador fecha, a pergunta aparece na conversa, a resposta chega e o cursor já está no campo do Chat.
+10. Peça "monte um SVG de um mapa simples" e abra em tela cheia. Faça pinça para aumentar um pouco, aperte ⌘+, faça pinça para diminuir, aperte ⌘−, clique no + da barra. Depois de cada passo, o número da barra bate com o tamanho que você vê. ⌘0 volta a 100%.
 
 ## Build 502 · 15/12/2026 12:27
 
