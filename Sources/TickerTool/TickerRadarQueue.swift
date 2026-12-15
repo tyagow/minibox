@@ -58,11 +58,15 @@ extension TickerHUDController {
                     title: group.title + " · " + day.formatted(.dateTime.day().month().locale(Locale(identifier: "pt_BR"))), items: group.items)
             }
         }
-        let requests = visible.filter(\.requestedByUser)
-        var sections = groups(by: layout.listGrouping, storyController.rows(visible.filter { !$0.requestedByUser }))
+        // The same section rule as Foco (`TickerRadarSection`).
+        let isRequest: (TickerItem) -> Bool = { [self] item in
+            TickerRadarSection.of(item, placement: listPlacement(item)) == .requests
+        }
+        let requests = visible.filter(isRequest)
+        var sections = groups(by: layout.listGrouping, storyController.rows(visible.filter { !isRequest($0) }))
         if !requests.isEmpty {
             let index = sections.prefix { layout.listGrouping == .need && $0.id == "0" }.count
-            sections.insert(.init(id: "requests", title: "Pedidos por você", items: requests), at: index)
+            sections.insert(.init(id: "requests", title: TickerRadarSection.requests.title, items: requests), at: index)
         }
         return (sections, cut, daily)
     }

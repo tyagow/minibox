@@ -362,19 +362,30 @@ struct TickerRadarRow: View {
                 }
             }
             if current.isPinned { Image(systemName: "pin.fill").accessibilityLabel("Fixada") }
-            Text((hidesSource ? "" : item.source + " · ") + TickerRelativeAge.format(item.updatedAt))
-            if isUnread {
-                Text("· nova").fontWeight(layout == .standard ? .medium : .semibold)
-                    .foregroundStyle(RadarGlass.orange)
-            }
-            if reader.isReading(item) { Text("· lendo…") }
-            else if current.interaction?.response != nil, controller.inlineSends[item.id] != .sent {
-                Text("· " + TickerAILayerEngine.statusLabel(for: current))
-            }
+            originLine(current, isUnread: isUnread)
         }
         .lineLimit(1)
         .font(metrics.font(layout == .front ? (tight ? 13 : 16) : layout == .standard ? 11 : 12))
         .foregroundStyle(layout == .standard ? palette.tertiaryText : RadarGlass.secondary)
+    }
+
+    /// The new state in words, in the metadata line and to VoiceOver (never a NOVO capsule).
+    static let newWord = "· nova"
+
+    /// "Codex · agora · nova · lendo…" as one run of text, so every "·" has the same space on both sides (W16Q).
+    private func originLine(_ current: TickerItem, isUnread: Bool) -> Text {
+        var line = Text(verbatim: (hidesSource ? "" : item.source + " · ") + TickerRelativeAge.format(item.updatedAt))
+        if isUnread {
+            let nova = Text(verbatim: " " + Self.newWord).fontWeight(layout == .standard ? .medium : .semibold)
+                .foregroundStyle(RadarGlass.orange)
+            line = Text("\(line)\(nova)")
+        }
+        if reader.isReading(item) {
+            line = Text("\(line)\(Text(verbatim: " · lendo…"))")
+        } else if current.interaction?.response != nil, controller.inlineSends[item.id] != .sent {
+            line = Text("\(line)\(Text(verbatim: " · " + TickerAILayerEngine.statusLabel(for: current)))")
+        }
+        return line
     }
 
     @ViewBuilder private func menu(_ current: TickerItem) -> some View {
@@ -531,10 +542,8 @@ extension TickerRadarRow {
                                                    .init(color: .clear, location: 0.84),
                                                    .init(color: RadarGlass.orange.opacity(0.12), location: 1)],
                                           startPoint: .top, endPoint: .bottom))
-            } else {
-                shape.fill(LinearGradient(colors: [.white.opacity(0.15), .clear],
-                                          startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.2)))
             }
+            // A Lista card is flat glass (Mock A): no lighter band at the top, which read as a bevel (W16Q).
         }
         .overlay(alignment: .leading) {
             if front {

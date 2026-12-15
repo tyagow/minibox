@@ -3,30 +3,57 @@ import SwiftUI
 
 /// Keep the feed's order within each priority. Only an explicit choice overrides the lead.
 struct TickerFocusOrder {
+    /// A row of small cards under the deck: one section the deck does not hold.
+    struct Shelf: Identifiable {
+        let section: TickerRadarSection
+        let items: [TickerItem]
+        var id: Int { section.rawValue }
+    }
+
     let items: [TickerItem]
-    let news: [TickerItem]
+    /// The section the deck holds: questions first, then what the user asked for, then reports.
+    let section: TickerRadarSection
+    /// The sections under the deck, in the Lista's order ("Pedidos por você", then "Vale saber").
+    let shelves: [Shelf]
     let index: Int
-    /// True when the deck holds questions; false when it holds only reports.
-    let decides: Bool
+
+    /// Every item on a shelf, in shelf order.
+    var news: [TickerItem] { shelves.flatMap(\.items) }
+    /// True when the deck holds questions.
+    var decides: Bool { section == .needsYou }
 
     /// `beingRead`: a report the private AI has not judged yet waits off the Foco. Shown at once, it vanished a
     /// second later whenever the reading called it noise (Tiago, 2026-12-15: "card aparecendo rápido e some").
+    /// Sections follow `TickerRadarSection`, the Lista's own rule, so an item has one section name in both modes.
     init(_ visible: [TickerItem], selection: UUID?, placement: (TickerItem) -> TickerPlacement,
          beingRead: (TickerItem) -> Bool = { _ in false }) {
         let visible = visible.filter { $0.hasPendingInteraction || !beingRead($0) }
-        let decisions = visible.filter { placement($0) == .needsYou }
-        let reports = visible.filter { placement($0) == .goodToKnow }
-        news = decisions.isEmpty ? [] : reports
-        decides = !decisions.isEmpty
-        items = decisions.isEmpty ? reports : decisions.sorted {
-            if $0.hasPendingInteraction != $1.hasPendingInteraction { return $0.hasPendingInteraction }
-            return $0.priority.sortRank < $1.priority.sortRank
+        let bySection = Dictionary(grouping: visible) { (item: TickerItem) -> TickerRadarSection in
+            TickerRadarSection.of(item, placement: placement(item))
         }
+        let deck: TickerRadarSection
+        if bySection[.needsYou] != nil { deck = .needsYou } else if bySection[.requests] != nil { deck = .requests } else { deck = .goodToKnow }
+        section = deck
+        var below: [Shelf] = []
+        for shelf in [TickerRadarSection.requests, .goodToKnow] where shelf.rawValue > deck.rawValue {
+            if let cards = bySection[shelf] { below.append(Shelf(section: shelf, items: cards)) }
+        }
+        shelves = below
+        let front: [TickerItem] = bySection[deck] ?? []
+        items = deck == .needsYou ? Self.ranked(front) : front
         index = items.firstIndex { $0.id == selection } ?? 0
     }
 
+    /// Questions with buttons first, then by priority.
+    private static func ranked(_ decisions: [TickerItem]) -> [TickerItem] {
+        decisions.sorted { (a: TickerItem, b: TickerItem) -> Bool in
+            if a.hasPendingInteraction != b.hasPendingInteraction { return a.hasPendingInteraction }
+            return a.priority.sortRank < b.priority.sortRank
+        }
+    }
+
     /// The deck's own section name, on the line of the lens segment (Mock D).
-    var title: String { decides ? "Precisa de você" : "Vale saber" }
+    var title: String { section.title }
 
     func item(at offset: Int) -> TickerItem? {
         guard !items.isEmpty else { return nil }
@@ -71,9 +98,8 @@ struct TickerFocusDeck: View {
                                        value: order.item(at: 0)?.id)
                         Spacer(minLength: 0)
                     }
-                    if !news.isEmpty {
-                        title("Vale saber")
-                        chips(news, width: width)
+                    ForEach(order.shelves) { shelf in
+                        shelfView(shelf, width: width, spacing: compact ? 8 : 16)
                     }
                 }
                 .frame(width: width, alignment: .leading)
@@ -82,6 +108,8 @@ struct TickerFocusDeck: View {
                 .padding(.horizontal, margin)
             }
             .scrollBounceBehavior(.basedOnSize)
+            // Text never ends on a hard cut above the composer (W16Q).
+            .tickerRadarEdgeFade()
         }
         .foregroundStyle(.white)
         .focusable().focusEffectDisabled().focused($navigating)
@@ -244,6 +272,14 @@ struct TickerFocusDeck: View {
                 }
             }
             .padding(-40)
+        }
+    }
+
+    /// One section under the deck, named as in the Lista ("Pedidos por você", "Vale saber").
+    private func shelfView(_ shelf: TickerFocusOrder.Shelf, width: CGFloat, spacing: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: spacing) {
+            title(shelf.section.title)
+            chips(shelf.items, width: width)
         }
     }
 

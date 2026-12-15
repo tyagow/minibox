@@ -849,6 +849,7 @@ private struct TickerSurfaceContent: View {
             .padding(.horizontal, metrics.space(compact ? 7 : lines ? 12 : 24))
             .padding(.vertical, metrics.space(lines ? 6 : 14))
         }
+        .tickerRadarEdgeFade()
         .radarPane(compact)
         .padding(.leading, compact ? (floating ? 4 : 9) : 0)
         .padding(.trailing, compact && floating ? 6 : 0)
