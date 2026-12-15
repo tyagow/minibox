@@ -26,7 +26,7 @@ Todos os testes usaram 3 textos inventados (`samples.json`): um status de deploy
 | Z-Image-Turbo 6B 4-bit (mflux 0.24), 1024×576, 9 passos | este Mac | 113 / 136 / 241 s | visual bom | "SQite"; "/" coberta no 38/40; passo 5 errado |
 | Z-Image, ilustração sem texto 1440×832 | este Mac | 329 s, pico 9,1 GB | limpa | — |
 | Híbrido: ilustração + card SwiftUI | este Mac | imagem em fila + card instantâneo | números 100% certos | rodapé encosta na borda (ajuste de layout) |
-| FastMetal-5B (vídeo 720p) | este Mac | PENDENTE | | |
+| FastMetal-5B, vídeo 5 s 832×448, melhor de 3 sementes + texto SwiftUI por cima | este Mac | 108 / 191 / 273 s; pico 7,0 GiB | juiz local 9/10 (semente 7); Seedance pago 7/10 | refino 2× piorou o anel (7/10); qualidade varia por semente |
 
 Os tempos do Z-Image incluem carregar o modelo a cada imagem, com a máquina sobrecarregada. Publicações dão 50–88 s num M4 Pro com o modelo já carregado (ver anexo de modelos locais). Pico de RAM medido: 7,6–9,1 GB.
 
@@ -56,7 +56,7 @@ Os tempos do Z-Image incluem carregar o modelo a cada imagem, com a máquina sob
 | Vídeo Seedance 1.0 Pro Fast | ~5 | ~47 s | descrição |
 | Vídeo Higgsfield Wan 3.0 480p | 18,75 | ~3 min | descrição |
 | Vídeo Veo 3.1 Lite 720p | 30 | ~76 s | descrição |
-| Vídeo local FastMetal-5B | 0 | PENDENTE | nada |
+| Vídeo local FastMetal-5B | 0 | ~2–4,5 min por clipe | nada |
 
 Fontes, datas e notas de privacidade de cada linha: [anexo de preços](2026-12-14-visual-generation-cloud-pricing.md).
 
@@ -77,6 +77,6 @@ Fontes, datas e notas de privacidade de cada linha: [anexo de preços](2026-12-1
 
 ## Próximos passos
 
-1. Testar FastMetal-5B neste Mac (download autorizado pelo Tiago em 14/12) e preencher as linhas PENDENTE.
+1. Feito em 14/12: FastMetal-5B testado (tabela acima). Modo Imagem detalhado em `2026-12-14-visual-studio-spec.md`, protótipo em `2026-12-14-visual-studio-prototype.html`.
 2. Testar FLUX.2 klein 4B (4,6 GB) e FastMetal-14B (27 GB sem `ema/`) no M5 Max, que tem mais RAM e disco.
 3. Se aprovado: protótipo de `visual.cards` dentro do Veto, com checagem de números.

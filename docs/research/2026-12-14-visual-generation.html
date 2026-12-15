@@ -72,7 +72,7 @@
       <span class="tag t-warn">EXPERIMENTAL · FLAG</span>
       <div class="n" id="video-headline">US$ 1,25–2,50</div>
       <h3>Vídeo curto (5 s) por card</h3>
-      <p class="sub" id="video-sub">Nuvem: 100 clipes por US$ 1,25 (480p) a US$ 2,50 (720p) no Replicate Wan 2.2. Local: FastMetal-5B em teste.</p>
+      <p class="sub" id="video-sub">Nuvem: 100 clipes por US$ 1,25 (480p) a US$ 2,50 (720p) no Replicate Wan 2.2. Local: FastMetal-5B testado, US$ 0, 108–273 s por clipe de 5 s, nota 9/10 no melhor (seção abaixo).</p>
     </div>
   </div>
 
@@ -89,9 +89,22 @@
     <tr class="win"><td><b>Higgsfield · GPT Image 2.6 high, 2K</b><br><span class="small">card de status com texto exato</span></td><td>Nuvem (MCP Higgsfield)</td><td class="num">~20 s</td><td>Todos os textos e números certos</td><td>Nenhum visto</td><td><span class="tag t-good">10/10 · 2 créditos</span></td></tr>
     <tr class="win"><td><b>Higgsfield · GPT Image 2.6 GIF animado</b></td><td>Nuvem (MCP Higgsfield)</td><td class="num">~20 s</td><td>5 de 5 rótulos certos</td><td>Pedi 24 quadros, vieram 16; 768×432</td><td><span class="tag t-good">9/10 · 1,25 crédito</span></td></tr>
     <tr><td><b>Higgsfield · Seedance 2.5, 1080p, 5 s, com som</b></td><td>Nuvem (MCP Higgsfield)</td><td class="num">~34 s</td><td>Visual de cinema</td><td>Errou o sentido: o anel inteiro ficou vermelho (parece falha total, eram 2 de 40)</td><td><span class="tag t-warn">7/10 · 80 créditos</span></td></tr>
-    <tr id="video-row"><td><b>Vídeo local (FastMetal-5B, 720p, 3 passos)</b></td><td>FastVideo MLX, este Mac</td><td class="num">em teste</td><td>—</td><td>—</td><td>—</td></tr>
+    <tr id="video-row" class="win"><td><b>Vídeo local · FastMetal-5B, 5 s, 832×448, 3 passos</b><br><span class="small">melhor de 3 sementes + texto nativo por cima</span></td><td>FastVideo MLX, este Mac</td><td class="num">108–273 s</td><td>Foguete, anel e radar certos; sem texto no vídeo</td><td>Varia por semente (8, 9, 8); o refino 2× piorou o anel (7)</td><td><span class="tag t-good">9/10 · US$ 0</span></td></tr>
   </table>
   <p class="small">Tempos de imagem incluem carregar o modelo a cada imagem e foram medidos com a carga do Mac entre 100 e 140 e 21 GB de swap em uso. Com o modelo já carregado, publicações dão 50–88 s num M4 Pro. Pico de RAM medido: 7,6–9,1 GB.</p>
+  <h3 style="margin-top:28px">Vídeo local: o que funcionou</h3>
+  <p>Pedido reforçado ("só uma ponta vermelha fina, 5% do anel"), 3 sementes, juiz local (Qwen4 com visão olhando 4 quadros contra uma lista do que o card diz). O texto vem do card, desenhado em SwiftUI por cima, nunca do modelo de vídeo.</p>
+  <table>
+    <tr><th>Versão</th><th>Tempo (M4 Pro)</th><th>Nota do juiz</th><th>Arquivo</th></tr>
+    <tr><td>Pedido antigo</td><td class="num">273 s</td><td class="num">8</td><td><a href="assets/2026-12-14-visual-gen/local_fastmetal_5b.mp4">local_fastmetal_5b.mp4</a></td></tr>
+    <tr class="win"><td>Pedido reforçado, semente 7</td><td class="num">191 s</td><td class="num">9</td><td><a href="assets/2026-12-14-visual-gen/local_fastmetal_s7.mp4">local_fastmetal_s7.mp4</a></td></tr>
+    <tr><td>Pedido reforçado, semente 42</td><td class="num">108 s</td><td class="num">8</td><td><a href="assets/2026-12-14-visual-gen/local_fastmetal_s42.mp4">local_fastmetal_s42.mp4</a></td></tr>
+    <tr><td>Semente 7 + refino 2×</td><td class="num">126 s</td><td class="num">7 (anel 0/10)</td><td>descartado</td></tr>
+    <tr><td>Seedance 2.5 pago (Higgsfield)</td><td class="num">34 s</td><td class="num">7</td><td><a href="assets/2026-12-14-visual-gen/hf_seedance_1080p.mp4">hf_seedance_1080p.mp4</a></td></tr>
+  </table>
+  <p>Final com texto nativo: <a href="assets/2026-12-14-visual-gen/local_fastmetal_s7_plus_native.mp4">local_fastmetal_s7_plus_native.mp4</a> (1664×896). Pico de memória 7,0 GiB. Estratégia para o app: atrás de <code>visual.video</code>, gerar 3 sementes em fila, o juiz escolhe a melhor, o texto entra por cima.</p>
+  <p>Próxima ideia de modo "Imagem" (temas, tipos, injeção na prompt, métricas): <a href="2026-12-14-visual-studio-spec.md">especificação</a> e <a href="2026-12-14-visual-studio-prototype.html">protótipo clicável</a>.</p>
+
 
   <h2>2. Veja os resultados</h2>
   <h3 style="margin-top:8px">Cards animados (roteiro da IA local + SwiftUI)</h3>
@@ -159,7 +172,7 @@
     <tr><td>Vídeo nuvem: Seedance 1.0 Pro Fast (BytePlus)</td><td class="num">~US$ 5</td><td class="num">~47 s</td><td>Descrição; fica na Malásia se cair no filtro</td><td>—</td></tr>
     <tr><td>Vídeo nuvem: Higgsfield Wan 3.0 480p</td><td class="num">US$ 18,75</td><td class="num">~3 min</td><td>Descrição</td><td>—</td></tr>
     <tr><td>Vídeo nuvem: Google Veo 3.1 Lite 720p</td><td class="num">US$ 30</td><td class="num">~76 s</td><td>Descrição</td><td>—</td></tr>
-    <tr id="video-cost-row"><td>Vídeo local FastMetal-5B</td><td class="num">US$ 0</td><td class="num">em teste</td><td>Nada</td><td>Não use texto no vídeo</td></tr>
+    <tr id="video-cost-row"><td>Vídeo local FastMetal-5B</td><td class="num">US$ 0</td><td class="num">~2–4,5 min por clipe (3 sementes ≈ 10 min)</td><td>Nada</td><td>Não use texto no vídeo</td></tr>
   </table>
   <p class="small">Preços públicos lidos em 14/12/2026 (fontes na seção 6). Não incluem retentativas. Higgsfield: créditos do site não pagam a API; API é pré-paga com mínimo de US$ 5. Os testes usaram o MCP do Higgsfield (créditos do seu plano); a conversão usa o plano Plus, US$ 29 por 1.000 créditos ≈ US$ 0,029 por crédito, e cai para ≈ US$ 0,02 no plano Ultra.</p>
 
