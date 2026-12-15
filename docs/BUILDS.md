@@ -19,6 +19,25 @@ Formato de cada entrada: `### O que mudou` com itens `- `, e `### Como testar` c
 
 ### Como testar
 
+## Build 526 · 15/12/2026 14:56
+
+### O que mudou
+
+- Quando você responde um cartão, a faixa "Enviando…" ficou discreta: "Desfazer" virou um botão só de texto, sem o vermelho forte, e o tempo restante aparece como uma linha fina que se enche. As linhas finas que apareciam nas duas pontas da faixa sumiram. Vale para a Lista, o Foco e o Teatro.
+- Na Lista e no Foco, a lista agora some suavemente na borda de baixo, logo acima do campo de escrever, em vez de cortar uma linha de texto no meio. Depois que você rola, a borda de cima também some suavemente.
+- Os cartões de pergunta da Lista perderam a faixa mais clara no topo; o vidro agora é uniforme, como no modelo.
+- Um relatório que você pediu aparece em "Pedidos por você" tanto na Lista quanto no Foco. No Foco, sem nenhuma pergunta esperando, os pedidos vêm na frente; com perguntas, eles ficam numa fileira própria embaixo, antes de "Vale saber".
+- Uma pergunta que espera sua resposta fica sempre em "Precisa de você", mesmo quando foi você que pediu o trabalho.
+- A linha "agora · nova" tem o mesmo espaço dos dois lados de cada ponto.
+
+### Como testar
+
+1. Abra o Radar na Lista e clique em "Publicar" (ou outra resposta) de uma pergunta. Confira que aparece "Enviando “…”…", o tempo "envia em 4 s", uma linha fina que se enche e "Desfazer" só em texto, sem pontas riscadas. Clique em "Desfazer" (ou aperte Esc) e confira que nada foi enviado.
+2. Repita no Foco, no cartão da frente, e no Teatro, com o botão de enviar das decisões.
+3. Deixe a janela pequena (por volta de 1024×700) com texto grande. Na Lista, confira que a última linha visível some suavemente acima do campo de escrever. Role para baixo e confira que o topo também some suavemente; volte ao topo e confira que o título da primeira seção aparece inteiro.
+4. Olhe um cartão de pergunta da Lista de perto: o fundo deve ser uniforme, sem faixa clara no topo.
+5. Peça a um agente um relatório no Radar (pedido seu). Confira que ele aparece em "Pedidos por você" na Lista e também no Foco.
+
 ## Build 520 · 15/12/2026 14:13
 
 ### O que mudou
