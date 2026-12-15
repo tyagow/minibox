@@ -78,7 +78,8 @@ extension SettingsContext {
         return path.count <= 48 ? path : "…/" + folder.pathComponents.suffix(2).joined(separator: "/")
     }
 
-    private func pickFolder(_ prompt: String) -> URL? {
+    func pickFolder(_ prompt: String) -> URL? {
+        if let pickFolderOverride { return pickFolderOverride(prompt) }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false

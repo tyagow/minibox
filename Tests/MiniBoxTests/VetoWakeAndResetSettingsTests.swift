@@ -100,6 +100,95 @@ struct VetoWakeAndResetSettingsTests {
         try installer.uninstallHarness(for: .claude)
     }
 
+    private func commands(_ settings: JSON, _ event: String) -> [String] {
+        ((settings["hooks"] as? JSON)?[event] as? [JSON] ?? []).flatMap { $0["hooks"] as? [JSON] ?? [] }
+            .compactMap { $0["command"] as? String }
+    }
+
+    @Test("One folder gets the hooks in its own settings.local.json; the global settings stay untouched")
+    func folderHooksStayInTheFolder() throws {
+        let desk = SettingsDesk()
+        try requireTemporary(desk)
+        let project = desk.home.appendingPathComponent("projetos/demo")
+        try FileManager.default.createDirectory(at: project.appendingPathComponent(".claude"), withIntermediateDirectories: true)
+        let local = project.appendingPathComponent(".claude/settings.local.json")
+        try JSONSerialization.data(withJSONObject: ["permissions": ["allow": ["Bash(ls)"]]]).write(to: local)
+        let global = desk.home.appendingPathComponent(".claude/settings.json")
+        var prompts: [String] = []
+        desk.context.pickFolderOverride = { prompts.append($0); return project }
+        desk.context.agents.refresh()
+
+        let empty = try desk.entry("agents-wake-folders")
+        #expect(empty.state.kind == .off)
+        #expect(empty.state.text.contains(".claude/settings.local.json"))
+        try desk.press("Escolher pasta…", in: "agents-wake-folders")
+        let agents = desk.context.agents
+        #expect(prompts == ["Acordar nesta pasta"])
+        #expect(agents.failure == nil, "\(agents.failure ?? "")")
+        #expect(agents.wakeFolders.map(\.path) == [project.path])
+        #expect(!agents.wakeHooksOn, "the global switch stays off")
+        #expect(!FileManager.default.fileExists(atPath: global.path))
+        let merged = try json(local)
+        #expect((merged["permissions"] as? JSON)?["allow"] as? [String] == ["Bash(ls)"])
+        #expect(commands(merged, "Stop").contains { $0.contains("/.minibox/bin/minibox-hook") })
+        #expect(commands(merged, "SessionStart").count == 1)
+        let hook = desk.home.appendingPathComponent(".minibox/bin/minibox-hook")
+        #expect(FileManager.default.isExecutableFile(atPath: hook.path))
+        #expect(desk.saved(AgentConnections.wakeFoldersKey) as? [String] == [project.path])
+        let row = try desk.entry("wake-folder-" + project.path)
+        #expect(row.state.kind == .good)
+
+        // Choosing the same folder again writes nothing and adds no second row.
+        let bytes = try Data(contentsOf: local)
+        try desk.press("Escolher pasta…", in: "agents-wake-folders")
+        #expect(try Data(contentsOf: local) == bytes)
+        #expect(agents.wakeFolders.count == 1)
+
+        try desk.press("Remover", in: "wake-folder-" + project.path)
+        #expect(agents.wakeFolders.isEmpty)
+        let restored = try json(local)
+        #expect(restored["hooks"] == nil)
+        #expect((restored["permissions"] as? JSON)?["allow"] as? [String] == ["Bash(ls)"])
+        #expect(!FileManager.default.fileExists(atPath: hook.path), "nothing runs the scripts any more")
+        #expect(!desk.navigation.entries.contains { $0.id == "wake-folder-" + project.path })
+    }
+
+    @Test("Turning the global switch off keeps the scripts a chosen folder still runs")
+    func globalOffKeepsFolderScripts() throws {
+        let desk = SettingsDesk()
+        try requireTemporary(desk)
+        let project = desk.home.appendingPathComponent("projetos/outro")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let agents = desk.context.agents
+        agents.addWakeFolder(project)
+        agents.setWakeHooks(true)
+        #expect(agents.wakeHooksOn)
+        agents.setWakeHooks(false)
+        #expect(agents.failure == nil, "\(agents.failure ?? "")")
+        #expect(!agents.wakeHooksOn)
+        let hook = desk.home.appendingPathComponent(".minibox/bin/minibox-hook")
+        #expect(FileManager.default.isExecutableFile(atPath: hook.path))
+        #expect(agents.wakeFoldersOn == [project.path])
+
+        // A hook removed by hand shows up as a problem with a way back.
+        let local = project.appendingPathComponent(".claude/settings.local.json")
+        try Data("{}".utf8).write(to: local)
+        agents.refresh()
+        #expect(try desk.entry("wake-folder-" + project.path).state.kind == .problem)
+        try desk.press("Religar", in: "wake-folder-" + project.path)
+        #expect(agents.wakeFoldersOn == [project.path])
+    }
+
+    @Test("Codex refuses per-folder hooks instead of writing a file it never reads")
+    func codexHasNoFolderHooks() throws {
+        let desk = SettingsDesk()
+        try requireTemporary(desk)
+        let installer = MiniBoxAgentSkillInstaller(homeDirectory: desk.home, serverPort: 4789, resourceDirectory: SettingsDesk.scripts)
+        #expect(throws: (any Error).self) { try installer.installHooks(for: .codex, folder: desk.home) }
+        #expect(!installer.hasHooks(for: .codex, folder: desk.home))
+        #expect(!FileManager.default.fileExists(atPath: desk.home.appendingPathComponent(".claude/settings.local.json").path))
+    }
+
     @Test("A session with a key or a bound thread gets a reset icon that asks before it resets")
     func resetAsksFirst() throws {
         let desk = SettingsDesk()
