@@ -5,6 +5,8 @@ import WebKit
 
 public enum MiniBoxVisualMockKind: String, Codable, Equatable, Hashable, Sendable {
     case html, svg, imageBase64 = "image_base64", imageFile = "image_file"
+
+    public var isImage: Bool { self == .imageBase64 || self == .imageFile }
 }
 
 // Encode the wire format in snake_case. Also accept Swift property names from local callers.
@@ -282,6 +284,13 @@ public struct MiniBoxVisualMockReviewView: View {
     private let mock: MiniBoxVisualMock
     let isStageMode: Bool
     private let onToggleTheater: (() -> Void)?
+    /// Shows the "Expandir" button and opens the large viewer on a double click.
+    private let allowsViewer: Bool
+    /// Set only inside the large viewer (`MiniBoxVisualViewer`): free zoom and pan instead of Ajustar / 100%.
+    private let zoom: MiniBoxVisualZoomModel?
+    private let onCloseViewer: (() -> Void)?
+    private var isViewer: Bool { zoom != nil }
+    @State private var hostWindow = MiniBoxHostWindowBox()
     @Binding private var selectedVariantID: String
     @Binding private var pins: [MiniBoxVisualPin]
     @State private var commenting = true
@@ -310,12 +319,28 @@ public struct MiniBoxVisualMockReviewView: View {
     private nonisolated static let categories = ["Layout", "Texto", "Fluxo", "Visual"]
 
     public init(mock: MiniBoxVisualMock, selectedVariantID: Binding<String>, pins: Binding<[MiniBoxVisualPin]>,
-                isStageMode: Bool = false, onToggleTheater: (() -> Void)? = nil) {
+                isStageMode: Bool = false, onToggleTheater: (() -> Void)? = nil, allowsViewer: Bool = true) {
         self.mock = mock
         self._selectedVariantID = selectedVariantID
         self._pins = pins
         self.isStageMode = isStageMode
         self.onToggleTheater = onToggleTheater
+        self.allowsViewer = allowsViewer
+        self.zoom = nil
+        self.onCloseViewer = nil
+    }
+
+    /// The large viewer: the same option, pins and tools, with zoom from 25% to 800% and a close button.
+    public init(viewerMock mock: MiniBoxVisualMock, selectedVariantID: Binding<String>, pins: Binding<[MiniBoxVisualPin]>,
+                zoom: MiniBoxVisualZoomModel, onClose: @escaping () -> Void) {
+        self.mock = mock
+        self._selectedVariantID = selectedVariantID
+        self._pins = pins
+        self.isStageMode = true
+        self.onToggleTheater = nil
+        self.allowsViewer = false
+        self.zoom = zoom
+        self.onCloseViewer = onClose
     }
 
     init(mock: MiniBoxVisualMock, selectedVariantID: Binding<String>, pins: Binding<[MiniBoxVisualPin]>,
@@ -364,10 +389,16 @@ public struct MiniBoxVisualMockReviewView: View {
     private var motion: Animation? { reduceMotion ? nil : MiniBoxTheme.Motion.settle }
     private var viewport: CGSize { CGSize(width: mock.viewportWidth, height: mock.viewportHeight) }
 
+    /// The canvas height of a card: the visual at the card's full width, in its own proportions, so it never sits as a
+    /// small thumbnail in a wide card. Very tall visuals stop at a height that leaves the decision in view.
+    nonisolated static func inlineCanvasHeight(width: CGFloat, viewport: CGSize, glassCard: Bool) -> CGFloat {
+        guard viewport.width > 0, width > 0 else { return glassCard ? 220 : 300 }
+        let proportional = (width - 24) * viewport.height / viewport.width + 24
+        return glassCard ? min(560, max(220, proportional)) : min(620, max(300, proportional))
+    }
+
     public var body: some View {
-        let height = isGlass && !isStageMode
-            ? min(360, max(220, containerWidth * 0.39))
-            : min(580, max(380, viewport.height * 0.85))
+        let height = Self.inlineCanvasHeight(width: containerWidth, viewport: viewport, glassCard: isGlass && !isStageMode)
         let showsSideRail = rail && containerWidth >= 660
         VStack(spacing: 0) {
             toolbar
@@ -376,16 +407,24 @@ public struct MiniBoxVisualMockReviewView: View {
                 VStack(spacing: 0) {
                     subtitle
                     GeometryReader { proxy in
-                        workspace(available: proxy.size)
+                        if let zoom {
+                            zoomWorkspace(available: proxy.size, zoom: zoom)
+                        } else {
+                            workspace(available: proxy.size)
+                        }
                     }
                     .background(canvasColor)
+                    .overlay(alignment: .topTrailing) {
+                        if allowsViewer && !isViewer { expandButton.padding(MiniBoxTheme.Space.s2) }
+                    }
                 }
                 if showsSideRail {
                     Divider()
                     commentRail.frame(width: 264)
                 }
             }
-            .frame(minHeight: isStageMode ? 240 : height, idealHeight: height)
+            .frame(minHeight: isViewer ? 240 : isStageMode ? 240 : height, idealHeight: isViewer ? nil : height,
+                   maxHeight: isViewer ? .infinity : nil)
             if !showsSideRail && !comments.isEmpty {
                 Divider()
                 commentList.fixedSize(horizontal: false, vertical: true)
@@ -395,6 +434,7 @@ public struct MiniBoxVisualMockReviewView: View {
             if w > 0, w != containerWidth { containerWidth = w }
         }
         .background(panel)
+        .background(MiniBoxHostWindowReader(box: hostWindow))
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(neutral.borderColor).allowsHitTesting(false) }
         .environment(\.colorScheme, .dark)
@@ -470,7 +510,7 @@ public struct MiniBoxVisualMockReviewView: View {
 
     private var controls: some View {
         HStack(spacing: 6) {
-            if canCompare {
+            if canCompare && !isViewer {
                 let active = comparison != nil
                 Button {
                     editing = nil
@@ -494,15 +534,22 @@ public struct MiniBoxVisualMockReviewView: View {
                 }
                 .background(canvasColor, in: Capsule())
             }
-            HStack(spacing: 0) {
-                tool("Ajustar", "arrow.down.right.and.arrow.up.left", active: fit) { fit = true }
-                Button("100%") { fit = false }
-                    .padding(.horizontal, 7).frame(minHeight: scale.controlHeight(30))
-                    .foregroundStyle(fit ? neutral.foregroundColor : selectedInk)
-                    .background(fit ? Color.clear : selection, in: Capsule())
-                    .accessibilityAddTraits(fit ? [] : .isSelected)
+            if let zoom {
+                zoomControls(zoom)
+            } else {
+                HStack(spacing: 0) {
+                    tool("Ajustar", "arrow.down.right.and.arrow.up.left", active: fit) { fit = true }
+                    Button("100%") { fit = false }
+                        .padding(.horizontal, 7).frame(minHeight: scale.controlHeight(30))
+                        .foregroundStyle(fit ? neutral.foregroundColor : selectedInk)
+                        .background(fit ? Color.clear : selection, in: Capsule())
+                        .accessibilityAddTraits(fit ? [] : .isSelected)
+                }
+                .background(canvasColor, in: Capsule())
             }
-            .background(canvasColor, in: Capsule())
+            if let onCloseViewer {
+                tool("Fechar", "xmark", shortcut: "Esc", action: onCloseViewer)
+            }
             if let onToggleTheater {
                 tool("Alternar tela cheia", "arrow.up.left.and.arrow.down.right", action: onToggleTheater)
             }
@@ -510,16 +557,102 @@ public struct MiniBoxVisualMockReviewView: View {
         .font(scale.font(11.5, weight: .semibold)).fixedSize()
     }
 
-    private func tool(_ title: String, _ symbol: String, active: Bool = false,
+    private func tool(_ title: String, _ symbol: String, active: Bool = false, shortcut: String? = nil,
                       action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(scale.font(13, weight: .medium))
                 .frame(width: scale.controlHeight(34), height: scale.controlHeight(30))
                 .foregroundStyle(active ? selectedInk : neutral.foregroundColor)
                 .background(active ? selection : Color.clear, in: Capsule())
+                .miniBoxFocusRing(cornerRadius: scale.controlHeight(15))
                 .contentShape(Capsule())
         }
-        .miniBoxIconLabel(name: title, side: .bottom).accessibilityAddTraits(active ? .isSelected : [])
+        .miniBoxIconLabel(name: title, shortcut: shortcut, side: .bottom).accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    // MARK: - Large viewer
+
+    /// − 100% + and Ajustar: the percent opens 100%, Ajustar fits the screen again.
+    private func zoomControls(_ zoom: MiniBoxVisualZoomModel) -> some View {
+        let motion = self.motion
+        return HStack(spacing: 0) {
+            tool("Diminuir", "minus.magnifyingglass", shortcut: "⌘−") { withAnimation(motion) { zoom.zoomOut() } }
+                .disabled(!zoom.canZoomOut)
+            Button { withAnimation(motion) { zoom.set(1) } } label: {
+                Text(zoom.percentLabel).monospacedDigit()
+                    .frame(minWidth: scale.controlHeight(52), minHeight: scale.controlHeight(30))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .miniBoxIconLabel(name: "Tamanho real (100%)", shortcut: "duplo clique", side: .bottom)
+            .accessibilityLabel("Zoom \(zoom.percentLabel)")
+            tool("Aumentar", "plus.magnifyingglass", shortcut: "⌘+") { withAnimation(motion) { zoom.zoomIn() } }
+                .disabled(!zoom.canZoomIn)
+            tool("Ajustar à tela", "arrow.down.right.and.arrow.up.left", active: zoom.isFit, shortcut: "⌘0") {
+                withAnimation(motion) { zoom.fit() }
+            }
+        }
+        .background(canvasColor, in: Capsule())
+    }
+
+    /// On the visual, at its top right corner: opens the large viewer on the screen this window is on.
+    private var expandButton: some View {
+        Button(action: openViewer) {
+            Image(systemName: "arrow.up.backward.and.arrow.down.forward").font(scale.iconFont(13, weight: .semibold))
+                .frame(width: scale.controlHeight(30), height: scale.controlHeight(30))
+                .foregroundStyle(neutral.foregroundColor)
+                .background(panel.opacity(0.92), in: Circle())
+                .overlay { Circle().strokeBorder(neutral.borderColor) }
+                .miniBoxFocusRing(cornerRadius: scale.controlHeight(15))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .miniBoxIconLabel(name: "Expandir", shortcut: "duplo clique", side: .bottom)
+        .accessibilityLabel("Expandir o visual em tela cheia")
+    }
+
+    private func openViewer() {
+        guard allowsViewer, !isViewer else { return }
+        editing = nil
+        MiniBoxVisualViewer.shared.present(mock: mock, selectedVariantID: $selectedVariantID, pins: $pins,
+                                           scale: scale, from: hostWindow.window)
+    }
+
+    /// The viewer's canvas: the option at the model's scale, centered and moved by its pan, clipped to the screen.
+    private func zoomWorkspace(available: CGSize, zoom: MiniBoxVisualZoomModel) -> some View {
+        let effective = zoom.effectiveScale
+        let size = CGSize(width: viewport.width * effective, height: viewport.height * effective)
+        let origin = MiniBoxVisualZoomMath.origin(content: viewport, scale: effective, pan: zoom.pan, container: available)
+        return ZStack(alignment: .topLeading) {
+            Color.clear
+            frame(selected, size: size, zoom: effective)
+                .offset(x: origin.x, y: origin.y)
+        }
+        .frame(width: available.width, height: available.height, alignment: .topLeading)
+        .clipped()
+        .contentShape(Rectangle())
+        .coordinateSpace(.named(Self.workspaceSpace))
+        .simultaneousGesture(DragGesture(minimumDistance: 4)
+            .onChanged { zoom.dragChanged($0.translation) }
+            .onEnded { _ in zoom.dragEnded() })
+        .onTapGesture(count: 2, coordinateSpace: .local) { location in
+            guard !(mock.allowPins && commenting) else { return }
+            withAnimation(motion) { zoom.toggleActualSize(anchor: location) }
+        }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { zoom.workspaceFrame = $0 }
+        .onChange(of: available, initial: true) { _, newSize in zoom.layout(container: newSize, content: viewport) }
+    }
+
+    static let workspaceSpace = "minibox.visual.workspace"
+
+    /// A double click on the visual: opens the viewer from a card, toggles 100% / fit inside the viewer.
+    /// `location` is in the viewer's workspace coordinates.
+    private func doubleClick(at location: CGPoint) {
+        if let zoom {
+            withAnimation(motion) { zoom.toggleActualSize(anchor: location) }
+        } else {
+            openViewer()
+        }
     }
 
     @ViewBuilder private var subtitle: some View {
@@ -647,12 +780,21 @@ public struct MiniBoxVisualMockReviewView: View {
         }
         return ZStack(alignment: .topLeading) {
             if mock.allowPins && commenting {
-                Color.clear.contentShape(Rectangle()).onTapGesture { location in
-                    if let pin = MiniBoxVisualPinGeometry.makePin(
-                        number: (pins.map(\.number).max() ?? 0) + 1, variantID: variantID, location: location,
-                        renderedRect: CGRect(origin: .zero, size: size), viewport: viewport
-                    ) { edit(pin) }
-                }
+                // A double click opens the viewer (or toggles 100% inside it); a single click fixes a pin.
+                let space: CoordinateSpace = isViewer ? .named(Self.workspaceSpace) : .local
+                Color.clear.contentShape(Rectangle()).gesture(
+                    SpatialTapGesture(count: 2, coordinateSpace: space).onEnded { doubleClick(at: $0.location) }
+                        .exclusively(before: SpatialTapGesture().onEnded { value in
+                            guard zoom?.suppressesTap != true else { return }
+                            if let pin = MiniBoxVisualPinGeometry.makePin(
+                                number: (pins.map(\.number).max() ?? 0) + 1, variantID: variantID, location: value.location,
+                                renderedRect: CGRect(origin: .zero, size: size), viewport: viewport
+                            ) { edit(pin) }
+                        })
+                )
+            } else if allowsViewer && !isViewer, mock.variants.first(where: { $0.id == variantID })?.kind.isImage == true {
+                // In Rolar a web page keeps its clicks; an image has none, so a double click still opens the viewer.
+                Color.clear.contentShape(Rectangle()).onTapGesture(count: 2) { openViewer() }
             }
             let positions = Self.resolvedPinCenters(markers, in: size)
             ForEach(markers) { pin in
