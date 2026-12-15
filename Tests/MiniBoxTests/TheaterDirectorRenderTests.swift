@@ -162,7 +162,8 @@ struct TheaterDirectorRenderTests {
             let scene = Self.themed(stage, step: step, desktop: Color(red: 1, green: 0, blue: 1))
             shown.append(try Self.magenta(in: try await Self.render(scene, size: NSSize(width: 1000, height: 700))))
         }
-        #expect(shown[0] > shown[1] + 0.01 && shown[1] > shown[2], "Vidro, Fosco, Sólido: \(shown)")
+        // The pane is nearly opaque so text keeps 4.5:1 over a white desktop: Vidro shows about twice Fosco's desktop.
+        #expect(shown[0] > shown[1] * 1.5 && shown[1] > shown[2], "Vidro, Fosco, Sólido: \(shown)")
         #expect(shown[2] < 0.01, "Sólido still shows the desktop: \(shown)")
     }
 

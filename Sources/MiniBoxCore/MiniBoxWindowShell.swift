@@ -22,8 +22,10 @@ public extension MiniBoxTheme {
         public static let metric = GlassShell.send
 
         // The window pane over a blur: three navy stops, top to bottom. The numbers feed the contrast tests of each style.
+        // The opacities come from rendered pixels over a white desktop at Vidro: below them orange and filtered text
+        // drop under 4.5:1 (RadarGlassTextContrastTests). The main window's Radar reads on this pane too.
         public static let paneStops: [(color: SRGB, opacity: Double)] = [
-            (SRGB(r: 0.165, g: 0.225, b: 0.418), 0.88), (SRGB(r: 0.153, g: 0.156, b: 0.32), 0.825), (SRGB(r: 0.086, g: 0.142, b: 0.235), 0.79),
+            (SRGB(r: 0.165, g: 0.225, b: 0.418), 0.96), (SRGB(r: 0.153, g: 0.156, b: 0.32), 0.92), (SRGB(r: 0.086, g: 0.142, b: 0.235), 0.90),
         ]
         public static let paneTop = paneStops[0].color.color.opacity(paneStops[0].opacity)
         public static let paneMiddle = paneStops[1].color.color.opacity(paneStops[1].opacity)

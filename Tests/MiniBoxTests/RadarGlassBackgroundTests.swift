@@ -38,7 +38,8 @@ struct RadarGlassBackgroundTests {
                           CGPoint(x: 0.3, y: 0.82), CGPoint(x: 0.7, y: 0.82)]
 
     /// Magenta behind navy glass: red and blue both above green. Opaque Obsidian, white ink and gray are neutral.
-    static func showsBackdrop(_ c: (r: Double, g: Double, b: Double)) -> Bool { c.r > c.g + 0.08 && c.b > c.g + 0.08 }
+    /// The pane lets about 8% of the desktop through at Vidro, the most that keeps 4.5:1 over white (RadarGlassTextContrastTests).
+    static func showsBackdrop(_ c: (r: Double, g: Double, b: Double)) -> Bool { c.r > c.g + 0.03 && c.b > c.g + 0.08 }
 
     private static func radar(place: TickerRadarPlace) throws -> (TickerHUDController, () -> Void) {
         let suite = "minibox.test.radar-glass.\(UUID())"
