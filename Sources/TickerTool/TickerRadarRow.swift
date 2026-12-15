@@ -364,7 +364,16 @@ struct TickerRadarRow: View {
                 }
             }
             if current.isPinned { Image(systemName: "pin.fill").accessibilityLabel("Fixada") }
-            originLine(current, isUnread: isUnread)
+            if showsOriginAlways {
+                // A narrow card drops whole parts of "quem · de onde · quando", never half a word (W16X).
+                let forms = TickerCardOrigin.originLine(for: current).variants
+                ViewThatFits(in: .horizontal) {
+                    ForEach(forms, id: \.self) { form in originLine(current, isUnread: isUnread, base: form).fixedSize() }
+                    originLine(current, isUnread: isUnread, base: forms.last ?? "")
+                }
+            } else {
+                originLine(current, isUnread: isUnread, base: (hidesSource ? "" : item.source + " · ") + TickerRelativeAge.format(item.updatedAt))
+            }
         }
         .lineLimit(1)
         .font(metrics.font(layout == .front ? (tight ? 13 : 16) : layout == .standard ? 11 : 12))
@@ -375,8 +384,9 @@ struct TickerRadarRow: View {
     static let newWord = "· nova"
 
     /// "Codex · agora · nova · lendo…" as one run of text, so every "·" has the same space on both sides (W16Q).
-    private func originLine(_ current: TickerItem, isUnread: Bool) -> Text {
-        var line = Text(verbatim: (hidesSource ? "" : item.source + " · ") + TickerRelativeAge.format(item.updatedAt))
+    /// `base` is the Foco's "quem · de onde · quando" (W16X) or a Lista row's short "Codex · há 4m".
+    private func originLine(_ current: TickerItem, isUnread: Bool, base: String) -> Text {
+        var line = Text(verbatim: base)
         if isUnread {
             let nova = Text(verbatim: " " + Self.newWord).fontWeight(layout == .standard ? .medium : .semibold)
                 .foregroundStyle(RadarGlass.orange)
@@ -510,6 +520,8 @@ extension TickerRadarRow {
         let highlighted = isHovered || controller.state.selectedItemID == item.id
         return HStack(spacing: metrics.space(20)) {
             VStack(alignment: .leading, spacing: small ? 12 : front ? 18 : metrics.space(wing ? 14 : 4)) {
+                // W16X: who sent it, from where and when, before the headline, on every Foco card.
+                if front || wing { metadata.padding(.leading, metrics.space(small ? 4 : front ? 11 : 18)) }
                 glassHeadline()
                 summary
                 if front && !decision {
@@ -519,7 +531,7 @@ extension TickerRadarRow {
                 }
                 // A narrow Lista row keeps its text together and wraps the answers under it.
                 if !wide && !isList { answers }
-                metadata.padding(.top, metrics.space(small ? 2 : front ? 6 : 3))
+                if !front && !wing { metadata.padding(.top, metrics.space(3)) }
                 if !wide && isList { answers.padding(.leading, metrics.space(18)).padding(.top, metrics.space(6)) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -685,8 +697,11 @@ extension TickerRadarRow {
         }
     }
 
+    /// The Foco's cards always say where they came from (W16X); a Lista row follows the "Origem" detail.
+    private var showsOriginAlways: Bool { front || wing || layout == .chip }
+
     @ViewBuilder private var metadata: some View {
-        if details.contains(.origin) || !current.isRead {
+        if showsOriginAlways || details.contains(.origin) || !current.isRead {
             origin(reader.placement(item), current, isUnread: !current.isRead)
                 .padding(.leading, metrics.space(decision && !front ? 18 : 0))
         }

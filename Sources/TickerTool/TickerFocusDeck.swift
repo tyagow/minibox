@@ -145,14 +145,21 @@ struct TickerFocusDeck: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: spacing) {
                 if order.items.isEmpty {
-                    TickerRadarEmpty(title: TickerRadarChrome.emptyTitle(
-                        filtered: !controller.state.pinnedFilters.isEmpty || controller.browsing))
-                        .frame(maxHeight: .infinity)
+                    let filtered = !controller.state.pinnedFilters.isEmpty || controller.browsing
+                    if !filtered, controller.archiveHandoff == .allRead {
+                        TickerAllReadView().frame(maxHeight: .infinity)
+                            .transition(.opacity)
+                    } else {
+                        TickerRadarEmpty(title: TickerRadarChrome.emptyTitle(filtered: filtered))
+                            .frame(maxHeight: .infinity)
+                    }
                 } else {
                     if order.news.isEmpty { Spacer(minLength: 0) }
                     cards(order, width: width)
+                        .overlay(alignment: .top) { arrival(order) }
                         .animation(reduceMotion ? nil : MiniBoxTheme.Motion.settle,
                                    value: order.item(at: 0)?.id)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: controller.archiveHandoff)
                     Spacer(minLength: 0)
                 }
                 ForEach(order.shelves) { shelf in
@@ -266,6 +273,8 @@ struct TickerFocusDeck: View {
                 .rotationEffect(.degrees(Double(-side * 2)))
                 .offset(x: side * (width - wingWidth) / 2)
                 .zIndex(front ? 1 : 0)
+                // W16X: an archived card leaves upward and fades; the next one rises into place.
+                .transition(Self.cardTransition(reduceMotion: reduceMotion))
             }
         }
         .frame(width: width)
@@ -286,6 +295,26 @@ struct TickerFocusDeck: View {
             .padding(front ? .bottom : .top, front ? 24 : 22)
             .opacity(shown ? 1 : 0).allowsHitTesting(shown)
             .animation(reduceMotion ? nil : MiniBoxTheme.Motion.fade, value: shown)
+    }
+
+    /// The card that leaves after Arquivar lifts and fades; a card that arrives grows from slightly smaller.
+    /// With Reduce Motion both only fade.
+    static func cardTransition(reduceMotion: Bool) -> AnyTransition {
+        guard !reduceMotion else { return .opacity }
+        return .asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.94)),
+                           removal: .opacity.combined(with: .offset(y: -40)).combined(with: .scale(scale: 0.96)))
+    }
+
+    /// "Próximo · 2 de 5 · de Agente Exemplo" on the front card's top edge for a moment after Arquivar (W16X).
+    /// It sits over the card's rim, so nothing below it moves when it comes or goes.
+    @ViewBuilder private func arrival(_ order: TickerFocusOrder) -> some View {
+        if case .next(let id, _, _, _)? = controller.archiveHandoff, id == order.item(at: 0)?.id,
+           let label = controller.archiveHandoff?.label {
+            TickerArchiveArrivalLabel(text: label)
+                .offset(y: -metrics.controlHeight(30) / 2)
+                .transition(.opacity)
+                .zIndex(2)
+        }
     }
 
     /// How a side card fades under the glass front card, in the side card's own (unscaled) points:
