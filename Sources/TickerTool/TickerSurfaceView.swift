@@ -138,6 +138,9 @@ private struct TickerSurfaceContent: View {
             controller.handsFree.reconcileFaixaSlots(items: items, reader: controller.reader)
         }
         .background(TickerHostWindowBinder(box: host))
+        // ⌘⇧T opens Teatro from anywhere in this window; in the main window the glass bar shows the Teatro icon.
+        .tickerTheaterShortcut(controller)
+        .miniBoxPlaceTool(floating ? nil : controller.theaterPlaceTool)
         .background {
             // ⌘⇧A has one path per surface: the floating panel's performKeyEquivalent, Modo Livre's
             // reading handler, and the visible whisper button of the main window.
@@ -230,6 +233,7 @@ private struct TickerSurfaceContent: View {
                     controller.togglePresentationMode()
                 }
             }
+            TickerTheaterButton(controller: controller)
             MiniBoxBarButton(icon: "chevron.down", "Abrir o Radar") { controller.present(view) }
             if floating { MiniBoxBarButton(icon: "xmark", "Esconder o Radar") { controller.hideHUD() } }
         }
@@ -257,6 +261,7 @@ private struct TickerSurfaceContent: View {
             .font(metrics.font(14, weight: .semibold)).foregroundStyle(palette.primaryText)
             .accessibilityLabel(status)
             Spacer(minLength: 0)
+            TickerTheaterButton(controller: controller)
             MiniBoxBarButton(icon: controller.isMaximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                              controller.isMaximized ? "Restaurar tamanho" : "Maximizar janela", keycap: "⌘⇧F", action: controller.toggleMaximize)
             MiniBoxBarButton(icon: controller.presentationMode.mode.symbolName, controller.presentationMode.mode.toggleLabel) {
@@ -284,10 +289,7 @@ private struct TickerSurfaceContent: View {
                 openTickerItemInPiQuickChat(selected)
             }
             whisperButton(for: selected)
-            MiniBoxBarButton(icon: "rectangle.expand.vertical", "Expandir no Teatro", keycap: "⌘⇧T") {
-                TickerTheaterWindowController.shared.open(item: selected, controller: controller)
-            }
-            .keyboardShortcut("t", modifiers: [.command, .shift])
+            // Teatro lives in the top bar (the window header, or the main window's glass bar) and opens this card.
         }
     }
 

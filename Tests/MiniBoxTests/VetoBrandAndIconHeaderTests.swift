@@ -25,7 +25,7 @@ struct VetoBrandAndIconHeaderTests {
     @Test func headerIconsKeepSquareTargets() throws {
         let tools = HStack(spacing: 4) {
             MiniBoxBarButton(icon: "archivebox", "Arquivar card", keycap: "E") {}
-            MiniBoxBarButton(icon: "rectangle.expand.vertical", "Abrir no Teatro", keycap: "⌘⇧T") {}
+            MiniBoxBarButton(icon: MiniBoxTheaterEntry.symbol, MiniBoxTheaterEntry.title, keycap: MiniBoxTheaterEntry.keycap) {}
             MiniBoxBarButton(icon: "arrow.up.left.and.arrow.down.right", "Maximizar janela do Veto") {}
             MiniBoxBarButton(icon: "pip.fill", "Esconder a janela flutuante", isOn: true) {}
         }

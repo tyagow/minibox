@@ -16,6 +16,8 @@ struct MainWindowView<SettingsPage: View>: View {
     @ViewBuilder let settings: () -> SettingsPage
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The tools the place on screen puts in the glass bar (the Radar's Teatro), through `miniBoxPlaceTool(_:)`.
+    @State private var placeTools: [MiniBoxPlaceTool] = []
 
     init(navigation: MainNavigation, updater: MiniBoxUpdater, onSearch: @escaping () -> Void,
          onDiskHealth: (() -> Void)? = nil,
@@ -33,10 +35,13 @@ struct MainWindowView<SettingsPage: View>: View {
         let place = navigation.place
         return VStack(spacing: 0) {
             MainGlassBar(navigation: navigation, update: UpdateNotice(updater.state), onSearch: onSearch,
-                         onDiskHealth: onDiskHealth, onUpdate: updater.downloadAndInstallUpdate)
+                         onDiskHealth: onDiskHealth, onUpdate: updater.downloadAndInstallUpdate, placeTools: placeTools)
             ZStack {
                 page(place).id(place)
                     .transition(reduceMotion ? .opacity : .asymmetric(insertion: .offset(y: 8).combined(with: .opacity), removal: .opacity))
+            }
+            .onPreferenceChange(MiniBoxPlaceToolsKey.self) { tools in
+                MainActor.assumeIsolated { placeTools = tools }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
             // Every page inside paints nothing: one sheet of frosted glass from the bar to the bottom edge.
@@ -193,6 +198,8 @@ struct MainGlassBar: View {
     let onSearch: () -> Void
     let onDiskHealth: (() -> Void)?
     let onUpdate: () -> Void
+    /// The place's own tools, first in the right group (the Radar's Teatro).
+    var placeTools: [MiniBoxPlaceTool] = []
     @Namespace private var glide
 
     /// Room for the close, minimize and zoom buttons of the window.
@@ -204,6 +211,12 @@ struct MainGlassBar: View {
             pills
             Spacer(minLength: metrics.space(12))
             HStack(spacing: metrics.space(4)) {
+                ForEach(placeTools) { tool in
+                    GlassGhostButton(symbol: tool.symbol, name: tool.name, shortcut: tool.shortcut) { tool.action() }
+                        .background(MainGlassPalette.groupFill, in: Circle())
+                        .disabled(!tool.isEnabled).opacity(tool.isEnabled ? 1 : 0.45)
+                        .transition(.scale(scale: 0.9).combined(with: .opacity))
+                }
                 if let update {
                     GlassUpdatePill(update: update, action: onUpdate)
                         .transition(.scale(scale: 0.9).combined(with: .opacity))

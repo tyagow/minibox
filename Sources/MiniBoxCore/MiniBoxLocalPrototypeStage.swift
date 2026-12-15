@@ -271,12 +271,12 @@ public struct MiniBoxLocalPrototypeStageView: View {
             if iconsOnly {
                 MiniAppIconButton(symbolName: "safari", help: "Abrir no navegador", action: open)
                 if let onToggleTheater {
-                    MiniAppIconButton(symbolName: "arrow.up.left.and.arrow.down.right", help: "Teatro") { onToggleTheater() }
+                    MiniAppIconButton(symbolName: MiniBoxTheaterEntry.symbol, help: MiniBoxTheaterEntry.title) { onToggleTheater() }
                 }
             } else {
                 MiniAppActionButton("Abrir no navegador", symbolName: "safari", size: .compact, action: open)
                 if let onToggleTheater {
-                    MiniAppActionButton("Teatro", symbolName: "arrow.up.left.and.arrow.down.right", size: .compact) { onToggleTheater() }
+                    MiniAppActionButton(MiniBoxTheaterEntry.title, symbolName: MiniBoxTheaterEntry.symbol, size: .compact) { onToggleTheater() }
                 }
             }
         }

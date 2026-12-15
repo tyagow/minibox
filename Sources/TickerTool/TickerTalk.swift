@@ -229,7 +229,7 @@ extension TickerHUDController {
         guard let resolution = handsFree.handleVoiceCommand(text, for: item, requireExplicitIntent: true) else { return false }
         store.decisions.draft(for: item).inputText = ""
         if resolution.target == .theater {
-            TickerTheaterWindowController.shared.open(item: item, controller: self)
+            openTheater(item)
         } else if place == .floating && presentationMode.isFluid {
             fluid?.applyPerspective(for: item)
         }
