@@ -1095,13 +1095,14 @@ struct TickerTheaterDecisionDock: View {
 
     /// The send lives in the dock itself, next to the choices. Nothing waits in a hidden field.
     @ViewBuilder private var sendButton: some View {
-        if canSend {
+        // Shown once something is chosen: a dimmed send reads as broken.
+        if canSend, !chosen.isEmpty {
             let sending = sendState == .sending
-            DecisionOption(title: sending ? "Enviando…" : "Enviar a \(sender)", primary: !chosen.isEmpty,
-                           picked: false, dimmed: chosen.isEmpty) {
+            DecisionOption(title: sending ? "Enviando…" : "Enviar a \(sender)", primary: true,
+                           picked: false, dimmed: false, isSend: true) {
                 onSend(TheaterDecisionReply.text(decisions: decisions, chosen: chosen))
             }
-            .disabled(chosen.isEmpty || sending)
+            .disabled(sending)
             .accessibilityLabel("Enviar as escolhas a \(sender)")
         }
     }
@@ -1136,11 +1137,13 @@ private struct DecisionOption: View {
     let primary: Bool
     let picked: Bool
     let dimmed: Bool
+    /// The dock's send button. Choices are filled only once picked, so nothing looks chosen before a press.
+    var isSend = false
     let action: () -> Void
 
     var body: some View {
         let token = MiniBoxTheme.actionToken(for: .primaryMint)
-        let solid = picked || (primary && !dimmed)
+        let solid = picked || isSend
         Button(action: action) {
             HStack(spacing: metrics.space(6)) {
                 if picked { Image(systemName: "checkmark").font(.system(size: metrics.icon(13), weight: .bold)) }
@@ -1189,7 +1192,7 @@ enum TheaterDecisionReply {
 
     static func caption(count: Int, chosen: Int, canSend: Bool, sender: String) -> String {
         if !canSend { return "\(sender) não recebe respostas pelo Radar" }
-        if chosen == 0 { return "escolha e toque Enviar a \(sender)" }
+        if chosen == 0 { return "escolha uma opção; o botão Enviar aparece aqui" }
         return chosen == count ? "pronto para enviar a \(sender)" : "\(chosen) de \(count) escolhidas"
     }
 }
