@@ -294,7 +294,7 @@ struct TickerLayered2WayTests {
         let badBody = String(data: badResp.body, encoding: .utf8) ?? ""
         #expect(badBody.contains("Forbidden"))
 
-        // Omitting response_id when replying to a responded human turn MUST return 409 Conflict!
+        // An explicit follow-up requires the current response_id.
         let missingRespID = await handler.handleAsync(
             TickerHTTPRequest(
                 method: "POST",
@@ -302,7 +302,7 @@ struct TickerLayered2WayTests {
                 headers: ["Authorization": "Bearer \(owner.rawToken)"],
                 body: try JSONSerialization.data(withJSONObject: [
                     "message": "Missing response_id",
-                    "resolve": false
+                    "mode": "ask"
                 ])
             )
         )
