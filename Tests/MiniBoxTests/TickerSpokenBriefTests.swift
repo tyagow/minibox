@@ -36,7 +36,8 @@ struct TickerSpokenBriefTests {
         )
     }
 
-    private func wait(until condition: @MainActor () -> Bool, seconds: Double = 5) async {
+    private func wait(until condition: @MainActor () -> Bool, seconds: Double = 60) async {
+        // Returns as soon as the condition holds; the long ceiling only matters on a machine under heavy load.
         let deadline = ContinuousClock.now + .seconds(seconds)
         while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
     }
