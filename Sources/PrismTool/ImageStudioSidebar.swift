@@ -276,43 +276,56 @@ struct ImageStudioSlimLibrary: View {
         .accessibilityLabel("Biblioteca, \(library.items.count) imagens")
     }
 
-    /// The scrolling thumbnails. Its own builder, so Swift 6.1 type-checks `body` in time.
+    /// The scrolling thumbnails. Its own builder, so Swift 6.1 type-checks `body` in time. The rows and each
+    /// thumbnail are separate builders too: Swift 6.1 reported `ScrollView(.vertical)` as ambiguous when the whole
+    /// strip was one closure.
     private func thumbnailStrip(_ visible: [ImageStudioLibraryItem]) -> some View {
-        ScrollViewReader { reader in
-            ScrollView(.vertical) {
-                LazyVStack(spacing: 8) {
-                    ForEach(visible) { item in
-                        // A selection made in the floating library stays visible on the strip.
-                        LibraryThumb(item: item, library: library, isOpen: item.id == state.selectedVersion?.id,
-                                     isSelected: state.librarySelection.isMultiple && state.librarySelection.ids.contains(item.id),
-                                     compact: true,
-                                     onClick: { withAnimation(StudioDusk.spring(reduceMotion)) { state.open(item) } },
-                                     menu: {
-                                         Button("Abrir") { state.open(item) }
-                                         Button(item.favorite ? "Tirar das favoritas" : "Favoritar") { library.setFavorite(item.id, !item.favorite) }
-                                         Button("Mostrar no Finder") { NSWorkspace.shared.activateFileViewerSelecting([library.imageURL(item)]) }
-                                         Divider()
-                                         Button("Apagar", role: .destructive) { state.delete([item.id]) }
-                                     })
-                            .frame(width: 44, height: 44)
-                            .id(item.id)
-                    }
+        ScrollViewReader { (reader: ScrollViewProxy) in
+            ScrollView(.vertical) { thumbnailRows(visible) }
+                .scrollIndicators(.never)
+                // Both ends fade, so a thumbnail is never cut square at the edge.
+                .mask { thumbnailFadeMask }
+                .onChange(of: state.selectedVersionID) { _, id in
+                    guard let id, visible.contains(where: { $0.id == id }) else { return }
+                    withAnimation(StudioDusk.spring(reduceMotion)) { reader.scrollTo(id) }
                 }
-                .padding(.vertical, 6)
+        }
+    }
+
+    private func thumbnailRows(_ visible: [ImageStudioLibraryItem]) -> some View {
+        LazyVStack(spacing: 8) {
+            ForEach(visible) { (item: ImageStudioLibraryItem) in
+                stripThumb(item)
             }
-            .scrollIndicators(.never)
-            // Both ends fade, so a thumbnail is never cut square at the edge.
-            .mask {
-                VStack(spacing: 0) {
-                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 10)
-                    Color.black
-                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 18)
-                }
-            }
-            .onChange(of: state.selectedVersionID) { _, id in
-                guard let id, visible.contains(where: { $0.id == id }) else { return }
-                withAnimation(StudioDusk.spring(reduceMotion)) { reader.scrollTo(id) }
-            }
+        }
+        .padding(.vertical, 6)
+    }
+
+    private func stripThumb(_ item: ImageStudioLibraryItem) -> some View {
+        // A selection made in the floating library stays visible on the strip.
+        let isOpen = item.id == state.selectedVersion?.id
+        let isSelected = state.librarySelection.isMultiple && state.librarySelection.ids.contains(item.id)
+        return LibraryThumb(item: item, library: library, isOpen: isOpen, isSelected: isSelected, compact: true,
+                            onClick: { withAnimation(StudioDusk.spring(reduceMotion)) { state.open(item) } },
+                            menu: { stripThumbMenu(item) })
+            .frame(width: 44, height: 44)
+            .id(item.id)
+    }
+
+    @ViewBuilder
+    private func stripThumbMenu(_ item: ImageStudioLibraryItem) -> some View {
+        Button("Abrir") { state.open(item) }
+        Button(item.favorite ? "Tirar das favoritas" : "Favoritar") { library.setFavorite(item.id, !item.favorite) }
+        Button("Mostrar no Finder") { NSWorkspace.shared.activateFileViewerSelecting([library.imageURL(item)]) }
+        Divider()
+        Button("Apagar", role: .destructive) { state.delete([item.id]) }
+    }
+
+    private var thumbnailFadeMask: some View {
+        VStack(spacing: 0) {
+            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 10)
+            Color.black
+            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 18)
         }
     }
 
