@@ -247,6 +247,7 @@ public struct MiniBoxVisualCanvasView: View {
     @State private var stageHeight: CGFloat = 0
     @State private var selected: SpanRef?
     @State private var hovered: SpanRef?
+    @Environment(\.miniboxCanvasAnswer) private var answer
 
     public init(spec: VisualSceneSpec, document: IndexedSourceDocument, activeLens: VisualLensID, canUndoReframe: Bool,
                 isTheaterMode: Bool, accent: Color, onSelectLens: @escaping (VisualLensID) -> Void,
@@ -530,7 +531,8 @@ public struct MiniBoxVisualCanvasView: View {
         if !spec.suggestedLenses.isEmpty || canUndoReframe || showTheater {
             CanvasFlowLayout(spacing: metrics.space(6), lineSpacing: metrics.space(6)) {
                 ForEach(Array(spec.suggestedLenses.enumerated()), id: \.offset) { _, option in
-                    CanvasPillButton(title: option.label, symbol: Self.symbol(for: option.id),
+                    // Text only: a lens is a word, never a round pill with an icon and text.
+                    CanvasPillButton(title: option.id == .choice && answer == nil ? "Opções" : option.label, symbol: "",
                                      style: .lens(isOn: option.id == activeLens, accent: accent)) { onSelectLens(option.id) }
                 }
                 if canUndoReframe {
@@ -678,7 +680,11 @@ public struct MiniBoxVisualCanvasView: View {
 
     private func blockCard(_ kind: VisualBlockKind, width: CGFloat, title: String? = nil) -> some View {
         let pad = metrics.space(14)
-        let base = Self.title(for: kind)
+        var base = Self.title(for: kind)
+        if case .choiceCards = kind, answer == nil {
+            // A report only describes options: say so, so nothing reads as a decision waiting for a click.
+            base = ("Opções no relatório", "doc.text", "só leitura · não pede resposta")
+        }
         let head = (title: title ?? base.title, symbol: base.symbol, caption: base.caption)
         let inner = max(0, width - pad * 2)
         return VStack(alignment: .leading, spacing: metrics.space(12)) {
@@ -817,6 +823,11 @@ struct CanvasPillButton: View {
         }
     }
 
+    /// The control corner of the drawn buttons, not a round pill.
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
+    }
+
     var body: some View {
         let c = colors
         let height = metrics.controlHeight(28)
@@ -826,7 +837,7 @@ struct CanvasPillButton: View {
                     Circle().fill(Self.isNeutral(accent) ? MiniBoxTheme.Obsidian.ink : accent)
                         .frame(width: metrics.space(6), height: metrics.space(6))
                 }
-                Image(systemName: symbol).font(metrics.font(.caption).weight(.semibold))
+                if !symbol.isEmpty { Image(systemName: symbol).font(metrics.font(.caption).weight(.semibold)) }
                 if !iconOnly {
                     Text(title).font(metrics.font(.callout).weight(.semibold)).lineLimit(1)
                 }
@@ -837,9 +848,9 @@ struct CanvasPillButton: View {
             .foregroundStyle(c.fg)
             .padding(.horizontal, metrics.space(iconOnly ? 7 : 11))
             .frame(minWidth: height, maxWidth: fill ? .infinity : nil, minHeight: height)
-            .background(Capsule().fill(c.bg))
-            .overlay(Capsule().strokeBorder(c.border, lineWidth: c.width).opacity(c.width > 0 ? 1 : 0))
-            .contentShape(Capsule())
+            .background(shape.fill(c.bg))
+            .overlay(shape.strokeBorder(c.border, lineWidth: c.width).opacity(c.width > 0 ? 1 : 0))
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
         .miniBoxIconLabel(name: title, shortcut: hint)
