@@ -17,6 +17,12 @@ Formato de cada entrada: `### O que mudou` com itens `- `, e `### Como testar` c
 
 ### O que mudou
 
+### Como testar
+
+## Build 515 · 15/12/2026 13:47
+
+### O que mudou
+
 - Estúdio: os dois botões de comparar, ao lado das versões, agora têm desenhos diferentes. "Antes e depois" é um quadro só, com metade preenchida e uma divisória com uma bolinha no meio. "Lado a lado" são dois quadros separados, cada um com uma montanha pequena. Os nomes ao passar o mouse continuam os mesmos.
 - Estúdio: o modo de comparar que está na tela fica aceso, com fundo e borda violeta, e o outro fica apagado.
 - Estúdio: com "Lado a lado" ligado, um clique em "Antes e depois" agora troca de modo. Antes, o clique não mudava nada na tela.
