@@ -105,14 +105,19 @@ struct RadarW16RRenderTests {
          ("Apagar a tabela inventada", answer("precisa", "A cópia de teste já está no servidor inventado."))]
     }
 
-    static func make() async throws -> RadarW16RRig {
+    /// `posts` replaces the invented items below with the caller's own (W16Z); nil keeps the W16R set.
+    /// `answers` gives the private reading's JSON for a prompt before the W16R table does (W16Z).
+    static func make(posts: (@MainActor (TickerStore) throws -> Void)? = nil,
+                     answers: (@Sendable (String) -> String?)? = nil) async throws -> RadarW16RRig {
         _ = NSApplication.shared
         let suite = "minibox.test.w16r.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".json")
         let table = readings()
         let fallback = answer("saber", "Atualização inventada para o teste.")
-        let reader = TickerReader(defaults: defaults) { _, prompt in table.first { prompt.contains($0.0) }?.1 ?? fallback }
+        let reader = TickerReader(defaults: defaults) { _, prompt in
+            answers?(prompt) ?? table.first { prompt.contains($0.0) }?.1 ?? fallback
+        }
         let store = TickerStore(storageURL: url)
         let config = TickerConfigStore(defaults: defaults)
         config.isHUDVisible = false
@@ -121,6 +126,17 @@ struct RadarW16RRenderTests {
                                            place: .floating, defaults: defaults, reader: reader)
         let main = TickerHUDController(store: store, config: config, urgency: .init(defaults: defaults),
                                        place: .main, defaults: defaults, reader: reader)
+        if let posts { try posts(store) } else { postDefaults(store) }
+        for item in store.activeItems { _ = await reader.waitForReading(item, seconds: 30) }
+        let registry = MiniAppRegistry(defaults: defaults, registerSystemHotkeys: false)
+        for id in ["ticker", "prism", "snapshot"] { registry.register(Page(id)) }
+        let navigation = MainNavigation(registry: registry, defaults: defaults, questions: { store.pendingActionItems.count },
+                                        problems: { 0 })
+        navigation.open(.radar)
+        return RadarW16RRig(main: main, floating: floating, config: config, store: store, navigation: navigation, suite: suite, url: url)
+    }
+
+    private static func postDefaults(_ store: TickerStore) {
         for index in 1...11 {
             store.post(text: "Relatório inventado número \(index) chegou com dados de teste.", source: "Agente de teste \(index)",
                        category: "report")
@@ -133,13 +149,6 @@ struct RadarW16RRenderTests {
         store.post(text: "Publicar a versão inventada 2.4 agora?", fullContent: "212/212 testes. Reversão em 1 clique. 38 pessoas.",
                    source: "Claude de teste", priority: .urgent,
                    interaction: .init(actions: [.init(id: "pub", label: "Publicar", style: .primary), .init(id: "wait", label: "Esperar")]))
-        for item in store.activeItems { _ = await reader.waitForReading(item, seconds: 30) }
-        let registry = MiniAppRegistry(defaults: defaults, registerSystemHotkeys: false)
-        for id in ["ticker", "prism", "snapshot"] { registry.register(Page(id)) }
-        let navigation = MainNavigation(registry: registry, defaults: defaults, questions: { store.pendingActionItems.count },
-                                        problems: { 0 })
-        navigation.open(.radar)
-        return RadarW16RRig(main: main, floating: floating, config: config, store: store, navigation: navigation, suite: suite, url: url)
     }
 
     func scene(size: NSSize) -> some View {

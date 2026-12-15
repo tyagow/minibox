@@ -262,6 +262,12 @@ enum TickerArchiveHandoff: Equatable, Sendable {
         return .next(id: target.id, position: position, total: after.count, agent: agent)
     }
 
+    /// The item the label stands on; nil for "Tudo lido".
+    var arrivalID: UUID? {
+        if case .next(let id, _, _, _) = self { return id }
+        return nil
+    }
+
     /// Desfazer brought cards back: the hand-off no longer describes the deck, so it goes away at once.
     func afterRestore(_ restored: Set<UUID>) -> TickerArchiveHandoff? {
         restored.isEmpty ? self : nil
