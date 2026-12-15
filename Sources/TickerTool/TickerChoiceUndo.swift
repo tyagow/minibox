@@ -153,56 +153,117 @@ final class TickerChoiceUndo {
     }
 }
 
-/// "Enviando “Publicar”… Desfazer" in place of the buttons, with a bar that fills over the window. Esc is Desfazer.
+/// How the undo bar looks (W16Q): quieter than the answer it holds back. Pure values, pinned by tests.
+enum TickerUndoBarStyle {
+    /// Desfazer is a text button: no fill, no rim, no icon. A filled vermilion button outweighed the answer itself.
+    static let undoIsFilled = false
+    /// The bar has no rim: the old capsule rim drew stray vertical lines at both ends.
+    static let hasRim = false
+    /// The bar's own fill, white over the card's glass: enough to group the line, not enough to read as a button.
+    static let fillOpacity = 0.05
+    /// The progress is one line across the bar, at this height (1.0×).
+    static let progressHeight: CGFloat = 2
+    /// Desfazer's target height at 1.0× (§6.3: 28 pt or more).
+    static let undoTargetHeight: CGFloat = 30
+
+    /// "envia em 3 s", then "enviando" in the last instant.
+    static func countdown(_ remaining: TimeInterval) -> String {
+        let left = Int(remaining.rounded(.up))
+        return left > 0 ? "envia em \(left) s" : "enviando"
+    }
+}
+
+/// "Enviando “Publicar”…  envia em 3 s  Desfazer" in place of the buttons, with one thin line that fills over the
+/// window. Esc is Desfazer.
 struct TickerUndoChoiceBar: View {
     @Environment(\.miniboxScale) private var metrics
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let choice: TickerPendingChoice
     var large = false
     let onUndo: () -> Void
 
     var body: some View {
-        let height = metrics.controlHeight(large ? 38 : 32)
-        HStack(spacing: metrics.space(10)) {
-            Image(systemName: choice.switchedVariant ? "hand.point.up.left.fill" : "paperplane.fill")
-                .font(metrics.iconFont(12, weight: .semibold)).foregroundStyle(RadarGlass.amber)
-            VStack(alignment: .leading, spacing: metrics.space(4)) {
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(large ? 14 : 12), style: .continuous)
+        VStack(alignment: .leading, spacing: metrics.space(7)) {
+            HStack(spacing: metrics.space(10)) {
+                Image(systemName: choice.switchedVariant ? "hand.point.up.left.fill" : "paperplane.fill")
+                    .font(metrics.iconFont(12, weight: .semibold)).foregroundStyle(RadarGlass.amber)
+                    .accessibilityHidden(true)
                 Text(choice.headline).font(metrics.font(large ? 15 : 13, weight: .semibold))
                     .foregroundStyle(MiniBoxTheme.VetoGlass.primary).lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
-                TimelineView(.periodic(from: .now, by: reduceMotion ? 1 : 0.1)) { context in
-                    let left = Int(choice.remaining(at: context.date).rounded(.up))
-                    HStack(spacing: metrics.space(8)) {
-                        if !reduceMotion {
-                            Capsule().fill(Color.white.opacity(0.12)).frame(width: metrics.space(90), height: 3)
-                                .overlay(alignment: .leading) {
-                                    Capsule().fill(RadarGlass.amber)
-                                        .frame(width: metrics.space(90) * choice.progress(at: context.date), height: 3)
-                                }
-                        }
-                        Text(left > 0 ? "envia em \(left) s" : "enviando")
-                            .font(metrics.font(11.5, weight: .medium)).monospacedDigit()
-                            .foregroundStyle(MiniBoxTheme.VetoGlass.secondary)
-                    }
-                }
+                Spacer(minLength: metrics.space(8))
+                TickerUndoCountdown(choice: choice, large: large)
+                TickerUndoTextButton(large: large, action: onUndo)
             }
-            Spacer(minLength: metrics.space(8))
-            Button(action: onUndo) {
-                Label("Desfazer", systemImage: "arrow.uturn.backward")
-            }
-            .buttonStyle(.miniBoxPrimary)
-            // 30 pt at 1.0×: a large target, never the 24 pt push button.
-            .controlSize(.large)
-            .keyboardShortcut(.cancelAction)
-            .help("Desfazer: nada é enviado (Esc)")
-            .accessibilityHint("Cancela o envio. Atalho Esc.")
+            TickerUndoProgressLine(choice: choice)
         }
-        .padding(.horizontal, metrics.space(12)).padding(.vertical, metrics.space(6))
-        .frame(minHeight: height)
-        .background(RadarGlass.amber.opacity(0.10), in: Capsule())
-        .overlay(Capsule().strokeBorder(RadarGlass.amber.opacity(0.45), lineWidth: 0.75))
+        .padding(.leading, metrics.space(12)).padding(.trailing, metrics.space(4))
+        .padding(.top, metrics.space(4)).padding(.bottom, metrics.space(8))
+        .background(Color.white.opacity(TickerUndoBarStyle.fillOpacity), in: shape)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(choice.headline)
+    }
+}
+
+/// "envia em 3 s": ticks every second.
+private struct TickerUndoCountdown: View {
+    @Environment(\.miniboxScale) private var metrics
+    let choice: TickerPendingChoice
+    let large: Bool
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            Text(TickerUndoBarStyle.countdown(choice.remaining(at: context.date)))
+                .font(metrics.font(large ? 13 : 11.5, weight: .medium)).monospacedDigit()
+                .foregroundStyle(MiniBoxTheme.VetoGlass.secondary).lineLimit(1).fixedSize()
+        }
+    }
+}
+
+/// One thin line under the bar's words. It fills smoothly, or once a second under Reduce Motion.
+private struct TickerUndoProgressLine: View {
+    @Environment(\.miniboxScale) private var metrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let choice: TickerPendingChoice
+
+    var body: some View {
+        let height = TickerUndoBarStyle.progressHeight
+        TimelineView(.periodic(from: .now, by: reduceMotion ? 1 : 0.1)) { context in
+            Capsule().fill(Color.white.opacity(0.12))
+                .overlay(alignment: .leading) {
+                    Capsule().fill(RadarGlass.amber)
+                        .scaleEffect(x: choice.progress(at: context.date), y: 1, anchor: .leading)
+                }
+                .frame(maxWidth: .infinity).frame(height: height)
+        }
+        .padding(.trailing, metrics.space(8))
+        .accessibilityHidden(true)
+    }
+}
+
+/// Desfazer as a quiet text button: pearl words, a faint fill only on hover or press, a 30 pt target.
+private struct TickerUndoTextButton: View {
+    @Environment(\.miniboxScale) private var metrics
+    @State private var hovering = false
+    let large: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text("Desfazer").font(metrics.font(large ? 15 : 13, weight: .semibold))
+                .foregroundStyle(MiniBoxTheme.VetoGlass.secondary).lineLimit(1).fixedSize()
+                .padding(.horizontal, metrics.space(10))
+                .frame(minHeight: metrics.controlHeight(TickerUndoBarStyle.undoTargetHeight))
+                .background(Color.white.opacity(hovering ? 0.10 : 0),
+                            in: RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous))
+                .miniBoxFocusRing(cornerRadius: metrics.corner(8), outset: 0)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .keyboardShortcut(.cancelAction)
+        .help("Desfazer: nada é enviado (Esc)")
+        .accessibilityHint("Cancela o envio. Atalho Esc.")
     }
 }
 

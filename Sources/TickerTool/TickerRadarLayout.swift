@@ -195,6 +195,28 @@ struct TickerRadarGroup: Identifiable, Equatable {
     }
 }
 
+/// The one rule that puts an item in a Radar section, in Lista and Foco alike (W16Q). A question waiting for the user
+/// needs them, also when they asked for the work; anything else they asked for is a request; the rest follows the
+/// private AI's placement. Before, the same requested report sat under "Pedidos por você" in Lista and "Vale saber" in Foco.
+enum TickerRadarSection: Int, Sendable, CaseIterable {
+    case needsYou, requests, goodToKnow, filtered
+
+    static func of(_ item: TickerItem, placement: TickerPlacement) -> Self {
+        if placement == .needsYou { return .needsYou }
+        if item.requestedByUser { return .requests }
+        return placement == .filtered ? .filtered : .goodToKnow
+    }
+
+    var title: String {
+        switch self {
+        case .needsYou: "Precisa de você"
+        case .requests: "Pedidos por você"
+        case .goodToKnow: "Vale saber"
+        case .filtered: "Filtradas"
+        }
+    }
+}
+
 /// The last minutes as one lane per AI.
 struct TickerRecap: Equatable {
     let start: Date
