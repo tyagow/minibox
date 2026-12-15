@@ -73,7 +73,7 @@ struct ChatSearchPanel: View {
 
     private var field: some View {
         let field = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
-        return HStack(spacing: metrics.space(7)) {
+        return HStack(spacing: metrics.space(8)) {
             Image(systemName: "magnifyingglass").foregroundStyle(prismAccent)
             TextField("Buscar nas conversas", text: $model.query).textFieldStyle(.plain)
                 .foregroundStyle(MiniBoxTheme.Obsidian.ink).focused($isFocused)
@@ -90,7 +90,7 @@ struct ChatSearchPanel: View {
         .font(metrics.font(.callout))
         .padding(.leading, metrics.space(10)).padding(.trailing, metrics.space(2))
         .frame(height: metrics.controlHeight(32))
-        .background(Color.white.opacity(0.07), in: field)
+        .background(MiniBoxTheme.Obsidian.pressed, in: field)
         .overlay(field.strokeBorder(prismAccent.opacity(0.55)))
     }
 
@@ -203,7 +203,7 @@ struct ChatSearchPanel: View {
                 Button("Buscar em todos os tipos") { model.filter = .all }.buttonStyle(ChatActionButton())
             }
         }
-        .padding(.bottom, metrics.space(model.filter == .all ? 0 : 14))
+        .padding(.bottom, metrics.space(model.filter == .all ? 0 : 16))
     }
 
     private func message(_ symbol: String, _ title: String, _ detail: String) -> some View {
@@ -213,7 +213,7 @@ struct ChatSearchPanel: View {
             Text(detail).font(metrics.font(.callout)).foregroundStyle(MiniBoxTheme.Obsidian.muted)
         }
         .multilineTextAlignment(.center)
-        .frame(maxWidth: .infinity).padding(.vertical, metrics.space(22)).padding(.horizontal, metrics.space(16))
+        .frame(maxWidth: .infinity).padding(.vertical, metrics.space(24)).padding(.horizontal, metrics.space(16))
     }
 
     private var footer: some View {

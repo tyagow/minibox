@@ -104,7 +104,7 @@ extension ChatView {
     func chip(_ title: String, _ help: String, color: Color = .white, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).lineLimit(1).truncationMode(.middle).font(metrics.font(.caption).weight(.semibold)).foregroundStyle(color)
-                .padding(.horizontal, metrics.space(9)).frame(minHeight: metrics.controlHeight(26))
+                .padding(.horizontal, metrics.space(8)).frame(minHeight: metrics.controlHeight(26))
                 .background(color.opacity(0.14), in: Capsule()).contentShape(Capsule())
         }.buttonStyle(.plain).help(help)
     }
@@ -152,7 +152,8 @@ extension ChatView {
     /// Workspace, memory and instructions belong beside the conversation list.
     var conversationTools: some View {
         ChatGhostActionBar(groups: [composerActionGroups[1]], hovered: $window.hoveredTool, iconSize: 32)
-            .padding(6).background(MiniBoxTheme.GlassShell.card, in: Capsule())
+            .padding(metrics.space(4)).background(MiniBoxTheme.GlassShell.card, in: Capsule())
+            .overlay(Capsule().strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 0.75))
             .popover(isPresented: .init(get: { panel != nil && panel != .shortcuts }, set: { if !$0 { panel = nil } })) {
                 if let panel { panelContent(panel) }
             }
@@ -164,6 +165,9 @@ extension ChatView {
             .font(isGlassShell ? metrics.font(MiniBoxTheme.GlassShell.body) : metrics.font(.body))
             .foregroundStyle(MiniBoxTheme.Obsidian.ink)
             .lineLimit(1...6)
+            // The ideal width stays fixed, so a long draft grows the field down instead of flipping the whole
+            // composer into its two-row layout in the middle of a word.
+            .frame(minWidth: metrics.space(180), idealWidth: metrics.space(180), maxWidth: .infinity, alignment: .leading)
             .focused($isCommandFocused)
             .onSubmit { submitCommand() }
     }
@@ -171,8 +175,8 @@ extension ChatView {
     var commandBar: some View {
         let listening = voiceController.state.isListening
         let hasText = !session.commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let shape = RoundedRectangle(cornerRadius: isGlassShell ? metrics.controlHeight(MiniBoxTheme.GlassShell.composerRadius) + 2
-                                                                : metrics.corner(16), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: isGlassShell ? metrics.controlHeight(MiniBoxTheme.GlassShell.composerRadius)
+                                                                : metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous)
         let groups = composerActionGroups
 
         return VStack(alignment: .leading, spacing: metrics.space(8)) {
@@ -191,17 +195,17 @@ extension ChatView {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: metrics.space(10)) {
                             ChatGhostActionBar(groups: actions, hovered: $window.hoveredTool, iconSize: 30)
-                            commandField.frame(minWidth: 180)
+                            commandField
                             ChatGhostActionBar(groups: [groups[0]], hovered: $window.hoveredTool, iconSize: 30)
                             modelPill
                             composerTrailingControls(listening: listening, hasText: hasText)
                         }
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
+                        VStack(alignment: .leading, spacing: metrics.space(8)) {
+                            HStack(spacing: metrics.space(8)) {
                                 commandField
                                 composerTrailingControls(listening: listening, hasText: hasText)
                             }
-                            HStack {
+                            HStack(spacing: metrics.space(8)) {
                                 ScrollView(.horizontal) {
                                     ChatGhostActionBar(groups: actions + [groups[0]], hovered: $window.hoveredTool, iconSize: 28)
                                 }.fixedSize(horizontal: false, vertical: true)
@@ -244,8 +248,8 @@ extension ChatView {
                     }
                 }
             }
-            .padding(.horizontal, metrics.space(isGlassShell ? 18 : 14))
-            .padding(.top, metrics.space(isGlassShell ? 8 : 12)).padding(.bottom, metrics.space(isGlassShell ? 6 : 9))
+            .padding(.horizontal, metrics.space(isGlassShell ? 16 : 12))
+            .padding(.vertical, metrics.space(isGlassShell ? 8 : 12))
             .background(ChatStyle.elevated, in: shape)
             .overlay {
                 if listening {
@@ -269,11 +273,12 @@ extension ChatView {
                     )
                 }
             }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: session.chatMode)
+            .animation(reduceMotion ? nil : MiniBoxTheme.Motion.fade, value: session.chatMode)
+            .animation(reduceMotion ? nil : MiniBoxTheme.Motion.hover, value: isCommandFocused)
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 6)
-        .padding(.bottom, 14)
+        .padding(.horizontal, metrics.space(16))
+        .padding(.top, metrics.space(8))
+        .padding(.bottom, metrics.space(16))
     }
 
     func bindVoiceTranscriptHandler() {
@@ -322,34 +327,34 @@ extension ChatView {
                 Text("↑ ↓ ↵")
             }
             .font(metrics.font(10, weight: .medium, design: .monospaced)).foregroundStyle(.secondary)
-            .padding(metrics.space(11))
-            Divider()
+            .padding(metrics.space(12))
+            Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(height: 1)
             ScrollViewReader { reader in
                 ScrollView {
-                    VStack(spacing: 2) {
+                    VStack(spacing: metrics.space(2)) {
                         ForEach(matches.indices, id: \.self) { index in
                             let command = matches[index]
                             let selected = index == slashIndex
                             Button { selectSlash(command) } label: {
                                 HStack(spacing: metrics.space(10)) {
                                     Image(systemName: command.info.icon).frame(width: metrics.space(20))
-                                        .foregroundStyle(selected ? Color.white : Color.secondary)
+                                        .foregroundStyle(selected ? MiniBoxTheme.Obsidian.ink : MiniBoxTheme.Obsidian.muted)
                                     Text(command.id).font(metrics.font(12, weight: .semibold, design: .monospaced))
                                         .frame(width: metrics.text * 74, alignment: .leading)
-                                    Text(command.info.detail).font(metrics.font(12)).foregroundStyle(.white.opacity(0.72))
+                                    Text(command.info.detail).font(metrics.font(12)).foregroundStyle(MiniBoxTheme.Obsidian.muted)
                                         .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                                     Spacer(minLength: 0)
                                     if selected { Image(systemName: "return").imageScale(.small) }
                                 }
-                                .padding(.horizontal, metrics.space(10)).padding(.vertical, metrics.space(9))
-                                .background(selected ? prismAccent.opacity(0.28) : .clear,
-                                            in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control, style: .continuous))
+                                .padding(.horizontal, metrics.space(12)).padding(.vertical, metrics.space(8))
+                                .background(selected ? prismAccent.opacity(ChatStyle.Sidebar.selectedOpacity) : .clear,
+                                            in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous))
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain).id(index)
                             .onHover { if $0 { slashIndex = index } }
                         }
-                    }.padding(6)
+                    }.padding(metrics.space(4))
                 }
                 .frame(maxHeight: CGFloat(matches.count) * (metrics.space(18) + metrics.text * 15 + 2) + 12)
                 .onChange(of: slashIndex) { reader.scrollTo(slashIndex) }
@@ -358,12 +363,12 @@ extension ChatView {
         .frame(maxWidth: readingWidth)
         .background {
             MiniBoxGlassBackdrop(.popover, blurs: false)
-                .clipShape(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.panel, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous))
         }
-        .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.panel, style: .continuous)
-            .strokeBorder(MiniBoxTheme.VetoGlass.hairline))
+        .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous)
+            .strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 0.75))
         .shadow(color: .black.opacity(0.42), radius: 16, y: 6)
-        .padding(.horizontal, 14).padding(.vertical, 6)
+        .padding(.horizontal, metrics.space(16)).padding(.vertical, metrics.space(8))
     }
 
     /// The arrows, Return and Escape go to what is open now: the models, the search, the commands or the artifact.
