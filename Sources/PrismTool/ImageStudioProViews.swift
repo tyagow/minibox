@@ -158,7 +158,7 @@ struct ImageStudioToolPalette: View {
             ForEach(ImageStudioTool.allCases) { tool in
                 StudioToolButton(symbol: tool.symbol, name: "\(tool.title) · \(tool.hint)", shortcut: tool.key, tooltipSide: .trailing,
                                  isOn: state.pro.tool == tool) {
-                    withAnimation(StudioDusk.spring(reduceMotion)) { state.selectTool(tool) }
+                    withAnimation(StudioDusk.motion(reduceMotion)) { state.selectTool(tool) }
                 }
                 .overlay(alignment: .bottomTrailing) { keyBadge(tool.key) }
             }
@@ -282,7 +282,7 @@ struct ImageStudioInspector: View {
                 HStack(spacing: 2) {
                     ForEach(ImageStudioInspectorTab.allCases) { tab in
                         InspectorTabButton(tab: tab, isOn: state.pro.inspectorTab == tab) {
-                            withAnimation(StudioDusk.spring(reduceMotion)) { state.pro.inspectorTab = tab }
+                            withAnimation(StudioDusk.motion(reduceMotion)) { state.pro.inspectorTab = tab }
                         }
                     }
                 }

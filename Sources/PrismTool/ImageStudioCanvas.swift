@@ -144,8 +144,8 @@ struct ImageStudioHeroView: View {
             state.pro.pan = ChatImageStudioState.clampPan(state.pro.pan, frame: size, zoom: zoom)
         }
         .animation(reduceMotion ? .easeInOut(duration: 0.12) : .easeInOut(duration: 0.24), value: version.id)
-        .animation(StudioDusk.spring(reduceMotion), value: state.cropRect != nil)
-        .animation(StudioDusk.spring(reduceMotion), value: state.pro.isSideBySide)
+        .animation(StudioDusk.motion(reduceMotion), value: state.cropRect != nil)
+        .animation(StudioDusk.motion(reduceMotion), value: state.pro.isSideBySide)
     }
 
     /// A and B next to each other, each fitted in its half, with its name on top.
@@ -518,7 +518,7 @@ struct ImageStudioVersionStrip: View {
                             }
                             VersionChip(version: version, library: state.library, cache: cache, isSelected: version.id == state.selectedVersion?.id,
                                         isBefore: state.isComparingBeforeAfter && version.id == state.compareVersion?.id) {
-                                withAnimation(StudioDusk.spring(reduceMotion)) { state.select(version.id) }
+                                withAnimation(StudioDusk.motion(reduceMotion)) { state.select(version.id) }
                             }
                             .id(version.id)
                         }
@@ -535,12 +535,12 @@ struct ImageStudioVersionStrip: View {
                 }
                 .onChange(of: state.selectedVersionID, initial: true) { _, id in
                     guard let id else { return }
-                    withAnimation(StudioDusk.spring(reduceMotion)) { reader.scrollTo(id, anchor: .center) }
+                    withAnimation(StudioDusk.motion(reduceMotion)) { reader.scrollTo(id, anchor: .center) }
                 }
             }
             if state.canCompare {
                 Button {
-                    withAnimation(StudioDusk.spring(reduceMotion)) { state.isComparingBeforeAfter.toggle() }
+                    withAnimation(StudioDusk.motion(reduceMotion)) { state.isComparingBeforeAfter.toggle() }
                 } label: {
                     if compact {
                         Image(systemName: "rectangle.split.2x1")
@@ -551,7 +551,7 @@ struct ImageStudioVersionStrip: View {
                 .buttonStyle(StudioCapsuleButtonStyle(primary: state.isComparingBeforeAfter && !state.pro.isSideBySide, height: 32))
                 .miniBoxIconLabel(name: "Comparar com a versão anterior")
                 Button {
-                    withAnimation(StudioDusk.spring(reduceMotion)) {
+                    withAnimation(StudioDusk.motion(reduceMotion)) {
                         state.pro.isSideBySide.toggle()
                         if state.pro.isSideBySide { state.isComparingBeforeAfter = false }
                     }
@@ -606,7 +606,7 @@ private struct VersionChip: View {
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
         .animation(StudioDusk.spring(reduceMotion, response: 0.26), value: isHovering)
-        .animation(StudioDusk.spring(reduceMotion), value: isSelected)
+        .animation(StudioDusk.motion(reduceMotion), value: isSelected)
         .miniBoxTooltip(version.prompt ?? version.modelDisplayName)
         .accessibilityLabel(version.label)
         .accessibilityAddTraits(isSelected ? .isSelected : [])

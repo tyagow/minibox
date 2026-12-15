@@ -1238,9 +1238,9 @@ struct ChatImageStudioView: View {
         .background { if !glassShell { ImageStudioBackdrop() } }
         .preferredColorScheme(.dark)
         .animation(StudioDusk.spring(reduceMotion, response: 0.38), value: state.isSidebarCollapsed)
-        .animation(StudioDusk.spring(reduceMotion), value: state.isChatDrawerOpen)
+        .animation(StudioDusk.motion(reduceMotion), value: state.isChatDrawerOpen)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: state.isGenerating)
-        .animation(StudioDusk.spring(reduceMotion), value: state.selectedVersionID)
+        .animation(StudioDusk.motion(reduceMotion), value: state.selectedVersionID)
         .onAppear {
             state.refreshImageAccount()
             state.library?.loadIfNeeded()
@@ -1367,7 +1367,7 @@ struct ChatImageStudioView: View {
             } else if inspectorFloats {
                 let width = min(ImageStudioCanvasLayout.inspectorWidth, max(220, layout.heroArea.width - 24))
                 ImageStudioInspector(state: state, session: session, onConfigure: onConfigure) {
-                    withAnimation(StudioDusk.spring(reduceMotion)) { state.pro.isInspectorOpen = false }
+                    withAnimation(StudioDusk.motion(reduceMotion)) { state.pro.isInspectorOpen = false }
                 }
                 .frame(width: width, height: max(200, layout.heroArea.height - 12))
                 .offset(x: layout.heroArea.maxX - width - 6, y: layout.heroArea.minY + 6)
@@ -1395,9 +1395,9 @@ struct ChatImageStudioView: View {
         }
         .frame(width: canvas.width, height: canvas.height, alignment: .topLeading)
         .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted) { ImageStudioDrop.accept($0, state: state) }
-        .animation(StudioDusk.spring(reduceMotion), value: state.versions.count > 1)
-        .animation(StudioDusk.spring(reduceMotion), value: version == nil)
-        .animation(StudioDusk.spring(reduceMotion), value: state.pro.isInspectorOpen)
+        .animation(StudioDusk.motion(reduceMotion), value: state.versions.count > 1)
+        .animation(StudioDusk.motion(reduceMotion), value: version == nil)
+        .animation(StudioDusk.motion(reduceMotion), value: state.pro.isInspectorOpen)
         .onChange(of: state.cropRect == nil) { _, closed in
             if closed, state.pro.tool == .crop { state.pro.tool = .select }
         }
@@ -1433,7 +1433,7 @@ struct ChatImageStudioView: View {
             if state.cropRect == nil, state.selectedVersion != nil {
                 StudioToolButton(symbol: "sidebar.right", name: state.pro.isInspectorOpen ? "Esconder o painel" : "Mostrar o painel",
                                  tooltipSide: .bottom, isOn: state.pro.isInspectorOpen) {
-                    withAnimation(StudioDusk.spring(reduceMotion)) { state.pro.isInspectorOpen.toggle() }
+                    withAnimation(StudioDusk.motion(reduceMotion)) { state.pro.isInspectorOpen.toggle() }
                 }
             }
             if state.cropRect == nil {
@@ -1549,7 +1549,7 @@ struct ChatImageStudioView: View {
         let chips = HStack(spacing: 4) {
             ForEach(ImageStudioCropAspect.allCases) { aspect in
                 StudioChip(title: aspect.title, isOn: state.cropAspect == aspect, height: 30) {
-                    withAnimation(StudioDusk.spring(reduceMotion)) { state.setCropAspect(aspect) }
+                    withAnimation(StudioDusk.motion(reduceMotion)) { state.setCropAspect(aspect) }
                 }
             }
         }
@@ -1575,7 +1575,7 @@ struct ChatImageStudioView: View {
             // A narrow canvas keeps all seven aspects in view: Cancelar and Aplicar become round icons.
             if compact {
                 StudioToolButton(symbol: "xmark", name: "Cancelar", shortcut: "Esc", tooltipSide: .bottom) {
-                    withAnimation(StudioDusk.spring(reduceMotion)) { state.cancelCrop() }
+                    withAnimation(StudioDusk.motion(reduceMotion)) { state.cancelCrop() }
                 }
                 .keyboardShortcut(.cancelAction)
                 Button { applyCrop() } label: { Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)) }
@@ -1584,7 +1584,7 @@ struct ChatImageStudioView: View {
                     .disabled(state.isApplyingEdit)
                     .miniBoxIconLabel(name: "Aplicar", shortcut: "Enter", side: .bottom)
             } else {
-                Button("Cancelar") { withAnimation(StudioDusk.spring(reduceMotion)) { state.cancelCrop() } }
+                Button("Cancelar") { withAnimation(StudioDusk.motion(reduceMotion)) { state.cancelCrop() } }
                     .buttonStyle(StudioCapsuleButtonStyle(primary: false))
                     .keyboardShortcut(.cancelAction)
                 Button("Aplicar") { applyCrop() }
@@ -1605,7 +1605,7 @@ struct ChatImageStudioView: View {
     private func toolRail(height: CGFloat) -> some View {
         let rail = VStack(spacing: 6) {
             StudioToolButton(symbol: "crop", name: "Recortar", shortcut: "⌘K", isOn: state.cropRect != nil) {
-                withAnimation(StudioDusk.spring(reduceMotion)) { state.selectTool(state.cropRect == nil ? .crop : .select) }
+                withAnimation(StudioDusk.motion(reduceMotion)) { state.selectTool(state.cropRect == nil ? .crop : .select) }
             }
             .keyboardShortcut("k", modifiers: [.command])
             StudioToolButton(symbol: "rotate.right", name: "Girar 90°", shortcut: "⌘R") { run(.rotate(clockwise: true)) }
@@ -1621,7 +1621,7 @@ struct ChatImageStudioView: View {
             .popover(isPresented: popBinding(.resize), arrowEdge: .leading) { resizePopover }
             StudioToolButton(symbol: state.isMaskBrushActive ? "paintbrush.pointed.fill" : "paintbrush.pointed",
                              name: "Máscara: pinte a área que a IA muda", isOn: state.isMaskBrushActive, tint: StudioDusk.coral) {
-                withAnimation(StudioDusk.spring(reduceMotion)) {
+                withAnimation(StudioDusk.motion(reduceMotion)) {
                     state.cropRect = nil
                     state.selectTool(state.isMaskBrushActive ? .select : .brush)
                 }
@@ -1641,7 +1641,7 @@ struct ChatImageStudioView: View {
                 .disabled(state.library == nil)
             railDivider
             StudioToolButton(symbol: "trash", name: "Apagar", shortcut: "⌘⌫", tint: StudioDusk.danger) {
-                withAnimation(StudioDusk.spring(reduceMotion)) { state.deleteSelected() }
+                withAnimation(StudioDusk.motion(reduceMotion)) { state.deleteSelected() }
             }
             .keyboardShortcut(promptFocused || isRenaming ? nil : KeyboardShortcut(.delete, modifiers: [.command]))
         }
