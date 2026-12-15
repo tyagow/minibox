@@ -59,6 +59,28 @@ struct RadarTwinContractTests {
         #expect(literals.isEmpty, "Empty-state text written inline: \(literals)")
     }
 
+    @Test("Foco holds a report the private AI is still reading, so a card never flashes and vanishes")
+    func focusHoldsReportsBeingRead() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("minibox.test.focus.\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = TickerStore(storageURL: url)
+        let read = try #require(store.post(text: "Relatório inventado já lido", source: "Teste"))
+        let fresh = try #require(store.post(text: "Relatório inventado chegando", source: "Teste"))
+        let ask = try #require(store.post(text: "Decisão inventada chegando?", source: "Teste",
+                                          interaction: .init(actions: [.init(id: "ok", label: "OK")])))
+        let reports = TickerFocusOrder([read, fresh], selection: nil, placement: { _ in .goodToKnow },
+                                       beingRead: { $0.id == fresh.id })
+        #expect(reports.items.map(\.id) == [read.id])
+        // A question is never held: it may need an answer now.
+        let decisions = TickerFocusOrder([ask, read, fresh], selection: nil,
+                                         placement: { $0.hasPendingInteraction ? .needsYou : .goodToKnow },
+                                         beingRead: { _ in true })
+        #expect(decisions.items.map(\.id) == [ask.id] && decisions.news.isEmpty)
+        // Once read, the report shows as before.
+        let after = TickerFocusOrder([read, fresh], selection: nil, placement: { _ in .goodToKnow })
+        #expect(Set(after.items.map(\.id)) == [read.id, fresh.id])
+    }
+
     @Test("Foco shows a side card only with room to read it, never an empty edge")
     func narrowFocusHasNoGhostCard() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("minibox.test.focus.\(UUID()).json")

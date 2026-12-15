@@ -7,7 +7,11 @@ struct TickerFocusOrder {
     let news: [TickerItem]
     let index: Int
 
-    init(_ visible: [TickerItem], selection: UUID?, placement: (TickerItem) -> TickerPlacement) {
+    /// `beingRead`: a report the private AI has not judged yet waits off the Foco. Shown at once, it vanished a
+    /// second later whenever the reading called it noise (Tiago, 2026-12-15: "card aparecendo rápido e some").
+    init(_ visible: [TickerItem], selection: UUID?, placement: (TickerItem) -> TickerPlacement,
+         beingRead: (TickerItem) -> Bool = { _ in false }) {
+        let visible = visible.filter { $0.hasPendingInteraction || !beingRead($0) }
         let decisions = visible.filter { placement($0) == .needsYou }
         let reports = visible.filter { placement($0) == .goodToKnow }
         news = decisions.isEmpty ? [] : reports

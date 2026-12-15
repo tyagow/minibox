@@ -43,7 +43,9 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     var incomingDecisionID: UUID?
     var focusPreviewID: UUID?
     var focusOrder: TickerFocusOrder {
-        TickerFocusOrder(displayItems, selection: focusPreviewID, placement: reader.placement)
+        TickerFocusOrder(displayItems, selection: focusPreviewID, placement: reader.placement, beingRead: { [reader] item in
+            reader.isReading(item) && !item.requestedByUser && !item.isPinned
+        })
     }
     /// The item the user answered last. The bar shows its receipt for two minutes (longer if overdue without receipt).
     var answeredID: UUID?
