@@ -230,8 +230,7 @@ extension ChatView {
         return VStack(alignment: .leading, spacing: metrics.space(ChatStyle.Thread.answerGap)) {
             if let visiblePrompt = turn.displayPrompt ?? turn.prompt {
                 let rich = turn.promptSegments.contains(where: { if case .prose = $0 { false } else { true } })
-                HStack(spacing: 0) {
-                    Spacer(minLength: metrics.space(ChatStyle.Thread.bubbleIndent))
+                ChatBubbleRow(indent: metrics.space(ChatStyle.Thread.bubbleIndent)) {
                     Group {
                         if rich {
                             PrismRichMarkdownView(segments: turn.promptSegments, isRunning: false,
@@ -468,14 +467,17 @@ extension ChatView {
         return VStack(alignment: .leading, spacing: metrics.space(6)) {
             // Wraps in a narrow column (the Estúdio's drawer) instead of pushing past its edge.
             FlowWrapRow(spacing: metrics.space(6), alignment: .leading) {
-                ChatGhostActionBar(
-                    groups: [actions, reading].filter { !$0.isEmpty },
-                    hovered: $window.hoveredTool,
-                    iconSize: 28,
-                    dividerHeight: 0,
-                    dividerPadding: 5,
-                    restingForeground: restingColor
-                )
+                // One icon per piece, so even the icons wrap at 1.44× in a 360 pt window (W16K). The reading modes stay
+                // one bar: their selection glides between them.
+                FlowWrapRow(spacing: metrics.space(2), alignment: .leading) {
+                    ForEach(actions) { item in
+                        ChatGhostActionBar(groups: [[item]], hovered: $window.hoveredTool, iconSize: 28, restingForeground: restingColor)
+                    }
+                }
+                if !reading.isEmpty {
+                    ChatGhostActionBar(groups: [reading], hovered: $window.hoveredTool, iconSize: 28, restingForeground: restingColor)
+                        .padding(.leading, metrics.space(4))
+                }
                 if isLatest {
                     // A clean gap, not a rule, separates "Continuar" from the icon row.
                     followUps(restingColor: restingColor).padding(.leading, metrics.space(6))
@@ -547,6 +549,33 @@ private struct ChatFollowUpMenuButton: View {
         .accessibilityLabel("Continuar")
         .accessibilityHint("Uma segunda pergunta sobre esta resposta")
         .onHover { isHovering = $0 }
+    }
+}
+
+/// The question bubble on the right of the column. It keeps up to `indent` free on its left, but never more than a
+/// quarter of the column, so a narrow window at 1.44× text still gives the words most of the line (W16K).
+struct ChatBubbleRow: Layout {
+    var indent: CGFloat
+
+    /// The room left of the bubble in a column `width` wide.
+    static func indent(_ indent: CGFloat, column width: CGFloat) -> CGFloat { min(indent, (width * 0.25).rounded()) }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let bubble = subviews.first else { return .zero }
+        guard let width = proposal.width, width.isFinite else {
+            let size = bubble.sizeThatFits(.unspecified)
+            return CGSize(width: size.width + indent, height: size.height)
+        }
+        let size = bubble.sizeThatFits(.init(width: max(0, width - Self.indent(indent, column: width)), height: nil))
+        return CGSize(width: width, height: size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let bubble = subviews.first else { return }
+        let room = max(0, bounds.width - Self.indent(indent, column: bounds.width))
+        let size = bubble.sizeThatFits(.init(width: room, height: nil))
+        let width = min(size.width, room)
+        bubble.place(at: CGPoint(x: bounds.maxX - width, y: bounds.minY), proposal: .init(width: width, height: size.height))
     }
 }
 
