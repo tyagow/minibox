@@ -319,4 +319,78 @@ struct MobileOperatorHubTests {
         let history = try await row(token, item.id, archived: true)
         #expect(history["archived_at"] is String)
     }
+
+    // MARK: Archive never blocked by a question that cannot be answered (MiniBoxArchivePolicy)
+
+    private func archiveCall(_ token: String, _ item: TickerItem, confirmed: Bool? = nil, status: Int) async throws {
+        let current = try await row(token, item.id)
+        var body: JSON = ["archived": true, "operation_id": UUID().uuidString, "expected_revision": current["revision"] as Any]
+        body["confirmed_open_question"] = confirmed
+        _ = try await call("/api/items/\(item.id)/archive", token, body, method: "PUT", status: status)
+    }
+
+    @Test("Expired, answered, cancelled and option-less rounds archive without choosing anything")
+    func unanswerableRoundsArchive() async throws {
+        defer { cleanup() }
+        let token = try await pair()
+        let expired = try #require(store.post(text: "Expirou", interaction: .init(
+            expiresAt: Date().addingTimeInterval(-60), actions: [.init(id: "yes", label: "Sim")])))
+        let empty = try #require(store.post(text: "Sem opções", interaction: .init(actions: [])))
+        let emptySheet = try #require(store.post(text: "Folha vazia", interaction: .init(
+            actions: [.init(id: "submit", label: "Enviar")], decisionSheet: .init(items: []))))
+        let answered = try #require(store.post(text: "Respondida", interaction: .init(
+            status: .responded, actions: [.init(id: "yes", label: "Sim")])))
+        let cancelled = try #require(store.post(text: "Cancelada", interaction: .init(
+            status: .cancelled, actions: [.init(id: "yes", label: "Sim")])))
+        let expected: [(TickerItem, String)] = [(expired, "expired"), (empty, "noOptions"), (emptySheet, "noOptions"),
+                                                (answered, "closed"), (cancelled, "closed")]
+        for (item, question) in expected {
+            let current = try await row(token, item.id)
+            #expect(current["archive_question"] as? String == question, "\(item.text)")
+            try await archiveCall(token, item, status: 200)
+            #expect(store.archivedItems.contains { $0.id == item.id }, "\(item.text)")
+        }
+        #expect(store.items.isEmpty)
+    }
+
+    @Test("An open, answerable round asks for confirmation but is never impossible to archive")
+    func answerableRoundNeedsConfirmation() async throws {
+        defer { cleanup() }
+        let token = try await pair()
+        let item = try question()
+        #expect(try await row(token, item.id)["archive_question"] as? String == "answerable")
+        try await archiveCall(token, item, status: 409)
+        try await archiveCall(token, item, confirmed: false, status: 409)
+        #expect(store.items.first?.id == item.id)
+        try await archiveCall(token, item, confirmed: true, status: 200)
+        #expect(store.archivedItems.first?.id == item.id && store.items.isEmpty)
+    }
+
+    @Test("A device that may not answer sees the round as option-less and can archive it")
+    func readOnlyDeviceArchivesOpenRound() async throws {
+        defer { cleanup() }
+        var body = try enrollment()
+        body["requested_scopes"] = ["radar.read", "archive.write"]
+        let result = try await call("/api/pair", "", body)
+        let token = try #require(result["bearer_token"] as? String)
+        let item = try question()
+        let current = try await row(token, item.id)
+        #expect((current["actions"] as? [JSON])?.isEmpty == true)
+        #expect(current["archive_question"] as? String == "noOptions")
+        try await archiveCall(token, item, status: 200)
+        #expect(store.archivedItems.first?.id == item.id)
+    }
+
+    @Test("Batch archive keeps only rounds that can still be answered")
+    func batchArchiveSkipsOnlyAnswerableRounds() throws {
+        defer { cleanup() }
+        let open = try question()
+        let expired = try #require(store.post(text: "Expirou", interaction: .init(
+            expiresAt: Date().addingTimeInterval(-60), actions: [.init(id: "yes", label: "Sim")])))
+        let emptySheet = try #require(store.post(text: "Folha vazia", interaction: .init(
+            actions: [.init(id: "submit", label: "Enviar")], decisionSheet: .init(items: []))))
+        let archived = Set(store.archiveCompletedAndRead().map(\.id))
+        #expect(archived == [expired.id, emptySheet.id])
+        #expect(store.items.map(\.id) == [open.id])
+    }
 }

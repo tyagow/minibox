@@ -403,8 +403,10 @@ public actor MobileHubClient {
     }
 
     /// `PUT /api/items/{uuid}/archive` with an explicit desired state; never a toggle.
-    public func setArchived(_ archived: Bool, itemID: UUID, revision: String, operationID: UUID) async throws -> MobileBoard? {
-        let body = try encode(MobileWireBridge.archiveRequest(archived: archived, operationID: operationID, revision: revision))
+    public func setArchived(_ archived: Bool, itemID: UUID, revision: String, operationID: UUID,
+                            confirmedOpenQuestion: Bool? = nil) async throws -> MobileBoard? {
+        let body = try encode(MobileWireBridge.archiveRequest(archived: archived, operationID: operationID, revision: revision,
+                                                              confirmedOpenQuestion: confirmedOpenQuestion))
         let request = try makeRequest("PUT", ["api", "items", itemID.uuidString, "archive"], body: body,
                                   headers: ["If-Match": "\"\(revision)\"", "Idempotency-Key": operationID.uuidString])
         let (data, _) = try await perform(request)

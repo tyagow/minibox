@@ -34,6 +34,7 @@ struct MobileSheets: ViewModifier {
     @Binding var decisionCard: MobileRadarCard?
     @Binding var showQueue: Bool
     @Binding var showSettings: Bool
+    @Binding var comment: MobileCommentTarget?
     var choice: MobileRadarAction? = nil
     @Environment(MobileRadarStore.self) private var store
 
@@ -46,6 +47,10 @@ struct MobileSheets: ViewModifier {
             }
             .sheet(item: $chatCard) { card in MobileQuickChatSheet(card: card) }
             .sheet(item: $decisionCard) { card in MobileDecisionSheetContainer(card: card, choice: choice) }
+            .sheet(item: $comment) { target in
+                let card = store.board.active.first { $0.id == target.card.id } ?? target.card
+                MobileCommentComposer(card: card, action: target.action)
+            }
             .sheet(isPresented: $showQueue) { MobileQueueSheet() }
             .sheet(isPresented: $showSettings) { MobileSettingsSheet() }
     }
@@ -155,8 +160,7 @@ struct MobileThumbDock: View {
                 dockButton("Perguntar", "bubble.left.and.text.bubble.right", action: onAsk)
                 // Always here: when the Mac would refuse, the undo bar says why.
                 dockButton("Arquivar", "archivebox.fill") { store.archive(card) }
-                    .accessibilityHint(MobileThumbActions.archive(for: card) == nil
-                                       ? MobileThumbActions.archiveRefusal(for: card) : "Arquiva e mostra Desfazer por 5 segundos")
+                    .accessibilityHint(MobileThumbActions.archiveHint(for: card))
             }
         }
         .padding(.horizontal, Veto.Spacing.md)
@@ -311,7 +315,8 @@ struct MobilePadRadarView: View {
         .tint(Veto.mint)
         .onChange(of: store.selectedID) { _, _ in railFocus = [] }
         .modifier(MobileSheets(proof: $proof, chatCard: $chatCard, decisionCard: $decisionCard,
-                               showQueue: $showQueue, showSettings: $showSettings))
+                               showQueue: $showQueue, showSettings: $showSettings, comment: .constant(nil)))
+        .modifier(MobileArchiveConfirmation { card in store.archive(card, confirmed: true) })
     }
 }
 

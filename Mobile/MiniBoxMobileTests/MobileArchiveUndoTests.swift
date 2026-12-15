@@ -28,12 +28,12 @@ final class MobileArchiveUndoTests: XCTestCase {
 
     private var archivePath: String { "/api/items/\(updateID.uuidString)/archive" }
 
-    private func liveStore(window: TimeInterval = 5) async throws -> MobileRadarStore {
+    private func liveStore(window: TimeInterval = 5, extra: [[String: Any]] = []) async throws -> MobileRadarStore {
         hub.on("/api/v1/capabilities", .json(200, StubHub.capabilities))
         hub.on("/api/items", .json(200, StubHub.board([
             StubHub.item(id: decisionID, text: "Publicar a versão 2.4 agora?", details: "Os testes passaram.", pending: true),
             StubHub.item(id: updateID, text: "A galeria abre em menos de um segundo.", details: nil, pending: false)
-        ])))
+        ] + extra)))
         hub.on("/api/events/stream", .eventStream(status: 200, frames: [": heartbeat\n\n"]))
         hub.on(archivePath, .json(200, StubHub.board([
             StubHub.item(id: decisionID, text: "Publicar a versão 2.4 agora?", details: "Os testes passaram.", pending: true)
@@ -46,7 +46,7 @@ final class MobileArchiveUndoTests: XCTestCase {
         store.archiveUndoWindow = window
         activeStore = store
         store.sceneBecameActive(scene)
-        let live = await eventually(5) { store.writesEnabled && store.board.active.count == 2 }
+        let live = await eventually(5) { store.writesEnabled && store.board.active.count == 2 + extra.count }
         XCTAssertTrue(live, "Store did not go live: \(store.connection)")
         return store
     }
@@ -97,13 +97,87 @@ final class MobileArchiveUndoTests: XCTestCase {
         XCTAssertNil(store.archiveUndo)
     }
 
-    func testOpenDecisionIsNotArchivedAndSaysWhy() async throws {
-        let store = try await liveStore()
+    func testOpenDecisionAsksBeforeArchivingAndIsNeverImpossible() async throws {
+        let store = try await liveStore(window: 0.2)
         let decision = try card(store, decisionID)
-        XCTAssertFalse(store.archive(decision))
+        let path = "/api/items/\(decisionID.uuidString)/archive"
+        hub.on(path, .json(200, StubHub.board([], cursor: "c3")))
+        XCTAssertFalse(store.archive(decision), "An answerable round asks first")
+        XCTAssertEqual(store.archiveConfirmation?.id, decisionID, "The confirmation names the card")
         XCTAssertNil(store.archiveUndo)
-        XCTAssertTrue(store.visibleCards.contains(decision))
-        XCTAssertEqual(store.notice, "Decida antes de arquivar. Decisões abertas ficam no Radar.")
+        XCTAssertTrue(store.archive(decision, confirmed: true), "After yes, archive always works")
+        XCTAssertNil(store.archiveConfirmation)
+        let sent = await eventually(3) { self.hub.hitCount(path) == 1 }
+        XCTAssertTrue(sent)
+        XCTAssertEqual(hub.sentBodies(path).first?["confirmed_open_question"] as? Bool, true)
+    }
+
+    // MARK: Bug A and B: a question that cannot be answered never blocks archive
+
+    private func archiveWithoutChoosing(_ item: [String: Any], id: UUID, expectFlag: Bool?) async throws {
+        let store = try await liveStore(window: 0.2, extra: [item])
+        let path = "/api/items/\(id.uuidString)/archive"
+        hub.on(path, .json(200, StubHub.board([], cursor: "c3")))
+        let target = try card(store, id)
+        XCTAssertFalse(target.isAnswerable(at: .now))
+        XCTAssertEqual(MobileThumbActions.band(for: target), .archive, "Arquivar is the main button")
+        XCTAssertEqual(MobileThumbActions.archiveVerdict(for: target), .archive)
+        XCTAssertTrue(store.archive(target), "No decision to select, so nothing may block archive")
+        XCTAssertNil(store.archiveConfirmation)
+        XCTAssertNil(store.notice)
+        let sent = await eventually(3) { self.hub.hitCount(path) == 1 }
+        XCTAssertTrue(sent, "The archive reaches the Mac")
+        XCTAssertEqual(hub.sentBodies(path).first?["confirmed_open_question"] as? Bool, expectFlag)
+    }
+
+    func testExpiredDecisionArchivesWithoutChoosing() async throws {
+        let id = UUID()
+        try await archiveWithoutChoosing(StubHub.question(id: id, text: "Publicar ontem?", expired: true), id: id,
+                                         expectFlag: true)
+    }
+
+    func testExpiredStatusFromTheMacArchivesWithoutChoosing() async throws {
+        let id = UUID()
+        try await archiveWithoutChoosing(StubHub.question(id: id, text: "Rodada expirada", status: "expired"), id: id,
+                                         expectFlag: true)
+    }
+
+    func testDecisionWithoutOptionsArchivesAndReadsAsPlain() async throws {
+        let id = UUID()
+        try await archiveWithoutChoosing(StubHub.question(id: id, text: "Decidir o quê?", actions: false), id: id,
+                                         expectFlag: nil)
+    }
+
+    func testDecisionSheetWithoutItemsArchivesAndReadsAsPlain() async throws {
+        let id = UUID()
+        try await archiveWithoutChoosing(StubHub.question(id: id, text: "Folha vazia", sheetItems: 0), id: id,
+                                         expectFlag: nil)
+    }
+
+    func testAnsweredCancelledAndSupersededRoundsArchive() async throws {
+        for status in ["responded", "cancelled", "superseded"] {
+            hub.reset()
+            activeStore?.sceneLeftForeground(scene)
+            let id = UUID()
+            try await archiveWithoutChoosing(StubHub.question(id: id, text: "Rodada \(status)", status: status), id: id,
+                                             expectFlag: nil)
+        }
+    }
+
+    func testStaleRevisionRetriesOnceWithTheFreshOne() async throws {
+        let id = UUID()
+        let store = try await liveStore(window: 0.2, extra: [StubHub.question(id: id, text: "Expirou", expired: true)])
+        let path = "/api/items/\(id.uuidString)/archive"
+        // The round expired on the Mac after the phone's snapshot: its revision moved on.
+        hub.on("/api/items", .json(200, StubHub.board([
+            StubHub.question(id: id, text: "Expirou", status: "expired", revision: "rev-2")
+        ], cursor: "c2")))
+        hub.on(path, .json(409, ["error": "conflict"]), .json(200, StubHub.board([], cursor: "c3")))
+        XCTAssertTrue(store.archive(try card(store, id)))
+        let sent = await eventually(3) { self.hub.hitCount(path) == 2 }
+        XCTAssertTrue(sent, "One retry with the fresh revision")
+        XCTAssertEqual(hub.sentBodies(path).map { $0["expected_revision"] as? String }, ["rev-1", "rev-2"])
+        XCTAssertNil(store.banner)
     }
 
     func testNotificationArchiveButtonRunsInTheAppWithUndo() async throws {

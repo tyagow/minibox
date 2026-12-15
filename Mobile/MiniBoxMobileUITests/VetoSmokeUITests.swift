@@ -200,13 +200,13 @@ final class VetoSmokeUITests: XCTestCase {
 
     func testReplyKeyboardDismissesWithoutSendingOrLosingText() {
         launch(["-VetoScreen", "reply"])
-        XCTAssertTrue(decisionSheet.waitForExistence(timeout: 3))
+        // The reply sheet: the text field is focused at once and Ocultar teclado sits in its bar.
         let hide = button("Ocultar teclado")
-        XCTAssertTrue(hide.waitForExistence(timeout: 5))
+        XCTAssertTrue(hide.waitForExistence(timeout: 5), "The reply sheet did not open with the keyboard")
         app.typeText("Revisar o arquivo")
         hide.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
-        XCTAssertTrue(decisionSheet.exists)
+        XCTAssertTrue(button("Cancelar").exists, "Hiding the keyboard must keep the reply sheet open")
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "value == %@", "Revisar o arquivo")).firstMatch.exists)
     }
 
@@ -270,14 +270,21 @@ final class VetoSmokeUITests: XCTestCase {
         XCTAssertTrue(button("Arquivar").exists, "The reader stays open on the neighbor after archiving")
     }
 
-    func testOpenDecisionArquivarExplainsInsteadOfHiding() {
+    /// An open decision asks once before archiving, and is never impossible to archive.
+    func testOpenDecisionArquivarAsksFirstAndNeverBlocks() {
         launch(["-VetoScreen", "card"])
         let archive = button("Arquivar")
         XCTAssertTrue(archive.waitForExistence(timeout: 5))
         archive.tap()
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Decida antes de arquivar'"))
-            .firstMatch.waitForExistence(timeout: 3))
-        XCTAssertTrue(button("Publicar").exists, "The open decision must stay")
+        let back = button("Voltar e decidir")
+        XCTAssertTrue(back.waitForExistence(timeout: 3), "Arquivar on an open decision must ask first")
+        back.tap()
+        XCTAssertTrue(button("Publicar").waitForExistence(timeout: 2), "Voltar e decidir keeps the open decision")
+        archive.tap()
+        let anyway = button("Arquivar mesmo assim")
+        XCTAssertTrue(anyway.waitForExistence(timeout: 3))
+        anyway.tap()
+        XCTAssertTrue(button("Desfazer arquivar").waitForExistence(timeout: 3), "Confirmed archive must go through")
     }
 
     // MARK: Pairing

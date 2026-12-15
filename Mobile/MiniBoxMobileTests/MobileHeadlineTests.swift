@@ -105,15 +105,16 @@ struct MobileReaderBandTests {
         #expect(MobileThumbActions.band(for: card("Fixado pelo Mac.", canArchive: false)) == .tools)
     }
 
-    @Test func anExpiredRoundShowsToolsOnlyAndStillRefusesArchive() {
+    @Test func anExpiredRoundMakesArquivarTheMainButton() {
         let id = UUID()
         let expired = MobileRadarCard(id: id, revision: "1", source: "Codex", title: "Rodada antiga?", summary: nil,
                                       createdAt: now, updatedAt: now, isPendingDecision: true,
                                       interactionID: id.uuidString, roundID: nil,
                                       expiresAt: Date().addingTimeInterval(-60), actions: [publish],
                                       bodyDigest: nil, decisionSheet: nil, visualMock: nil, receiptPhase: nil,
-                                      canArchive: false, isArchived: false, isRead: false)
-        #expect(MobileThumbActions.band(for: expired) == .tools)
-        #expect(MobileThumbActions.archive(for: expired) == nil)
+                                      canArchive: true, isArchived: false, isRead: false)
+        #expect(MobileThumbActions.band(for: expired) == .archive, "Nothing to decide any more: Arquivar leads")
+        #expect(MobileThumbActions.archive(for: expired) != nil)
+        #expect(MobileThumbActions.archiveVerdict(for: expired) == .archive, "No confirmation for an expired round")
     }
 }

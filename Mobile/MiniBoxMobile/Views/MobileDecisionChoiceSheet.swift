@@ -36,8 +36,12 @@ struct MobileDecisionChoiceSheet: View {
                     Text(reading.headline).font(.subheadline).foregroundStyle(Veto.pearl)
                 }
                 consequences(reading)
-                MobileDecisionPanel(choice: selected, card: card)
-                    .id(selected?.id)
+                if let selected {
+                    MobileDecisionPanel(choice: selected, card: card)
+                        .id(selected.id)
+                } else {
+                    choiceList
+                }
                 if selected?.requiresHold == true {
                     Text("\(store.biometry.canSign ? store.biometry.label : "A biometria") assina no iPhone. Soltar cancela.")
                         .font(.footnote).foregroundStyle(Veto.mist)
@@ -51,6 +55,12 @@ struct MobileDecisionChoiceSheet: View {
                             .buttonStyle(VetoButtonStyle(tall: true))
                             .accessibilityHint("Troca a escolha. Nada é enviado.")
                     }
+                } else if selected != nil, card.actions.count > 2 {
+                    Button { withAnimation(Veto.Motion.settle) { self.selected = nil } } label: {
+                        Text("Trocar resposta")
+                    }
+                    .buttonStyle(VetoButtonStyle())
+                    .accessibilityHint("Mostra as outras respostas. Nada é enviado.")
                 }
             }
             .padding(.horizontal, 22)
@@ -69,6 +79,20 @@ struct MobileDecisionChoiceSheet: View {
         }
         .tint(.white)
         .task { await store.loadEvidence(for: card) }
+    }
+
+    /// No choice yet: every answer as one full-width button, one under the other. Picking one sends nothing.
+    private var choiceList: some View {
+        VStack(spacing: Veto.Spacing.sm) {
+            ForEach(card.actions) { action in
+                Button { withAnimation(Veto.Motion.settle) { selected = action } } label: {
+                    Text(action.label).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                }
+                .buttonStyle(VetoButtonStyle(primary: action.role == .primary, tall: true,
+                                             tone: action.role == .destructive ? .destructive : nil))
+                .accessibilityHint("Escolhe esta resposta. Nada é enviado.")
+            }
+        }
     }
 
     /// "Acontece" from the next step, "Se der errado" from the risk. Only what the card says.

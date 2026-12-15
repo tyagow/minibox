@@ -2553,11 +2553,11 @@ public final class TickerStore {
 
     @discardableResult
     public func archiveCompletedAndRead() -> [TickerItem] {
-        archiveItems(activeItems.filter { !$0.hasPendingInteraction })
+        archiveItems(activeItems.filter { !$0.archiveQuestion().needsConfirmation })
     }
 
     func archiveGroup(_ ids: Set<UUID>) -> [TickerItem] {
-        archiveItems(activeItems.filter { ids.contains($0.id) && !$0.hasPendingInteraction })
+        archiveItems(activeItems.filter { ids.contains($0.id) && !$0.archiveQuestion().needsConfirmation })
     }
 
     private func archiveItems(_ batch: [TickerItem]) -> [TickerItem] {

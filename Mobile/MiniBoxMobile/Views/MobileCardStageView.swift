@@ -123,7 +123,7 @@ struct MobileCardStageView: View {
             } else if store.evidence[card.id] == nil {
                 ProgressView("Lendo a prova…").tint(Veto.mist)
             }
-            if let sheet = card.decisionSheet {
+            if let sheet = card.decisionSheet, !sheet.items.isEmpty, card.isAnswerable(at: .now) {
                 if layout == .pad {
                     MobileDecisionSheetSection(card: card, sheet: sheet)
                 } else {
@@ -170,10 +170,12 @@ struct MobileCardStageView: View {
                 .font(.subheadline)
                 .foregroundStyle(Veto.mist)
             Spacer(minLength: Veto.Spacing.xs)
-            if card.isPendingDecision {
-                MobilePill(card.isAnswerable(at: .now) ? "Decisão" : "Expirada",
-                           systemImage: card.isAnswerable(at: .now) ? "hand.raised.fill" : "clock.badge.xmark",
-                           role: card.isAnswerable(at: .now) ? .warning : .secondary)
+            let question = card.question(at: .now)
+            if question == .answerable || question == .expired || question == .noOptions {
+                MobilePill(question == .answerable ? "Decisão" : question.label ?? "",
+                           systemImage: question == .answerable ? "hand.raised.fill"
+                                      : question == .expired ? "clock.badge.xmark" : "checklist.unchecked",
+                           role: question == .answerable ? .warning : .secondary)
             }
         }
         .accessibilityElement(children: .combine)
@@ -190,10 +192,10 @@ struct MobileCardStageView: View {
 
     private var warning: String? {
         let spec = store.scenes[card.id]?.current.spec
-        if let expires = card.expiresAt, card.isPendingDecision {
+        // Expired and option-less rounds say so beside Arquivar (MobileQuestionStatus), not as a warning here.
+        if let expires = card.expiresAt, card.isAnswerable(at: .now) {
             let minutes = Int(expires.timeIntervalSinceNow / 60)
-            if minutes <= 0 { return "Rodada expirada" }
-            if minutes < 15 { return "Expira em \(minutes) min" }
+            if minutes < 15 { return "Expira em \(max(minutes, 1)) min" }
         }
         if let spec, !spec.contradictions.isEmpty { return "\(spec.contradictions.count) conflito(s) entre valores" }
         if let spec, !spec.partialWarnings.isEmpty { return "Lista incompleta" }

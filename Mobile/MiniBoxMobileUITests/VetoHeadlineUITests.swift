@@ -58,9 +58,10 @@ final class VetoHeadlineUITests: XCTestCase {
               let proof = reachable("Prova"), let archive = reachable("Arquivar") else {
             return XCTFail("The bottom band is incomplete")
         }
-        XCTAssertGreaterThan(publish.frame.minY, height * 0.7, "Decision buttons must sit under the thumb")
-        XCTAssertEqual(publish.frame.midY, wait.frame.midY, accuracy: 2)
-        XCTAssertLessThan(publish.frame.maxY, proof.frame.minY, "Decision buttons go above Prova · Ouvir · Perguntar · Arquivar")
+        XCTAssertGreaterThan(publish.frame.minY, height * 0.6, "Decision buttons must sit under the thumb")
+        // One full-width primary, the other choices in the row below it.
+        XCTAssertLessThanOrEqual(publish.frame.maxY, wait.frame.minY, "Esperar goes under the primary choice")
+        XCTAssertLessThan(wait.frame.maxY, proof.frame.minY, "Decision buttons go above Prova · Ouvir · Perguntar · Arquivar")
         XCTAssertEqual(archive.frame.midY, proof.frame.midY, accuracy: 2, "On a decision Arquivar stays in the tools row")
         XCTAssertGreaterThanOrEqual(publish.frame.height, 52)
     }
