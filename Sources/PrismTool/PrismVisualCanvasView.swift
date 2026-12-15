@@ -20,8 +20,11 @@ struct PrismInlineVisual: View {
     let isRunning: Bool
     let isHealing: Bool
     let onMermaidError: ((String, String) -> Void)?
+    /// Opens the large viewer (the one "Expandir").
     var onStudio: (() -> Void)?
     var inStudio = false
+    /// Set in the large viewer: the viewer's − % + drive the drawing or the page.
+    var viewerZoom: MiniBoxViewerStepZoom?
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.prismAsk) private var onAsk
     @State private var pendingError: String?
@@ -29,7 +32,8 @@ struct PrismInlineVisual: View {
     var body: some View {
         if case .mermaid(let source) = artifact, let diagram = MiniBoxDiagram(mermaid: source) {
             // On the stage the drawing fills the room under its header, centered, at the largest size that fits.
-            MiniBoxDiagramView(diagram, source: source, accent: PrismChatMode.visual.color, fillsSpace: inStudio, onOpen: onStudio, onAsk: onAsk)
+            MiniBoxDiagramView(diagram, source: source, accent: PrismChatMode.visual.color, fillsSpace: inStudio, zoom: viewerZoom,
+                               onOpen: onStudio, onAsk: onAsk)
                 .padding(inStudio ? .all : .vertical, metrics.space(inStudio ? 4 : 6))
         } else {
             page
@@ -47,9 +51,9 @@ struct PrismInlineVisual: View {
                 if isRunning { pendingError = message }
                 else { onMermaidError?(artifact.rawSource, message) }
             },
-            onStudio: onStudio, inStudio: inStudio
+            onStudio: onStudio, inStudio: inStudio, viewerZoom: viewerZoom
         )
-        // Inline the page fits the column at a reading height; "Expandir" opens it large on the stage.
+        // Inline the page fits the column at a reading height; "Expandir" opens it large in the viewer.
         .frame(height: inStudio ? nil : min(420, max(300, metrics.space(320))))
         .onChange(of: artifact) { pendingError = nil }
         .onChange(of: isRunning) {
@@ -69,6 +73,7 @@ public struct PrismVisualCanvasView: View {
 
     private let onStudio: (() -> Void)?
     private let inStudio: Bool
+    private let viewerZoom: MiniBoxViewerStepZoom?
     @Environment(\.miniboxScale) private var metrics
     @State private var webViewRef = WeakWebViewBox()
     @State private var zoom = 100
@@ -83,21 +88,33 @@ public struct PrismVisualCanvasView: View {
         isHealing: Bool = false,
         onMermaidError: (@MainActor (String) -> Void)? = nil,
         onStudio: (() -> Void)? = nil,
-        inStudio: Bool = false
+        inStudio: Bool = false,
+        viewerZoom: MiniBoxViewerStepZoom? = nil
     ) {
         self.artifact = artifact
         self.isHealing = isHealing
         self.onMermaidError = onMermaidError
         self.onStudio = onStudio
-        self.inStudio = inStudio
+        self.inStudio = inStudio || viewerZoom != nil
+        self.viewerZoom = viewerZoom
     }
 
     public var body: some View {
         VStack(spacing: 0) {
-            ViewThatFits(in: .horizontal) {
-                toolbar
-                ScrollView(.horizontal, showsIndicators: false) { toolbar }
-                    .fixedSize(horizontal: false, vertical: true)
+            // The one "Expandir" stays at the bar's right end; only the tools before it scroll in a narrow column.
+            HStack(spacing: 0) {
+                ViewThatFits(in: .horizontal) {
+                    toolbar
+                    ScrollView(.horizontal, showsIndicators: false) { toolbar }
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let onStudio {
+                    MiniBoxExpandButton(action: onStudio).padding(.trailing, metrics.space(6))
+                }
+            }
+            // The page keeps its own clicks; a double click on its bar opens the viewer.
+            .background {
+                if let onStudio { Color.clear.contentShape(Rectangle()).onTapGesture(count: 2, perform: onStudio) }
             }
 
             if showSource && supportsSourceToggle {
@@ -129,6 +146,12 @@ public struct PrismVisualCanvasView: View {
             showSource = false
             if artifact.kind == .html { webViewRef.webView?.pageZoom = 1 }
         }
+        // In the viewer its − % + set the page's zoom, and a pinch inside the page shows in its percent.
+        .onChange(of: viewerZoom?.level) { _, level in if let level { apply(level) } }
+        .onChange(of: zoom) { _, percent in
+            guard let viewerZoom, abs(viewerZoom.level * 100 - CGFloat(percent)) >= 0.5 else { return }
+            viewerZoom.level = CGFloat(percent) / 100
+        }
         .background(MiniBoxTheme.Obsidian.canvas)
         .clipShape(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
@@ -159,7 +182,7 @@ public struct PrismVisualCanvasView: View {
                 .padding(2)
                 .background(Capsule().fill(.white.opacity(0.06)))
             }
-            if !showSource {
+            if !showSource && viewerZoom == nil {
                 HStack(spacing: 0) {
                     control("minus", "Reduzir") { adjust(0.8) }
                     Button("\(zoom)%") { adjust(0) }
@@ -187,15 +210,12 @@ public struct PrismVisualCanvasView: View {
                     control("photo", "Copiar imagem (PNG)", snapshotToClipboard)
                 }
             }
-            if let onStudio {
-                control("arrow.up.left.and.arrow.down.right", "Expandir", onStudio)
-            }
         }
         .buttonStyle(.plain)
         .font(metrics.font(11, weight: .medium))
         .foregroundStyle(.white.opacity(0.86))
         .padding(.horizontal, metrics.space(8))
-        .padding(.vertical, metrics.space(5))
+        .padding(.vertical, metrics.space(onStudio == nil ? 5 : 3))
     }
 
     private var badge: String {
@@ -230,6 +250,18 @@ public struct PrismVisualCanvasView: View {
                 .contentShape(Rectangle())
         }
         .miniBoxIconLabel(name: title, side: .bottom)
+    }
+
+    /// The viewer's level on the page: 1 is the page at its own size, fitted.
+    private func apply(_ level: CGFloat) {
+        guard let webView = webViewRef.webView, abs(level * 100 - CGFloat(zoom)) >= 0.5 else { return }
+        if artifact.kind == .html {
+            webView.pageZoom = level
+            zoom = Int((level * 100).rounded())
+            return
+        }
+        let script = abs(level - 1) < 0.001 ? "window.prismZoom(0)" : "window.prismZoom(\(Double(level) / max(0.01, Double(zoom) / 100)))"
+        webView.evaluateJavaScript(script, in: nil, in: .defaultClient, completionHandler: nil)
     }
 
     private func adjust(_ factor: Double) {

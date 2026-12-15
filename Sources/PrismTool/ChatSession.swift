@@ -206,7 +206,6 @@ public final class PrismCardSession {
     public private(set) var imageStudio: ChatImageStudioState?
     /// True while the Studio fills the left of the window.
     public var isImageStudioVisible = false
-    private var lastStreamedVisual: PrismChatArtifact.ID?
 
     public var turns: [PrismConversationTurn] = []
     var splashRecovery: String?
@@ -1142,14 +1141,8 @@ public final class PrismCardSession {
     private func updateTurn(id: UUID, _ mutate: (inout PrismConversationTurn) -> Void) {
         guard let idx = turns.firstIndex(where: { $0.id == id }) else { return }
         mutate(&turns[idx])
-        guard turns[idx].error == nil, studioID != nil else { return }
-        let segments = turns[idx].segments
-        guard let index = segments.lastIndex(where: { if case .visual = $0 { true } else { false } }) else { return }
-        let latest = PrismChatArtifact.ID(turn: id, index: index)
-        if latest != lastStreamedVisual {
-            lastStreamedVisual = latest
-            studioID = latest
-        }
+        // The stage holds text only (W16J): a visual that streams in stays in the thread with its "Expandir", and never
+        // takes the place of the code or table the user opened.
     }
 
     private static func parseDistilledMemory(from raw: String) -> DistilledMemoryPayload? {

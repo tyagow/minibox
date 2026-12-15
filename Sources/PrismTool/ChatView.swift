@@ -35,7 +35,6 @@ struct ChatView: View {
     @State var voiceBaseCommandText: String = ""
     @State private var width: CGFloat = 900
     /// True while the picture of the conversation is open large on the stage.
-    @State var isSourceExpanded = false
     /// False until the first layout, so a window never opens in the middle of an animation.
     @State private var isSettled = false
     let splash = MiniBoxSplashTierState.shared
@@ -423,7 +422,8 @@ struct ChatView: View {
     /// The conversation, always one column. A diagram, a chart, a page, code or a long answer opens large on a stage
     /// over the Chat; the conversation never splits to make room for it. Esc closes the stage.
     private var chatWorkspace: some View {
-        let items = session.studioID == nil ? [] : PrismChatArtifact.extract(session.turns)
+        // Visuals open in the viewer (ChatVisualViewer); the stage keeps code, tables and long answers.
+        let items = session.studioID == nil ? [] : PrismChatArtifact.extract(session.turns).filter { !$0.isVisual }
         let index = items.firstIndex { $0.id == session.studioID }
         return conversation
             .overlay {
@@ -435,14 +435,9 @@ struct ChatView: View {
                         }
                     }
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985)))
-                } else if isSourceExpanded, let image = session.ingested.imagePNGData.flatMap(NSImage.init(data:)) {
-                    ChatStage { ChatImageStage(image: image, title: sourceLabel) { isSourceExpanded = false } }
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985)))
                 }
             }
             .animation(spring, value: session.studioID)
-            .animation(spring, value: isSourceExpanded)
-            .onChange(of: session.sessionID) { isSourceExpanded = false }
     }
 
     private var conversation: some View {

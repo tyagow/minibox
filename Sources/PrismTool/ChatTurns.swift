@@ -97,14 +97,19 @@ extension ChatView {
             VStack(alignment: .leading, spacing: metrics.space(10)) {
                 Text(sourceLabel).font(metrics.font(.caption)).foregroundStyle(MiniBoxTheme.Obsidian.muted)
                 if let data = session.ingested.imagePNGData, let image = NSImage(data: data) {
-                    // Inline the picture fits the column. One visible icon opens it large on the stage.
-                    Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
-                        .frame(maxHeight: metrics.space(130))
+                    // The picture at the column's full width, up to a reading height, never a thumbnail. The one
+                    // "Expandir" at its corner, or a double click, opens it in the viewer at the whole screen.
+                    let pixels = MiniBoxViewerItem.pixelSize(of: image)
+                    let width = Self.inlinePictureWidth(pixels: pixels, column: readingWidth, maxHeight: metrics.space(ChatStyle.Thread.pictureHeight))
+                    Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: width)
                         .clipShape(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous))
                         .overlay(alignment: .topTrailing) {
-                            ChatIconButton("arrow.up.left.and.arrow.down.right", "Expandir") { isSourceExpanded = true }
-                                .padding(metrics.space(MiniBoxTheme.Space.s1))
+                            MiniBoxExpandButton { openVisual(ChatVisualViewer.sourceImageID) }
+                                .padding(metrics.space(MiniBoxTheme.Space.s2))
                         }
+                        .onTapGesture(count: 2) { openVisual(ChatVisualViewer.sourceImageID) }
+                        .accessibilityLabel(sourceLabel)
                 }
                 if session.hasOriginalSourceText {
                     Text(verbatim: session.ingested.text).font(metrics.font(.callout)).foregroundStyle(MiniBoxTheme.Obsidian.ink)
@@ -115,7 +120,7 @@ extension ChatView {
             .padding(.horizontal, metrics.space(16)).padding(.vertical, metrics.space(12))
             .frame(maxWidth: .infinity)
         }
-        .frame(maxHeight: metrics.space(170))
+        .frame(maxHeight: metrics.space(ChatStyle.Thread.pictureHeight + 60))
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: pageWidth)
         // A rounded card like every other surface on the glass, never a full-width band.
@@ -230,7 +235,7 @@ extension ChatView {
                     Group {
                         if rich {
                             PrismRichMarkdownView(segments: turn.promptSegments, isRunning: false,
-                                                  onStudio: { session.studioID = .init(turn: turn.id, index: $0, inPrompt: true) })
+                                                  onStudio: { openSegment(turn, index: $0, inPrompt: true) })
                         } else {
                             Text(visiblePrompt).font(metrics.font(.body)).foregroundStyle(MiniBoxTheme.Obsidian.ink).lineSpacing(3)
                                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
@@ -281,7 +286,7 @@ extension ChatView {
                 } else {
                     PrismRichMarkdownView(segments: segments, isRunning: turn.isRunning,
                                           isHealing: session.healingTurnIDs.contains(turn.id),
-                                          onStudio: { session.studioID = .init(turn: turn.id, index: $0) }) { source, message in
+                                          onStudio: { openSegment(turn, index: $0) }) { source, message in
                         session.healMermaidIfNeeded(turnID: turn.id, brokenSource: source, errorMessage: message)
                     }
                 }
@@ -437,7 +442,8 @@ extension ChatView {
             })
         }
         if PrismChatArtifact.isLong(turn) {
-            actions.append(.init(id: id + ".aside", symbol: "arrow.up.left.and.arrow.down.right", title: "Expandir", color: prismAccent,
+            // The whole answer as text on the stage. "Expandir" names only a visual's viewer.
+            actions.append(.init(id: id + ".aside", symbol: "doc.plaintext", title: "Ler em página grande", color: prismAccent,
                                  isOn: session.studioID == .document(turn.id)) { session.studioID = .document(turn.id) })
         }
         actions += [

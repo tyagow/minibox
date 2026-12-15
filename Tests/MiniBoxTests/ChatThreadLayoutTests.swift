@@ -48,16 +48,10 @@ struct ChatThreadLayoutTests {
         #expect(!turns.contains(".frame(maxWidth: .infinity, alignment: .leading)\n                .miniBoxGlassTile"))
     }
 
-    @Test("Charts and diagrams, HTML pages, SVG and the picture each have one visible Expandir icon")
+    @Test("Code and tables keep one open icon to the stage; visuals are counted in ChatVisualViewerTests")
     func everyVisualExpands() throws {
-        let canvas = try source("Sources/PrismTool/PrismVisualCanvasView.swift")
-        #expect(canvas.contains("control(\"arrow.up.left.and.arrow.down.right\", \"Expandir\", onStudio)"), "HTML and SVG pages")
-        let diagram = try source("Sources/MiniBoxCore/MiniBoxDiagramView.swift")
-        #expect(diagram.contains("title: \"Expandir\", action: onOpen"), "Mermaid diagrams and charts")
-        let turns = try source("Sources/PrismTool/ChatTurns.swift")
-        #expect(turns.contains("ChatIconButton(\"arrow.up.left.and.arrow.down.right\", \"Expandir\") { isSourceExpanded = true }"), "the picture")
         let markdown = try source("Sources/PrismTool/SelectableMarkdownView.swift")
-        #expect(markdown.contains("miniBoxIconLabel(name: \"Expandir\""), "code and tables")
+        #expect(markdown.contains("miniBoxIconLabel(name: \"Abrir grande\""), "code and tables")
         for file in ["Sources/PrismTool/PrismVisualCanvasView.swift", "Sources/PrismTool/SelectableMarkdownView.swift",
                      "Sources/PrismTool/ChatTurns.swift", "Sources/MiniBoxCore/MiniBoxDiagramView.swift"] {
             let text = try source(file)

@@ -81,6 +81,8 @@ extension ChatStyle {
         static let pageMargin = MiniBoxTheme.Space.s4
         /// Above the page, under the window bar, and between the page and the composer.
         static let pageGap = MiniBoxTheme.Space.s3
+        /// The tallest a picture of the conversation reads in the thread, before "Expandir" (W16J: never a thumbnail).
+        static let pictureHeight: CGFloat = 400
 
         /// The width of the reading column. The same at every window width: a wide window gets margins, not a second column.
         static func readingWidth(text: CGFloat) -> CGFloat { (width * text).rounded() }

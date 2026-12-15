@@ -69,14 +69,19 @@ struct ChatStageFillTests {
         #expect(metrics.scaledText(by: 1) == metrics && metrics.scaledText(by: .nan) == metrics)
     }
 
-    @Test("A picture on the stage grows to at most 2 points per pixel")
+    @Test("A picture in the viewer fits at most 2 points per pixel")
     @MainActor func pictureCap() {
-        #expect(ChatImageStage.largestSize(pixels: CGSize(width: 320, height: 200)) == CGSize(width: 640, height: 400))
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 640, pixelsHigh: 360, bitsPerSample: 8, samplesPerPixel: 4,
                                    hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
         rep.size = NSSize(width: 320, height: 180)
         let image = NSImage(size: rep.size)
         image.addRepresentation(rep)
-        #expect(ChatImageStage.pixelSize(of: image) == CGSize(width: 640, height: 360))
+        #expect(MiniBoxViewerItem.pixelSize(of: image) == CGSize(width: 640, height: 360))
+        // 100% is 320 × 180 pt (one pixel per Retina pixel); on a huge screen the fit stops at 4× = 2 pt per pixel.
+        let zoom = MiniBoxViewerItem.image(image, id: "x", title: "x", accent: .purple).makeZoom()
+        let model = zoom as? MiniBoxVisualZoomModel
+        #expect(model != nil)
+        model?.layout(container: CGSize(width: 5000, height: 4000), content: CGSize(width: 320, height: 180))
+        #expect(model?.effectiveScale == 4)
     }
 }
