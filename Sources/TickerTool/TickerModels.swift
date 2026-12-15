@@ -1653,16 +1653,33 @@ public final class TickerStore {
 
     public nonisolated static let maxStoredItems = 150
 
-    /// The size limit never drops an open decision. It removes the last ordinary items first.
-    nonisolated static func trimmed(_ items: [TickerItem]) -> [TickerItem] {
-        var excess = items.count - maxStoredItems
-        guard excess > 0 else { return items }
-        return items.reversed().filter { item in
-            guard excess > 0, !item.hasPendingInteraction else { return true }
+    @ObservationIgnored weak var activityLog: TickerConfigStore?
+
+    private func logRemoval(_ batch: [TickerItem], reason: String, principal: String) {
+        for item in batch {
+            (activityLog ?? .shared).recordMCPActivity(toolName: "ticker_remove",
+                summary: "\(reason) principal=\(principal) item_id=\(item.id.uuidString)")
+        }
+    }
+
+    /// Excess ordinary items move to the archive in the same atomic board write.
+    private func trimCapacity() -> [TickerItem] {
+        var excess = items.count - Self.maxStoredItems
+        guard excess > 0 else { return [] }
+        var moved: [TickerItem] = []
+        items = items.reversed().filter { item in
+            guard excess > 0, !item.isPinned, !item.hasPendingInteraction,
+                  item.interaction?.response == nil || item.interaction?.hasReceipt == true else { return true }
+            moved.append(item)
             excess -= 1
             return false
         }.reversed()
+        let archived = Set(archivedItems.map(\.id))
+        moved = moved.reversed().filter { !archived.contains($0.id) }
+        archivedItems.insert(contentsOf: moved, at: 0)
+        return moved
     }
+
     public nonisolated static let maxTTLMinutes = 43_200 // 30 days cap to prevent TimeInterval/Int overflow
 
     public private(set) var items: [TickerItem] = []
@@ -2345,14 +2362,14 @@ public final class TickerStore {
             archivedRemoteFingerprints.removeValue(forKey: clearedArchiveKey)
         }
         items.insert(item, at: 0)
-        if items.count > Self.maxStoredItems {
-            items = Self.trimmed(items)
-        }
+        let moved = trimCapacity()
         guard save() else {
+            archivedItems.removeFirst(moved.count)
             items = previousItems
             archivedRemoteFingerprints = previousFingerprints
             return nil
         }
+        logRemoval(moved, reason: "capacity_archive", principal: principal?.id ?? "system")
         onItemPosted?(item, false)
         return TickerPostOutcome(item: item, wasUpdated: false)
     }
@@ -2516,27 +2533,28 @@ public final class TickerStore {
     }
 
     @discardableResult
-    public func dismiss(id: UUID) -> Bool {
-        let removedItems = items.filter { $0.id == id }
-        guard !removedItems.isEmpty else { return false }
-        items.removeAll(where: { $0.id == id })
-        save()
-        for item in removedItems where item.interaction?.status.isOpen == true {
-            TickerResponseBroker.shared.notifyDismissed(item: item)
-        }
-        return true
+    public func dismiss(id: UUID, principal: String = "human") -> Bool {
+        removeItems(reason: "dismiss", principal: principal) { $0.id == id } > 0
     }
 
     @discardableResult
-    public func dismiss(dedupeKey: String) -> Bool {
-        let removedItems = items.filter { $0.dedupeKey == dedupeKey }
-        guard !removedItems.isEmpty else { return false }
-        items.removeAll(where: { $0.dedupeKey == dedupeKey })
-        save()
-        for item in removedItems where item.interaction?.status.isOpen == true {
+    public func dismiss(dedupeKey: String, principal: String = "human") -> Bool {
+        removeItems(reason: "dismiss", principal: principal) { $0.dedupeKey == dedupeKey } > 0
+    }
+
+    @discardableResult
+    private func removeItems(reason: String, principal: String, matching: (TickerItem) -> Bool) -> Int {
+        let previous = items
+        let removed = items.filter(matching)
+        guard !removed.isEmpty else { return 0 }
+        let ids = Set(removed.map(\.id))
+        items.removeAll { ids.contains($0.id) }
+        guard save() else { items = previous; return 0 }
+        logRemoval(removed, reason: reason, principal: principal)
+        for item in removed where item.interaction?.status.isOpen == true {
             TickerResponseBroker.shared.notifyDismissed(item: item)
         }
-        return true
+        return removed.count
     }
 
     @discardableResult
@@ -2561,8 +2579,7 @@ public final class TickerStore {
         let previousFingerprints = archivedRemoteFingerprints
         let ids = Set(batch.map(\.id))
         items.removeAll { ids.contains($0.id) }
-        // A full board must fit in one undo, even when the archive was already full.
-        archivedItems = Array((batch + history).prefix(Self.maxStoredItems))
+        archivedItems = batch + history
         for item in batch {
             if let fp = Self.archiveFingerprint(for: item) {
                 archivedRemoteFingerprints[fp.key] = fp
@@ -2580,6 +2597,7 @@ public final class TickerStore {
             archivedRemoteFingerprints = previousFingerprints
             return []
         }
+        logRemoval(batch, reason: "archive", principal: "human")
         for item in batch where item.interaction?.status.isOpen == true {
             TickerResponseBroker.shared.notifyDismissed(item: item)
         }
@@ -2621,60 +2639,27 @@ public final class TickerStore {
     public func clear(
         keepPinned: Bool = false,
         channel: String? = nil,
+        principal: String = "human",
         excludingItemsWhere shouldPreserve: ((TickerItem) -> Bool)? = nil
     ) -> Int {
         let normalizedChannel = channel.map { TickerItem.normalizeChannel($0) }
-        var removedItems: [TickerItem] = []
-        items.removeAll { item in
+        return removeItems(reason: "clear", principal: principal) { item in
             if keepPinned && item.isPinned { return false }
             if let targetChannel = normalizedChannel, item.channel != targetChannel { return false }
-            if shouldPreserve?(item) == true { return false }
-            removedItems.append(item)
-            return true
+            return shouldPreserve?(item) != true
         }
-        if !removedItems.isEmpty {
-            save()
-            for item in removedItems where item.interaction?.status.isOpen == true {
-                TickerResponseBroker.shared.notifyDismissed(item: item)
-            }
-        }
-        return removedItems.count
     }
 
-    /// Removes read items in a single pass (optionally scoped to one channel), saving once.
-    /// Returns the exact number of items removed.
     @discardableResult
     public func clearRead(channel: String? = nil) -> Int {
         let normalizedChannel = channel.map { TickerItem.normalizeChannel($0) }
-        var removedItems: [TickerItem] = []
-        items.removeAll { item in
-            guard item.isRead else { return false }
-            if let targetChannel = normalizedChannel, item.channel != targetChannel { return false }
-            removedItems.append(item)
-            return true
+        return removeItems(reason: "clear_read", principal: "human") { item in
+            item.isRead && (normalizedChannel == nil || normalizedChannel == item.channel)
         }
-        if !removedItems.isEmpty {
-            save()
-            for item in removedItems where item.interaction?.status.isOpen == true {
-                TickerResponseBroker.shared.notifyDismissed(item: item)
-            }
-        }
-        return removedItems.count
     }
 
     public func pruneExpired(now: Date = Date()) {
-        var removedItems: [TickerItem] = []
-        items.removeAll { item in
-            guard item.isExpired(at: now) else { return false }
-            removedItems.append(item)
-            return true
-        }
-        if !removedItems.isEmpty {
-            save()
-            for item in removedItems where item.interaction?.status.isOpen == true {
-                TickerResponseBroker.shared.notifyDismissed(item: item)
-            }
-        }
+        removeItems(reason: "expired", principal: "system") { $0.isExpired(at: now) }
     }
 
     public func restoreItems(_ restored: [TickerItem]) {
@@ -2697,9 +2682,7 @@ public final class TickerStore {
             }
             return lhs.updatedAt > rhs.updatedAt
         }
-        if items.count > Self.maxStoredItems {
-            items = Self.trimmed(items)
-        }
+        let moved = trimCapacity()
         let retained = Set(items.map(\.id))
         let previousFingerprints = archivedRemoteFingerprints
         for item in restored where retained.contains(item.id) {
@@ -2712,6 +2695,8 @@ public final class TickerStore {
             items = previous
             archivedItems = history
             archivedRemoteFingerprints = previousFingerprints
+        } else {
+            logRemoval(moved, reason: "capacity_archive", principal: "system")
         }
     }
 
@@ -2774,7 +2759,7 @@ public final class TickerStore {
         if let board = try? decoder.decode(Board.self, from: data) {
             dropped = board.droppedCount
             items = board.items
-            archivedItems = Array(board.archivedItems.prefix(Self.maxStoredItems))
+            archivedItems = board.archivedItems
             archivedRemoteFingerprints = board.archivedRemoteFingerprints
             // Backfill fingerprints for remote items archived on older app versions prior to fingerprint persistence.
             for archived in archivedItems {

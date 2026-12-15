@@ -57,6 +57,7 @@ public struct TickerHTTPResponse: Sendable {
     public let extraHeaders: [String: String]
     public let sseStream: SSEStreamStarter?
     /// Invoked on MainActor strictly AFTER the HTTP response bytes have been processed by the transport (`sendError == nil`).
+    public let onTransportFailed: (@MainActor @Sendable () -> Void)?
     public let onTransportDelivered: (@MainActor @Sendable () -> Void)?
     /// Invoked on MainActor strictly AFTER an individual SSE frame has been processed by the transport (`sendError == nil`).
     public let onSSEFrameDelivered: (@MainActor @Sendable (String) -> Void)?
@@ -69,6 +70,7 @@ public struct TickerHTTPResponse: Sendable {
         extraHeaders: [String: String] = [:],
         sseStream: SSEStreamStarter? = nil,
         onTransportDelivered: (@MainActor @Sendable () -> Void)? = nil,
+        onTransportFailed: (@MainActor @Sendable () -> Void)? = nil,
         onSSEFrameDelivered: (@MainActor @Sendable (String) -> Void)? = nil
     ) {
         self.statusCode = statusCode
@@ -78,6 +80,7 @@ public struct TickerHTTPResponse: Sendable {
         self.extraHeaders = extraHeaders
         self.sseStream = sseStream
         self.onTransportDelivered = onTransportDelivered
+        self.onTransportFailed = onTransportFailed
         self.onSSEFrameDelivered = onSSEFrameDelivered
     }
 
@@ -86,6 +89,7 @@ public struct TickerHTTPResponse: Sendable {
         statusCode: Int = 200,
         statusText: String = "OK",
         extraHeaders: [String: String] = [:],
+        onTransportFailed: (@MainActor @Sendable () -> Void)? = nil,
         onTransportDelivered: (@MainActor @Sendable () -> Void)? = nil
     ) -> TickerHTTPResponse {
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{}".utf8)
@@ -94,7 +98,7 @@ public struct TickerHTTPResponse: Sendable {
             statusText: statusText,
             body: data,
             extraHeaders: extraHeaders,
-            onTransportDelivered: onTransportDelivered
+            onTransportDelivered: onTransportDelivered, onTransportFailed: onTransportFailed
         )
     }
 
@@ -143,6 +147,7 @@ public struct TickerHTTPResponse: Sendable {
             extraHeaders: merged,
             sseStream: sseStream,
             onTransportDelivered: onTransportDelivered,
+            onTransportFailed: onTransportFailed,
             onSSEFrameDelivered: onSSEFrameDelivered
         )
     }
@@ -157,6 +162,7 @@ public struct TickerHTTPResponse: Sendable {
             extraHeaders: extraHeaders,
             sseStream: sseStream,
             onTransportDelivered: callback,
+            onTransportFailed: onTransportFailed,
             onSSEFrameDelivered: onSSEFrameDelivered
         )
     }
@@ -241,6 +247,7 @@ public final class TickerMCPHandler {
     ) {
         self.store = store
         self.config = config
+        store.activityLog = config
         self.broker = broker
         self.templateStore = templateStore
         self.principalStore = principalStore
@@ -250,6 +257,14 @@ public final class TickerMCPHandler {
         self.onHUDCommand = onHUDCommand
         self.hudPresentation = hudPresentation
         self.onIncomingItem = onIncomingItem
+        do { try TickerResponseInboxStore(board: store).reconcile() }
+        catch { config.recordMCPActivity(toolName: "ticker_inbox", summary: "Inbox reconciliation failed", isError: true) }
+        for item in store.items where item.interaction?.response != nil {
+            store.wake.autoWake(item, store: store, broker: broker, resuming: true)
+        }
+        for item in store.items where item.interaction?.toSessionID != nil {
+            broker.routeQuestion(item, store: store, resuming: true)
+        }
         config.addAuthTokenRotationObserver { [weak broker] in
             broker?.closeSSEStreams(forPrincipalID: "legacy")
         }
@@ -735,7 +750,7 @@ public final class TickerMCPHandler {
             return .authorized(principal: principal, corsHeaders: corsHeaders)
         }
 
-        // A local session separates cooperating clients. It is never a Bearer credential.
+        // Session keys only apply on the unauthenticated loopback transport.
         let body = request.json
         let params = body?["params"] as? [String: Any]
         let args = params?["arguments"] as? [String: Any]
@@ -751,6 +766,10 @@ public final class TickerMCPHandler {
             }
             localID += ":" + token
         }
+        if !sessionAuthorized(localID, request: request) {
+            return .early(.json(["error": "Provide X-MiniBox-Session-Key or session_key for this session."],
+                                statusCode: 403, statusText: "Forbidden", extraHeaders: corsHeaders))
+        }
         let localPrincipal = TickerAuthenticatedPrincipal(
             id: localID,
             displayName: "Local Agent",
@@ -758,6 +777,23 @@ public final class TickerMCPHandler {
             isLegacyToken: true
         )
         return .authorized(principal: localPrincipal, corsHeaders: corsHeaders)
+    }
+
+    private func sessionAuthorized(_ id: String, request: TickerHTTPRequest, issuedKey: String? = nil) -> Bool {
+        guard let digest = principalStore.sessionDigest(id) else { return true }
+        let params = request.json?["params"] as? [String: Any]
+        let args = params?["arguments"] as? [String: Any]
+        guard let key = issuedKey ?? request.headers["x-minibox-session-key"]
+                ?? (args?["session_key"] as? String) ?? (request.json?["session_key"] as? String) else { return false }
+        return TickerPrincipalStore.constantTimeEquals(digest, MiniBoxContextVault.sha256Hex(key))
+    }
+
+    private func issueKey(for principal: TickerAuthenticatedPrincipal) -> String? {
+        guard let key = principalStore.issueSessionKey(principal.id) else { return nil }
+        // No waiter or stream opened under compatibility access can inherit the new identity.
+        broker.closeSSEStreams(forPrincipalID: principal.id)
+        broker.noteHeartbeat(principalID: principal.id)
+        return key
     }
 
     private func extractBearerToken(from authHeader: String?) -> String? {
@@ -775,7 +811,8 @@ public final class TickerMCPHandler {
     /// Prevents a revoked scoped/legacy token (or newly auth-locked server) from receiving a human response.
     private func isPrincipalStillActive(
         _ principal: TickerAuthenticatedPrincipal,
-        request: TickerHTTPRequest
+        request: TickerHTTPRequest,
+        issuedKey: String? = nil
     ) -> Bool {
         if !principal.isLegacyToken && principal.id != "local" {
             return principalStore.isPrincipalActive(id: principal.id)
@@ -790,6 +827,7 @@ public final class TickerMCPHandler {
         }
         let isRemote = Self.hasRemoteIngress(request)
         return !(config.requireAuthToken || isRemote || config.allowExternalBind)
+            && sessionAuthorized(principal.id, request: request, issuedKey: issuedKey)
     }
 
     /// Builds a transport-confirmed ACK callback for a responded wait outcome.
@@ -880,6 +918,21 @@ public final class TickerMCPHandler {
 
         if cleanPath.hasPrefix("/api/interactions/") {
             let remainder = String(cleanPath.dropFirst("/api/interactions/".count))
+            if remainder.hasSuffix("/reroute") {
+                let id = String(remainder.dropLast("/reroute".count))
+                guard request.method == "POST" else {
+                    return .json(["error": "POST required"], statusCode: 405, statusText: "Method Not Allowed")
+                }
+                guard let state = store.item(interactionID: id)?.interaction, principal.canAccessInteraction(state) else {
+                    return .json(["error": "Only the owner may reroute"], statusCode: 403, statusText: "Forbidden")
+                }
+                guard let rawID = request.json?["response_id"] as? String, let responseID = UUID(uuidString: rawID),
+                      let target = request.json?["to_session_id"] as? String, state.response?.id == responseID,
+                      broker.reroute(responseID: responseID, toPrincipalID: "local:" + target, store: store) else {
+                    return .json(["error": "Use the pending response and a live session"], statusCode: 409, statusText: "Conflict")
+                }
+                return .json(["ok": true, "rerouted_from": rawID, "to_session_id": target])
+            }
             if remainder.hasSuffix("/cancel") {
                 let interactionID = String(remainder.dropLast("/cancel".count))
                 if request.method == "POST" {
@@ -930,6 +983,9 @@ public final class TickerMCPHandler {
 
         if cleanPath.hasPrefix("/api/interactions/") {
             let remainder = String(cleanPath.dropFirst("/api/interactions/".count))
+            if remainder.hasSuffix("/reroute") {
+                return routeRESTInteractionsSync(request, cleanPath: cleanPath, principal: principal)
+            }
             if remainder.hasSuffix("/cancel") {
                 let interactionID = String(remainder.dropLast("/cancel".count))
                 if request.method == "POST" {
@@ -988,6 +1044,10 @@ public final class TickerMCPHandler {
               let recipient = item.interaction?.toSessionID, principal.id == "local:" + recipient else {
             return failure("Only the addressed session can answer.", 403, "Forbidden")
         }
+        guard let revision = args["question_revision"] as? String,
+              UUID(uuidString: revision) == item.interaction?.questionRevision else {
+            return failure("Use the current question_revision from ticker_inbox.", 409, "Conflict")
+        }
         let note = Self.nonEmptyString(args["note"])
         if item.interaction?.action(id: action)?.requiresInput == true && note == nil {
             return failure("Supply a note for this action.", 400, "Bad Request")
@@ -995,7 +1055,8 @@ public final class TickerMCPHandler {
         switch broker.commitResponse(interactionID: id, actionID: action, inputText: note,
                                      responder: recipient, answeringSession: recipient, store: store) {
         case .committed(let response), .alreadyResponded(let response):
-            let payload: [String: Any] = ["interaction_id": id, "response_id": response.id.uuidString, "status": "responded"]
+            let payload: [String: Any] = ["interaction_id": id, "response_id": response.id.uuidString, "status": "responded",
+                                          "responder_kind": response.responderKind, "session_key_required": principalStore.sessionDigest(principal.id) != nil]
             return .json(jsonRPCResult(id: rpcID, result: mcpToolJSONResponse(payload)))
         case .persistenceFailed(let reason):
             return failure(reason, 500, "Internal Server Error")
@@ -1006,12 +1067,14 @@ public final class TickerMCPHandler {
         }
     }
 
-    private func questions(for principal: TickerAuthenticatedPrincipal) -> [[String: Any]] {
+    private func questions(for principal: TickerAuthenticatedPrincipal, waiting: Bool = false) -> [[String: Any]] {
         guard principal.id.hasPrefix("local:") else { return [] }
         return store.items.compactMap { item in
             guard item.streamID == nil, let state = item.interaction, state.effectiveStatus.isOpen,
                   let recipient = state.toSessionID, principal.id == "local:" + recipient else { return nil }
+            if waiting && (state.questionDeliveredAt != nil || broker.inboxClaims.contains(state.questionRevision)) { return nil }
             var question: [String: Any] = [
+                "question_revision": state.questionRevision.uuidString,
                 "interaction_id": state.interactionID, "item_id": item.id.uuidString, "text": item.text,
                 "owner_principal_id": state.ownerPrincipalID, "to_session_id": recipient,
                 "actions": state.actions.map { $0.toDictionary() },
@@ -1019,7 +1082,18 @@ public final class TickerMCPHandler {
             ]
             question["full_content"] = item.fullContent
             question["details"] = item.details
+            question["input"] = state.input?.toDictionary()
+            question["expires_at"] = state.expiresAt.map(Self.iso8601String)
             return question
+        }
+    }
+
+    private func expiredQuestions(for principal: TickerAuthenticatedPrincipal) -> [TickerInteractionState] {
+        store.items.compactMap { item in
+            guard let state = item.interaction, state.ownerPrincipalID == principal.id, state.toSessionID != nil,
+                  state.effectiveStatus == .expired, state.expiryDeliveredAt == nil,
+                  !broker.inboxClaims.contains(state.questionRevision) else { return nil }
+            return state
         }
     }
 
@@ -1027,9 +1101,15 @@ public final class TickerMCPHandler {
                               request: TickerHTTPRequest, rpcID: Any? = nil) async -> TickerHTTPResponse {
         let waitMs = min(55_000, max(1, intValue(args["wait_ms"]) ?? 55_000))
         let inbox = TickerResponseInboxStore(board: store)
-        await broker.waitForInbox(principalID: principal.id, waitMs: waitMs) {
-            guard let entries = try? inbox.entries(for: principal) else { return true }
-            return entries.contains { $0.deliveredAt == nil && $0.acknowledgedAt == nil } || !questions(for: principal).isEmpty
+        let limit = Date().addingTimeInterval(Double(waitMs) / 1000)
+        let entries = try? inbox.entries(for: principal)
+        let next = entries?.filter { $0.pending && !broker.inboxClaims.contains($0.responseID) }.map(\.readyAt).min()
+        let immediate = entries == nil || !questions(for: principal, waiting: true).isEmpty || !expiredQuestions(for: principal).isEmpty
+        let current = await broker.waitForInbox(principalID: principal.id, until: immediate ? .distantPast : min(next ?? limit, limit))
+        if !current {
+            let payload: [String: Any] = ["superseded": true, "timed_out": false, "responses": [], "questions_for_you": [], "count": 0]
+            if let rpcID { return .json(jsonRPCResult(id: rpcID, result: mcpToolJSONResponse(payload))) }
+            return .json(payload)
         }
         guard isPrincipalStillActive(principal, request: request) else {
             return .json(["error": "Unauthorized"], statusCode: 401, statusText: "Unauthorized")
@@ -1060,41 +1140,84 @@ public final class TickerMCPHandler {
                 return failure("Unknown or expired since cursor. Retry without since.", code: 400)
             }
         }
-        let matches = candidates.filter { (history || $0.acknowledgedAt == nil) && (!waiting || $0.deliveredAt == nil) }
+        let now = Date()
+        let matches = candidates.filter {
+            (history || $0.pending) && (!waiting || ($0.readyAt <= now && !broker.inboxClaims.contains($0.responseID)))
+        }
         let page = Array(matches.prefix(limit))
         let rows = page.map { entry in
-            entry.dictionary(canReply: store.item(interactionID: entry.interactionID)?.interaction?.response?.id == entry.responseID)
+            var row = entry.dictionary(canReply: store.item(interactionID: entry.interactionID)?.interaction?.response?.id == entry.responseID)
+            if waiting && entry.deliveredAt != nil { row["redelivery_count"] = (entry.redeliveryCount ?? 0) + 1 }
+            return row
         }
         var result: [String: Any] = ["responses": rows, "count": page.count, "has_more": matches.count > limit,
                                      "next": NSNull(), "guidance": "No pending replies on this page."]
+        if principal.id.hasPrefix("local") { result["session_key_required"] = principalStore.sessionDigest(principal.id) != nil }
         result["next_cursor"] = page.last?.responseID.uuidString
         if let first = rows.first(where: { $0["terminal_phase"] == nil }) {
             result["next"] = first["next"]
             result["guidance"] = first["guidance"]
         }
         if !Self.hasRemoteIngress(request) { result["diagnostics"] = TickerResponseInboxStore.diagnostics(entries) }
-        let undelivered = page.filter { $0.deliveredAt == nil }
-        let questions = questions(for: principal)
+        let undelivered = page.filter { waiting || $0.deliveredAt == nil }
+        let questions = questions(for: principal, waiting: waiting)
+        let expired = expiredQuestions(for: principal)
+        result["expired_questions"] = expired.map { ["interaction_id": $0.interactionID, "question_revision": $0.questionRevision.uuidString,
+                                                     "status": "expired"] }
         result["questions_for_you"] = questions
-        if waiting { result["timed_out"] = page.isEmpty && questions.isEmpty }
+        if waiting { result["timed_out"] = page.isEmpty && questions.isEmpty && expired.isEmpty }
         if page.isEmpty, let question = questions.first {
-            result["next"] = ["tool": "ticker_answer", "arguments": ["interaction_id": question["interaction_id"]]] as [String: Any]
+            result["next"] = ["tool": "ticker_answer", "arguments": ["interaction_id": question["interaction_id"], "question_revision": question["question_revision"]]] as [String: Any]
             result["guidance"] = "Read questions_for_you and choose an action_id for ticker_answer."
         }
         let via = waiting ? "inbox_wait" : rpcID == nil ? "rest_inbox" : "mcp_inbox"
+        let ids = Set(undelivered.map(\.responseID))
+        let handed = questions.compactMap { question -> (String, UUID)? in
+            guard let id = question["interaction_id"] as? String, let state = store.item(interactionID: id)?.interaction,
+                  state.questionDeliveredAt == nil else { return nil }
+            return (id, state.questionRevision)
+        }
+        let notifications = handed + expired.map { ($0.interactionID, $0.questionRevision) }
+        let claims = (waiting ? ids : []).union(notifications.map { $0.1 })
+        broker.inboxClaims.formUnion(claims)
+        let failed: @MainActor @Sendable () -> Void = { [broker] in
+            broker.inboxClaims.subtract(claims)
+            broker.notifyInbox(principal.id)
+        }
         let hook: @MainActor @Sendable () -> Void = { [broker, store] in
+            broker.inboxClaims.subtract(claims)
             let now = Date()
-            try? inbox.markDelivered(Set(undelivered.map(\.responseID)), via: via, at: now)
+            for (id, revision) in notifications {
+                guard store.item(interactionID: id)?.interaction?.questionRevision == revision else { continue }
+                store.updateInteraction(interactionID: id) {
+                    if $0.ownerPrincipalID == principal.id { $0.expiryDeliveredAt = now }
+                    else { $0.questionDeliveredAt = now }
+                }
+            }
+            guard !ids.isEmpty else { return }
+            do { try inbox.markDelivered(ids, via: via, at: now, retry: waiting) }
+            catch { failed(); return }
             for entry in undelivered {
-                broker.markBoardDelivery(interactionID: entry.interactionID, expectedResponseID: entry.responseID,
-                                         via: via, at: now, store: store)
+                if entry.deliveredAt != nil {
+                    guard let state = store.item(interactionID: entry.interactionID)?.interaction,
+                          state.response?.id == entry.responseID, !state.hasReceipt else { continue }
+                    store.updateInteraction(interactionID: entry.interactionID) { $0.redeliveryCount = (entry.redeliveryCount ?? 0) + 1 }
+                } else {
+                    broker.markBoardDelivery(interactionID: entry.interactionID, expectedResponseID: entry.responseID,
+                                             via: via, at: now, store: store)
+                }
             }
         }
         if let rpcID {
             config.recordMCPActivity(toolName: waiting ? "ticker_wait" : "ticker_inbox", summary: "Read \(page.count) replies", isError: false)
             result = jsonRPCResult(id: rpcID, result: mcpToolJSONResponse(result))
         }
-        return .json(result, onTransportDelivered: undelivered.isEmpty ? nil : hook)
+        return .json(result, onTransportFailed: claims.isEmpty ? nil : failed, onTransportDelivered: ids.isEmpty && notifications.isEmpty ? nil : hook)
+    }
+
+    private func canRemove(_ item: TickerItem, principal: TickerAuthenticatedPrincipal, includePinned: Bool) -> Bool {
+        let owner = item.interaction?.ownerPrincipalID ?? item.authenticatedPrincipalID
+        return (owner ?? "local") == principal.id && (!item.isPinned || (includePinned && owner == principal.id))
     }
 
     private func routeRESTCommon(
@@ -1226,9 +1349,9 @@ public final class TickerMCPHandler {
                 return handleRESTPostItem(request: request, principal: principal)
 
             case "DELETE":
-                let removed = store.clear(keepPinned: false) { item in
-                    guard let interaction = item.interaction else { return false }
-                    return !Self.canPrincipal(principal, accessInteraction: interaction)
+                let include = TickerInteractionRuntime.parseBool(request.json?["include_pinned"] ?? Self.parseQueryParameters(from: request.path)["include_pinned"]) == true
+                let removed = store.clear(principal: principal.id) { [self] item in
+                    !canRemove(item, principal: principal, includePinned: include)
                 }
                 return .json(["ok": true, "removed": removed])
 
@@ -1248,16 +1371,16 @@ public final class TickerMCPHandler {
                 guard let uuid = UUID(uuidString: rawID) else {
                     return .json(["error": "Invalid item UUID"], statusCode: 400, statusText: "Bad Request")
                 }
+                let include = TickerInteractionRuntime.parseBool(request.json?["include_pinned"] ?? Self.parseQueryParameters(from: request.path)["include_pinned"]) == true
                 if let existing = store.items.first(where: { $0.id == uuid }),
-                   let interaction = existing.interaction,
-                   !Self.canPrincipal(principal, accessInteraction: interaction) {
+                   !canRemove(existing, principal: principal, includePinned: include) {
                     return .json(
-                        ["error": "Forbidden: item belongs to an interaction owned by another principal."],
+                        ["error": "Forbidden: item is pinned or belongs to another principal."],
                         statusCode: 403,
                         statusText: "Forbidden"
                     )
                 }
-                let removed = store.dismiss(id: uuid)
+                let removed = store.dismiss(id: uuid, principal: principal.id)
                 if removed {
                     return .json(["ok": true, "dismissed_id": uuid.uuidString])
                 }
@@ -1574,6 +1697,7 @@ public final class TickerMCPHandler {
                 return AsyncNativeToolOutcome(result: resp)
 
             case .success(let created):
+                let issuedKey = issueKey(for: principal)
                 let waitMs = Self.clampedWaitMs(intValue(arguments["wait_ms"]) ?? 15_000)
                 let outcome = await broker.waitForResponse(
                     interactionID: created.interactionID,
@@ -1581,15 +1705,16 @@ public final class TickerMCPHandler {
                     waitMs: waitMs,
                     store: store
                 )
-                guard isPrincipalStillActive(principal, request: request) else {
+                guard isPrincipalStillActive(principal, request: request, issuedKey: issuedKey) else {
                     config.recordMCPActivity(toolName: name, summary: "Revoked during wait: \(created.interactionID)", isError: true)
                     return AsyncNativeToolOutcome(result: [:], unauthorized: true)
                 }
                 var payload = waitPayload(outcome)
-                if outcome.status.isOpen { addListener(to: &payload, principal: principal) }
+                if outcome.status.isOpen && !outcome.superseded { addListener(to: &payload, principal: principal) }
                 let advisories = postAdvisories(arguments, principal: principal, item: store.item(interactionID: created.interactionID),
                                                 replay: created.idempotentReplay)
                 payload.merge(advisories) { _, new in new }
+                payload["session_key"] = issuedKey
                 payload["interaction_id"] = created.interactionID
                 payload["item_id"] = created.itemID.uuidString
                 payload["provenance"] = created.provenance
@@ -1686,6 +1811,7 @@ public final class TickerMCPHandler {
                     "active_count": store.activeItems.count,
                     "hud_visible": config.isHUDVisible
                 ]
+                payload["session_key"] = issueKey(for: principal)
                 if posted.rewrittenRemoteLocalhostURLs > 0 {
                     payload["rewritten_remote_localhost_urls"] = posted.rewrittenRemoteLocalhostURLs
                 }
@@ -1838,6 +1964,7 @@ public final class TickerMCPHandler {
             if let sessionID {
                 payload["session_id"] = sessionID
             }
+            payload["session_key"] = issueKey(for: principal)
             payload.merge(postAdvisories([:], principal: principal)) { _, new in new }
             response = mcpToolJSONResponse(payload)
             activitySummary = "Heartbeat (\(principal.displayName), \(pendingCount) pending)"
@@ -1883,6 +2010,7 @@ public final class TickerMCPHandler {
             activitySummary = "Returned \(slice.count) active item(s)"
 
         case "ticker_dismiss":
+            let include = arguments["include_pinned"] as? Bool == true
             let rawID = (arguments["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let rawDedupeKey = (arguments["dedupe_key"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -1893,16 +2021,15 @@ public final class TickerMCPHandler {
                     return response
                 }
                 if let existing = store.items.first(where: { $0.id == uuid }),
-                   let interaction = existing.interaction,
-                   !Self.canPrincipal(principal, accessInteraction: interaction) {
+                   !canRemove(existing, principal: principal, includePinned: include) {
                     response = mcpToolResponse(
-                        text: "Forbidden: item belongs to an interaction owned by another principal.",
+                        text: "Forbidden: item is pinned or belongs to another principal.",
                         isError: true
                     )
                     config.recordMCPActivity(toolName: name, summary: "Forbidden dismiss", isError: true)
                     return response
                 }
-                let removed = store.dismiss(id: uuid)
+                let removed = store.dismiss(id: uuid, principal: principal.id)
                 if !removed {
                     response = mcpToolResponse(text: "Item \(rawID) not found on board.", isError: true)
                     config.recordMCPActivity(toolName: name, summary: "Item not found", isError: true)
@@ -1916,10 +2043,7 @@ public final class TickerMCPHandler {
                 activitySummary = "Dismissed item \(uuid.uuidString.prefix(8))"
             } else if let key = rawDedupeKey, !key.isEmpty {
                 let matching = store.items.filter { $0.dedupeKey == key }
-                if matching.contains(where: { item in
-                    guard let interaction = item.interaction else { return false }
-                    return !Self.canPrincipal(principal, accessInteraction: interaction)
-                }) {
+                if matching.contains(where: { !canRemove($0, principal: principal, includePinned: include) }) {
                     response = mcpToolResponse(
                         text: "Forbidden: item with dedupe_key '\(key)' belongs to an interaction owned by another principal.",
                         isError: true
@@ -1927,7 +2051,7 @@ public final class TickerMCPHandler {
                     config.recordMCPActivity(toolName: name, summary: "Forbidden dismiss", isError: true)
                     return response
                 }
-                let removed = store.dismiss(dedupeKey: key)
+                let removed = store.dismiss(dedupeKey: key, principal: principal.id)
                 if !removed {
                     response = mcpToolResponse(text: "Item with dedupe_key '\(key)' not found on board.", isError: true)
                     config.recordMCPActivity(toolName: name, summary: "Key '\(key)' not found", isError: true)
@@ -1949,9 +2073,9 @@ public final class TickerMCPHandler {
             let keepPinned = (arguments["keep_pinned"] as? Bool) ?? false
             let rawChannel = (arguments["channel"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let targetChannel = (rawChannel?.isEmpty == false) ? rawChannel : nil
-            let removed = store.clear(keepPinned: keepPinned, channel: targetChannel) { item in
-                guard let interaction = item.interaction else { return false }
-                return !Self.canPrincipal(principal, accessInteraction: interaction)
+            let include = arguments["include_pinned"] as? Bool == true
+            let removed = store.clear(keepPinned: keepPinned, channel: targetChannel, principal: principal.id) { [self] item in
+                !canRemove(item, principal: principal, includePinned: include)
             }
             var payload: [String: Any] = [
                 "cleared": true,
@@ -2187,7 +2311,11 @@ public final class TickerMCPHandler {
         }
         result["interaction_id"] = state.interactionID
         result["item_id"] = item.id.uuidString
+        result["question_revision"] = state.questionRevision.uuidString
         result["response_id"] = state.response?.id.uuidString
+        if state.ownerPrincipalID.hasPrefix("local") {
+            result["session_key_required"] = principalStore.sessionDigest(state.ownerPrincipalID) != nil
+        }
         return result.merging(TickerProtocolContract.guidance(
             interactionID: state.interactionID, itemID: item.id, status: state.effectiveStatus,
             responseID: state.response?.id, phase: state.agentReceipt?.declaredByAgent == true ? state.agentReceipt?.phase.rawValue : nil,
@@ -2197,6 +2325,7 @@ public final class TickerMCPHandler {
 
     private func waitPayload(_ outcome: TickerWaitOutcome) -> [String: Any] {
         var result = outcome.toDictionary()
+        if outcome.superseded { return result }
         guard !outcome.forbidden, !outcome.notFound, let itemID = outcome.itemID else {
             result["next"] = NSNull()
             result["guidance"] = "Check the interaction ID and authenticated principal."
@@ -2204,7 +2333,11 @@ public final class TickerMCPHandler {
         }
         // A waiter can resume after the next turn has already started. Bind guidance to its own answer.
         let state = store.items.first { $0.id == itemID }?.interaction
+        result["question_revision"] = state?.questionRevision.uuidString
         result["response_id"] = outcome.response?.id.uuidString
+        if let owner = state?.ownerPrincipalID, owner.hasPrefix("local") {
+            result["session_key_required"] = principalStore.sessionDigest(owner) != nil
+        }
         let phase = state?.response?.id == outcome.response?.id && state?.agentReceipt?.declaredByAgent == true
             ? state?.agentReceipt?.phase.rawValue : nil
         if outcome.timedOut, let state, let item = store.items.first(where: { $0.id == itemID }) {
@@ -2232,14 +2365,17 @@ public final class TickerMCPHandler {
         guard principal.id.hasPrefix("local:") else { return }
         var next = payload["next"] as? [String: Any] ?? [:]
         let url = config.mcpPort == 4789 ? "" : " --url http://127.0.0.1:\(config.mcpPort)"
-        next["listen"] = "scripts/minibox-listen.sh --session-id \(principal.id.dropFirst(6))\(url)"
+        let path = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".minibox/bin/minibox-listen").path
+        next["listen"] = "\(path) --session-id \(principal.id.dropFirst(6))\(url)"
         payload["next"] = next
     }
 
     private func createdPayload(_ created: CreatedInteractionResult, _ arguments: [String: Any], principal: TickerAuthenticatedPrincipal) -> [String: Any] {
         let item = store.item(interactionID: created.interactionID)
         let advisories = postAdvisories(arguments, principal: principal, item: item, replay: created.idempotentReplay)
+        let key = issueKey(for: principal)
         var result = guided(created.toDictionary().merging(advisories) { _, new in new }, item: item)
+        result["session_key"] = key
         addListener(to: &result, principal: principal)
         return result
     }
@@ -2249,13 +2385,13 @@ public final class TickerMCPHandler {
     }
 
     private func waitingReplies(owner: String) -> [TickerInboxResponseEntry] {
-        ((try? TickerResponseInboxStore(board: store).entries(owner: owner)) ?? []).filter { $0.acknowledgedAt == nil }
+        ((try? TickerResponseInboxStore(board: store).entries(owner: owner)) ?? []).filter { $0.acknowledgedAt == nil && $0.supersededBy == nil }
     }
 
     private static func waitingRow(_ entry: TickerInboxResponseEntry) -> [String: Any] {
         ["interaction_id": entry.interactionID, "item_id": entry.itemID.uuidString, "response_id": entry.responseID.uuidString,
          "action_id": entry.actionID, "action_label": entry.actionLabel, "input_text": entry.note as Any? ?? NSNull(),
-         "responder": entry.responder as Any? ?? NSNull(),
+         "responder": entry.responder as Any? ?? NSNull(), "responder_kind": entry.responderKind ?? "human",
          "responded_at": iso8601String(entry.respondedAt)]
     }
 
@@ -2263,7 +2399,7 @@ public final class TickerMCPHandler {
                                 item: TickerItem? = nil, replay: Bool = false) -> [String: Any] {
         var result: [String: Any] = [:]
         if let entries = try? TickerResponseInboxStore(board: store).entries(for: principal) {
-            let pending = entries.filter { $0.acknowledgedAt == nil }
+            let pending = entries.filter { $0.acknowledgedAt == nil && $0.supersededBy == nil }
             if !pending.isEmpty {
                 result["pending_human_replies"] = pending.map(Self.waitingRow)
                 result["protocol_warning"] = "You have \(pending.count) unacknowledged replies. Read ticker_inbox. Confirm receipt with ticker_update(id, response_id, agent_receipt_phase: 'received'). For need_more_context, answer with ticker_reply. Nothing was approved by that message."
@@ -2412,6 +2548,10 @@ public final class TickerMCPHandler {
         remoteTailscalePeerIP: String? = nil
     ) -> Result<PostedItemResult, CardCreationError> {
         let origin = TickerReplyOrigin(arguments["origin"])
+        if let origin, origin.app == "t3code", let owner = principalStore.originOwner(origin), owner != principal.id {
+            return .failure(CardCreationError(message: "This T3 origin belongs to another session.",
+                                              summary: "Origin conflict", httpStatusCode: 403, httpStatusText: "Forbidden"))
+        }
         if arguments["origin"] != nil && origin == nil {
             return .failure(CardCreationError(message: "Invalid origin. Provide T3 environment_id and thread_id, or a plain HTTPS link.",
                                               summary: "Invalid origin", httpStatusCode: 400, httpStatusText: "Bad Request"))
@@ -2716,6 +2856,7 @@ public final class TickerMCPHandler {
             ))
         }
 
+        if let origin, origin.app == "t3code" { _ = principalStore.originOwner(origin, bindIfNew: principal.id) }
         onIncomingItem?(outcome.item)
         return .success(PostedItemResult(
             item: outcome.item,
@@ -2735,6 +2876,14 @@ public final class TickerMCPHandler {
         remoteTailscalePeerIP: String? = nil
     ) -> Result<CreatedInteractionResult, CardCreationError> {
         let recipient = Self.nonEmptyString(arguments["to_session_id"])
+        let target = TickerReplyOrigin(arguments["to_origin"])
+        if arguments["to_origin"] != nil {
+            guard let recipient, let target, target.app == "t3code",
+                  principalStore.originOwner(target).map({ $0 == "local:" + recipient }) ?? true else {
+                return .failure(CardCreationError(message: "Supply the recipient's T3 origin with to_session_id.",
+                                                  summary: "Invalid to_origin", httpStatusCode: 400, httpStatusText: "Bad Request"))
+            }
+        }
         if arguments["to_session_id"] != nil {
             guard let recipient, recipient.wholeMatch(of: /[A-Za-z0-9._-]{1,128}/) != nil,
                   principal.id.hasPrefix("local:"), principal.id != "local:" + recipient else {
@@ -2743,6 +2892,10 @@ public final class TickerMCPHandler {
             }
         }
         let origin = TickerReplyOrigin(arguments["origin"])
+        if let origin, origin.app == "t3code", let owner = principalStore.originOwner(origin), owner != principal.id {
+            return .failure(CardCreationError(message: "This T3 origin belongs to another session.",
+                                              summary: "Origin conflict", httpStatusCode: 403, httpStatusText: "Forbidden"))
+        }
         if arguments["origin"] != nil && origin == nil {
             return .failure(CardCreationError(message: "Invalid origin. Provide T3 environment_id and thread_id, or a plain HTTPS link.",
                                               summary: "Invalid origin", httpStatusCode: 400, httpStatusText: "Bad Request"))
@@ -3036,6 +3189,8 @@ public final class TickerMCPHandler {
         )
 
         interaction.toSessionID = recipient
+        interaction.toOrigin = target
+        interaction.beginQuestion(at: Date())
 
         // Validate explicit evidence and hash the original request before moving any headline overflow.
         let overflow = TickerProtocolContract.headlineOverflow(arguments)
@@ -3067,7 +3222,8 @@ public final class TickerMCPHandler {
             ))
         }
 
-        if let recipient { broker.notifyInbox("local:" + recipient) }
+        if recipient != nil { broker.routeQuestion(outcome.item, store: store) }
+        if let origin, origin.app == "t3code" { _ = principalStore.originOwner(origin, bindIfNew: principal.id) }
         onIncomingItem?(outcome.item)
 
         let storedInteraction = outcome.item.interaction ?? interaction
@@ -3155,6 +3311,7 @@ public final class TickerMCPHandler {
                 "item": posted.item.toDictionary(),
                 "active_count": store.activeItems.count
             ]
+            payload["session_key"] = issueKey(for: principal)
             if posted.rewrittenRemoteLocalhostURLs > 0 {
                 payload["rewritten_remote_localhost_urls"] = posted.rewrittenRemoteLocalhostURLs
             }
@@ -3310,7 +3467,9 @@ public final class TickerMCPHandler {
         let updatedFullContent = Self.nonEmptyString(json["full_content"]) ?? Self.nonEmptyString(json["raw_dump"])
         let idempotencyKey = Self.nonEmptyString(json["idempotency_key"])
 
-        let answersHim = store.item(interactionID: interactionID)?.interaction?.response?.asksForContext == true
+        if mode == .inform, json["actions"] != nil || json["input"] != nil || expiresIn != nil {
+            return .json(["error": "Remove question fields or use mode=ask."], statusCode: 400, statusText: "Bad Request")
+        }
         if !resolve, let item = store.item(interactionID: interactionID),
            item.interaction?.ownerPrincipalID == principal.id,
            TickerProtocolContract.requiresEvidence(for: item),
@@ -3350,8 +3509,7 @@ public final class TickerMCPHandler {
         if let err = outcome.errorMessage {
             return .json(["error": err], statusCode: 400, statusText: "Bad Request")
         }
-        if !resolve || answersHim,
-           !outcome.idempotentReplay,
+        if !outcome.idempotentReplay,
            let itemID = outcome.itemID,
            let refreshedItem = store.items.first(where: { $0.id == itemID }) {
             // A follow-up updates the existing interaction without going through store.post.
@@ -3402,6 +3560,7 @@ public final class TickerMCPHandler {
         let activeConfig = self.config
         let principalID = principal.id
         let isScopedPrincipal = !principal.isLegacyToken && principal.id != "local"
+        let sessionDigest = activePrincipalStore.sessionDigest(principalID)
         let expectedLegacyToken: String? = (principal.isLegacyToken && principal.id == "legacy")
             ? activeConfig.authToken.trimmingCharacters(in: .whitespacesAndNewlines)
             : nil
@@ -3446,6 +3605,10 @@ public final class TickerMCPHandler {
         }
 
         return .sse(onFrameDelivered: onFrameDelivered) { sendFrame, closeStream in
+            guard activePrincipalStore.sessionDigest(principalID) == sessionDigest else {
+                closeStream()
+                return {}
+            }
             // Re-verify principal validity synchronously on MainActor right before subscribing
             // so a revocation racing with the SSE header send cannot register an orphaned stream.
             if isScopedPrincipal && !activePrincipalStore.isPrincipalActive(id: principalID) {
@@ -3505,12 +3668,17 @@ public final class TickerMCPHandler {
     }
 
     private func update(uuid: UUID, json: [String: Any], principal: TickerAuthenticatedPrincipal) -> ProtocolResult {
-        let existing = store.items.first(where: { $0.id == uuid })
+        let receiptID = Self.nonEmptyString(json["response_id"]).flatMap(UUID.init(uuidString:))
+        let routed = receiptID != nil && json["agent_receipt_phase"] != nil &&
+            (try? TickerResponseInboxStore(board: store).entries(for: principal).contains {
+                $0.itemID == uuid && $0.responseID == receiptID && $0.reroutedFrom != nil
+            }) == true
+        let existing = routed ? nil : store.items.first(where: { $0.id == uuid })
         if let existing,
            let interaction = existing.interaction,
            !Self.canPrincipal(principal, accessInteraction: interaction) {
             return .json(
-                ["error": "Forbidden: item belongs to an interaction owned by another principal."],
+                ["error": "Forbidden: item is pinned or belongs to another principal."],
                 statusCode: 403,
                 statusText: "Forbidden"
             )
@@ -3612,9 +3780,9 @@ public final class TickerMCPHandler {
         let channel = json["channel"] as? String
         let url = json["url"] as? String
         let pinned = json["pinned"] as? Bool
-        let isRead = json["read"] as? Bool
+        let isRead = text != nil || details != nil || hasFullContentField ? false : json["read"] as? Bool
 
-        guard let updated = store.updateItem(
+        guard var updated = store.updateItem(
             id: uuid,
             text: text,
             details: details,
@@ -3642,9 +3810,20 @@ public final class TickerMCPHandler {
                 store.updateItemAndInteraction(interactionID: state.interactionID) { $0 = existing; $1 = state }
                 return .json(["error": "Cannot persist inbox receipt."], statusCode: 500, statusText: "Internal Server Error")
             }
+            if state.nextRecoveryAt != nil {
+                store.updateInteraction(interactionID: state.interactionID) { $0.nextRecoveryAt = nil }
+            }
             broker.noteHeartbeat(principalID: principal.id)
         }
-        if existing?.fullContent != updated.fullContent || existing?.text != updated.text { reader.read(updated) }
+        let changed = existing?.fullContent != updated.fullContent || existing?.text != updated.text || existing?.details != updated.details
+        if changed, let state = updated.interaction, state.toSessionID != nil, state.effectiveStatus.isOpen {
+            guard let revised = store.updateInteraction(interactionID: state.interactionID, { $0.beginQuestion(at: Date()) }) else {
+                return .json(["error": "Cannot persist question revision."], statusCode: 500, statusText: "Internal Server Error")
+            }
+            updated = revised
+            broker.routeQuestion(updated, store: store)
+        }
+        if changed { reader.read(updated) }
 
         return .json(guided([
             "ok": true, "updated": true,
@@ -4076,6 +4255,7 @@ public final class TickerMCPHandler {
                        "description": "Optional local session. Reuse on every call, including polls and receipts."]
         properties["session_id"] = session
         properties["agent_id"] = session
+        properties["session_key"] = ["type": "string", "description": "Local session key issued once by the first post, ask or heartbeat."]
         if let name = definition["name"] as? String, ["ticker_post_interactive", "ticker_ask"].contains(name) {
             properties["to_session_id"] = ["type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$",
                 "description": "Address another local agent session instead of asking the human."]
@@ -4084,6 +4264,10 @@ public final class TickerMCPHandler {
             properties["origin"] = ["type": "object", "description": TickerProtocolContract.originInstructions,
                 "required": ["app"], "properties": ["app": ["type": "string"], "environment_id": ["type": "string"],
                     "thread_id": ["type": "string"], "url": ["type": "string"]]] as [String: Any]
+        }
+        if properties["to_session_id"] != nil { properties["to_origin"] = properties["origin"] }
+        if let name = definition["name"] as? String, ["ticker_clear", "ticker_dismiss"].contains(name) {
+            properties["include_pinned"] = ["type": "boolean", "default": false] as [String: Any]
         }
         schema["properties"] = properties
         var result = definition
@@ -4268,7 +4452,8 @@ public final class TickerMCPHandler {
         [
             "name": "ticker_answer",
             "description": TickerProtocolContract.Tool.answer,
-            "inputSchema": ["type": "object", "required": ["interaction_id", "action_id"], "properties": [
+            "inputSchema": ["type": "object", "required": ["interaction_id", "question_revision", "action_id"], "properties": [
+                "question_revision": ["type": "string"],
                 "interaction_id": ["type": "string"], "action_id": ["type": "string"], "note": ["type": "string"]
             ]]
         ],
