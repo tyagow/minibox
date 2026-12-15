@@ -66,6 +66,10 @@ struct TickerTheaterDirectorView: View {
     @State private var veil: Double = 1
     @State private var railVeil: Double = 1
     @State private var lift: CGFloat = 0
+    /// The question's height and the two cards' height at the stage's width: when both do not fit the stage,
+    /// the cards fold to one pinned line and the question scrolls above it.
+    @State private var questionHeight: CGFloat = 0
+    @State private var footerHeight: CGFloat = 0
 
     private var live: TheaterDirectorScript { shown ?? script }
     private var liveIndex: Int { min(max(0, shownIndex ?? index), live.questions.count - 1) }
@@ -86,7 +90,9 @@ struct TickerTheaterDirectorView: View {
                     }
                 } else {
                     VStack(alignment: .leading, spacing: metrics.space(16)) {
-                        DirectorStepper(script: live, index: index, visited: visited, select: go)
+                        DirectorStepper(script: live, index: index, visited: visited,
+                                        compact: TheaterStageFit.compactStepper(height: proxy.size.height, metrics: metrics),
+                                        select: go)
                             .opacity(railVeil)
                             .theaterLayer(TheaterLayer.column)
                         HStack(alignment: .top, spacing: metrics.space(16)) {
@@ -188,21 +194,59 @@ struct TickerTheaterDirectorView: View {
     }
 
     /// The question on top, what comes next at the bottom: the stage card is always filled to its edges.
+    /// When the question and the two cards do not fit, the cards fold to one line pinned at the bottom
+    /// and the question scrolls above it, so nothing falls below the fold.
     private func stage(type: TheaterDirectorType) -> some View {
         GeometryReader { viewport in
-            ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: metrics.space(20)) {
-                    DirectorQuestionView(script: live, question: current, number: liveIndex + 1, depth: depth, type: type,
-                                         onPrevious: index > 0 ? { go(index - 1) } : nil,
-                                         onNext: index + 1 < script.questions.count ? { go(index + 1) } : nil)
-                        .id(current.kind)
-                    Spacer(minLength: 0)
-                    footer
+            let folded = TheaterStageFit.folds(question: questionHeight, footer: hasFooter ? footerHeight : 0,
+                                               viewport: viewport.size.height, metrics: metrics)
+            VStack(spacing: 0) {
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: metrics.space(20)) {
+                        DirectorQuestionView(script: live, question: current, number: liveIndex + 1, depth: depth, type: type,
+                                             onPrevious: index > 0 ? { go(index - 1) } : nil,
+                                             onNext: index + 1 < script.questions.count ? { go(index + 1) } : nil)
+                            .id(current.kind)
+                            .background(TheaterHeightReader { questionHeight = $0 })
+                        if folded {
+                            // The suggestion and its undo stay on the stage, under the question.
+                            if cutSuggests { cutCard(summary: false) }
+                        } else {
+                            Spacer(minLength: 0)
+                            footer.theaterLayer(TheaterLayer.stageFooter)
+                        }
+                    }
+                    .padding(.horizontal, metrics.space(36))
+                    .padding(.top, metrics.space(folded ? 18 : 28))
+                    .padding(.bottom, metrics.space(folded ? 18 + TheaterStageFit.fade : 28))
+                    .frame(maxWidth: .infinity, minHeight: folded ? 0 : viewport.size.height, alignment: .topLeading)
+                    .opacity(veil)
+                    .offset(y: lift)
                 }
-                .padding(.horizontal, metrics.space(36)).padding(.vertical, metrics.space(28))
-                .frame(maxWidth: .infinity, minHeight: viewport.size.height, alignment: .topLeading)
-                .opacity(veil)
-                .offset(y: lift)
+                // A soft edge over the last line says the question goes on below.
+                .mask {
+                    VStack(spacing: 0) {
+                        Rectangle()
+                        LinearGradient(colors: [.black, .black.opacity(folded ? 0 : 1)], startPoint: .top, endPoint: .bottom)
+                            .frame(height: metrics.space(TheaterStageFit.fade))
+                    }
+                }
+                if folded, hasFooter {
+                    foldedFooter
+                        .opacity(veil)
+                        .theaterLayer(TheaterLayer.stageFooter)
+                        .transition(.opacity)
+                }
+            }
+            // The two cards measured at the stage's width, out of sight, to know whether they fit.
+            .background(alignment: .top) {
+                footer
+                    .frame(width: max(0, viewport.size.width - 2 * metrics.space(36)))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .background(TheaterHeightReader { footerHeight = $0 })
+                    .hidden()
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
             }
         }
         .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous).fill(MiniBoxTheaterGlass.card))
@@ -211,15 +255,27 @@ struct TickerTheaterDirectorView: View {
         .theaterLayer(TheaterLayer.stage)
     }
 
+    private var nextQuestion: TheaterDirectorScript.Question? {
+        live.questions.indices.contains(liveIndex + 1) ? live.questions[liveIndex + 1] : nil
+    }
+
+    private var showsCut: Bool { !dismissedFirstQuestion }
+    private var hasFooter: Bool { showsCut || nextQuestion != nil }
+    private var askAction: (() -> Void)? {
+        live.cut.firstQuestion.isEmpty || !suggestsQuestion ? nil : { onAskAgent(askText) }
+    }
+    /// The cut card carries a suggestion (or its undo): folded, it stays on the stage under the question.
+    private var cutSuggests: Bool { showsCut && askAction != nil }
+
     /// What the private AI cut and the next question, side by side when they fit.
     @ViewBuilder private var footer: some View {
-        let next = live.questions.indices.contains(liveIndex + 1) ? live.questions[liveIndex + 1] : nil
-        let cut = !dismissedFirstQuestion
+        let next = nextQuestion
+        let cut = showsCut
         if cut || next != nil {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: metrics.space(16)) {
                     // Each card asks for 380 pt and shares what is left, so the pair fits a 1320 pt window side by side.
-                    if cut { cutCard.frame(minWidth: metrics.space(380), idealWidth: metrics.space(380), maxWidth: .infinity) }
+                    if cut { cutCard().frame(minWidth: metrics.space(380), idealWidth: metrics.space(380), maxWidth: .infinity) }
                     if let next { DirectorNext(question: next, number: liveIndex + 2, total: live.questions.count,
                                                onNext: { go(liveIndex + 1) })
                         .frame(minWidth: metrics.space(380), idealWidth: metrics.space(380), maxWidth: .infinity) }
@@ -227,16 +283,21 @@ struct TickerTheaterDirectorView: View {
                 VStack(alignment: .leading, spacing: metrics.space(16)) {
                     if let next { DirectorNext(question: next, number: liveIndex + 2, total: live.questions.count,
                                                onNext: { go(liveIndex + 1) }) }
-                    if cut { cutCard }
+                    if cut { cutCard() }
                 }
             }
-            .theaterLayer(TheaterLayer.stageFooter)
         }
     }
 
-    private var cutCard: some View {
-        DirectorCutCard(cut: live.cut, sendState: sendState, waiting: firstQuestionWaiting, onUndo: onUndo, onSeeAll: onSeeAll,
-                        onAsk: live.cut.firstQuestion.isEmpty || !suggestsQuestion ? nil : { onAskAgent(askText) },
+    /// The two cards as one line: "Sua IA cortou 2 de 5 trechos · Ver tudo" and "A seguir: <pergunta> →".
+    private var foldedFooter: some View {
+        DirectorFoldedFooter(cut: showsCut ? live.cut : nil, next: nextQuestion, onSeeAll: onSeeAll,
+                             onNext: nextQuestion == nil ? nil : { go(liveIndex + 1) })
+    }
+
+    private func cutCard(summary: Bool = true) -> some View {
+        DirectorCutCard(cut: live.cut, sendState: sendState, waiting: firstQuestionWaiting, showsSummary: summary,
+                        onUndo: onUndo, onSeeAll: onSeeAll, onAsk: askAction,
                         onDismiss: { withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.fade) { dismissedFirstQuestion = true } })
     }
 
@@ -256,6 +317,39 @@ enum TheaterLayer {
     static let band = "band"
     static let composer = "composer"
     static let sideConversation = "sideConversation"
+}
+
+/// When the Diretor's stage folds its two cards to one line, and when the stepper takes one line.
+enum TheaterStageFit {
+    /// The soft edge over the last line of a scrolling question, in points at 1.0×.
+    static let fade: CGFloat = 22
+
+    /// The question, the 20 pt gap, the cards and the stage's 28 pt top and bottom padding must fit the stage.
+    /// The question's height does not depend on the fold, so the choice never flips back and forth.
+    @MainActor static func folds(question: CGFloat, footer: CGFloat, viewport: CGFloat, metrics: MiniBoxScaleMetrics) -> Bool {
+        guard question > 0, footer > 0, viewport > 0 else { return false }
+        return question + metrics.space(20) + footer + 2 * metrics.space(28) > viewport + 0.5
+    }
+
+    /// Below this height (at 1.0×, grown with the text) the stepper over the stage shows each question on one line.
+    static let compactStepperBelow: CGFloat = 520
+
+    @MainActor static func compactStepper(height: CGFloat, metrics: MiniBoxScaleMetrics) -> Bool {
+        height < metrics.space(compactStepperBelow) * max(1, metrics.text)
+    }
+}
+
+/// Reports a view's height to the parent, on appear and on every change.
+struct TheaterHeightReader: View {
+    let onChange: (CGFloat) -> Void
+
+    var body: some View {
+        GeometryReader { proxy in
+            Color.clear
+                .onAppear { onChange(proxy.size.height) }
+                .onChange(of: proxy.size.height) { _, height in onChange(height) }
+        }
+    }
 }
 
 /// Where the conversation goes when it opens. In the Diretor it shares the left column, so the stage keeps its width.
@@ -373,33 +467,61 @@ private struct DirectorStepper: View {
     let script: TheaterDirectorScript
     let index: Int
     let visited: Set<Int>
+    /// A short window: each question on one line, number and title side by side.
+    var compact = false
     let select: (Int) -> Void
 
     var body: some View {
-        HStack(spacing: metrics.space(6)) {
+        HStack(spacing: metrics.space(compact ? 4 : 6)) {
             ForEach(Array(script.questions.enumerated()), id: \.offset) { i, question in
-                Button { select(i) } label: {
-                    VStack(spacing: metrics.space(5)) {
-                        DirectorNumber(number: i + 1, state: DirectorNumber.state(i, index: index, visited: visited, kind: question.kind), size: 28)
-                        Text(question.kind.title).font(metrics.font(13.5, weight: .semibold)).foregroundStyle(RadarGlass.primary)
-                            .multilineTextAlignment(.center).lineLimit(2)
-                        Text(question.kind == .decide && !script.decisions.isEmpty ? "fixo embaixo" : "\(question.seconds) s")
-                            .font(metrics.font(.caption)).monospacedDigit().foregroundStyle(RadarGlass.tertiary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, metrics.space(10))
-                    .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
-                        .fill(i == index ? Color.white.opacity(0.07) : .clear))
-                    .contentShape(Rectangle())
+                if compact {
+                    compactStep(i, question)
+                } else {
+                    fullStep(i, question)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(question.kind.title): \(question.gist)")
             }
         }
-        .padding(metrics.space(10))
+        .padding(metrics.space(compact ? 6 : 10))
         .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous).fill(MiniBoxTheaterGlass.card))
         .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous)
             .strokeBorder(MiniBoxTheaterGlass.rim, lineWidth: 1))
+    }
+
+    private func compactStep(_ i: Int, _ question: TheaterDirectorScript.Question) -> some View {
+        Button { select(i) } label: {
+            HStack(spacing: metrics.space(8)) {
+                DirectorNumber(number: i + 1, state: DirectorNumber.state(i, index: index, visited: visited, kind: question.kind), size: 24)
+                Text(question.kind.title).font(metrics.font(13.5, weight: .semibold)).foregroundStyle(RadarGlass.primary)
+                    .lineLimit(1).minimumScaleFactor(0.85).truncationMode(.tail)
+            }
+            .frame(maxWidth: .infinity, minHeight: metrics.controlHeight(30))
+            .padding(.horizontal, metrics.space(6)).padding(.vertical, metrics.space(4))
+            .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
+                .fill(i == index ? Color.white.opacity(0.07) : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(question.kind.title)
+        .accessibilityLabel("\(question.kind.title): \(question.gist)")
+    }
+
+    private func fullStep(_ i: Int, _ question: TheaterDirectorScript.Question) -> some View {
+        Button { select(i) } label: {
+            VStack(spacing: metrics.space(5)) {
+                DirectorNumber(number: i + 1, state: DirectorNumber.state(i, index: index, visited: visited, kind: question.kind), size: 28)
+                Text(question.kind.title).font(metrics.font(13.5, weight: .semibold)).foregroundStyle(RadarGlass.primary)
+                    .multilineTextAlignment(.center).lineLimit(2)
+                Text(question.kind == .decide && !script.decisions.isEmpty ? "fixo embaixo" : "\(question.seconds) s")
+                    .font(metrics.font(.caption)).monospacedDigit().foregroundStyle(RadarGlass.tertiary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, metrics.space(10))
+            .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
+                .fill(i == index ? Color.white.opacity(0.07) : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(question.kind.title): \(question.gist)")
     }
 }
 
@@ -989,6 +1111,62 @@ private struct DirectorNext: View {
     }
 }
 
+/// The cut card and "A seguir" folded to one line, pinned at the stage's bottom on a short window.
+/// Each half is still a click: "Ver tudo" opens the whole report, "A seguir" goes to the next question.
+private struct DirectorFoldedFooter: View {
+    @Environment(\.miniboxScale) private var metrics
+    let cut: TheaterDirectorScript.Cut?
+    let next: TheaterDirectorScript.Question?
+    let onSeeAll: () -> Void
+    let onNext: (() -> Void)?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Rectangle().fill(MiniBoxTheaterGlass.hairline).frame(height: 1)
+            ViewThatFits(in: .horizontal) {
+                line(namesNext: true)
+                line(namesNext: false)
+            }
+            // The same left edge as the question above it.
+            .padding(.horizontal, metrics.space(36))
+            .padding(.vertical, metrics.space(10))
+        }
+    }
+
+    private func line(namesNext: Bool) -> some View {
+        HStack(spacing: metrics.space(14)) {
+            if let cut { cutButton(cut) }
+            Spacer(minLength: metrics.space(8))
+            if let next, let onNext {
+                DirectorButton(title: namesNext ? "A seguir: \(next.kind.prompt)" : "A seguir", trailing: "arrow.right",
+                               primary: false, action: onNext)
+                    .help("Pergunta seguinte: \(next.kind.prompt) (→)")
+                    .accessibilityLabel("A seguir: \(next.kind.prompt)")
+            }
+        }
+    }
+
+    private func cutButton(_ cut: TheaterDirectorScript.Cut) -> some View {
+        let violet = MiniBoxTheme.PlaceAccent.chat.color
+        let title = cut.byAI ? "Sua IA cortou \(cut.total - cut.shown) de \(cut.total) trechos" : "Na tela: \(cut.shown) de \(cut.total) trechos"
+        return Button(action: onSeeAll) {
+            HStack(spacing: metrics.space(8)) {
+                Image(systemName: "scissors").font(metrics.iconFont(14, weight: .semibold)).foregroundStyle(violet)
+                Text(title).font(metrics.font(16, weight: .semibold)).foregroundStyle(violet)
+                    .lineLimit(1).truncationMode(.tail)
+                Text("Ver tudo →").font(metrics.font(16, weight: .semibold)).foregroundStyle(RadarGlass.metric)
+                    .lineLimit(1).fixedSize()
+            }
+            .frame(minHeight: metrics.controlHeight(38))
+            .contentShape(Rectangle())
+            .miniBoxFocusRing(cornerRadius: metrics.corner(MiniBoxTheme.Radius.small))
+        }
+        .buttonStyle(.plain)
+        .help(cut.reasons.isEmpty ? "Ver o relatório inteiro" : cut.reasons + " Ver o relatório inteiro.")
+        .accessibilityLabel(title + ". Ver o relatório inteiro")
+    }
+}
+
 /// What the private AI left out, and one quiet suggestion: the question the reader would send the agent first.
 private struct DirectorCutCard: View {
     @Environment(\.miniboxScale) private var metrics
@@ -996,6 +1174,8 @@ private struct DirectorCutCard: View {
     let sendState: TheaterSendState
     /// The click waits in its undo window: the buttons give their place to "Enviando… Desfazer".
     var waiting: TickerPendingChoice?
+    /// False when the stage folded its cards to one line: the line says what was cut, this card keeps the suggestion.
+    var showsSummary = true
     var onUndo: () -> Void = {}
     let onSeeAll: () -> Void
     let onAsk: (() -> Void)?
@@ -1004,16 +1184,7 @@ private struct DirectorCutCard: View {
     var body: some View {
         let violet = MiniBoxTheme.PlaceAccent.chat.color
         VStack(alignment: .leading, spacing: metrics.space(12)) {
-            Text(cut.byAI ? "Sua IA cortou \(cut.total - cut.shown) de \(cut.total) trechos" : "Na tela: \(cut.shown) de \(cut.total) trechos")
-                .font(metrics.font(.callout).weight(.bold)).tracking(1.6).textCase(.uppercase)
-                .foregroundStyle(violet)
-            (Text(cut.reasons + " ").foregroundStyle(RadarGlass.secondary)
-                + Text("Ver tudo →").foregroundStyle(RadarGlass.metric).fontWeight(.semibold))
-                .font(metrics.font(16))
-                .fixedSize(horizontal: false, vertical: true)
-                .onTapGesture(perform: onSeeAll)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction(named: "Ver o relatório inteiro", onSeeAll)
+            if showsSummary { summary(violet) }
             if let onAsk, !cut.firstQuestion.isEmpty {
                 if let waiting {
                     TickerUndoChoiceBar(choice: waiting, large: true, onUndo: onUndo)
@@ -1029,6 +1200,19 @@ private struct DirectorCutCard: View {
         .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous).fill(MiniBoxTheaterGlass.card))
         .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous)
             .strokeBorder(violet.opacity(0.35), lineWidth: 1))
+    }
+
+    @ViewBuilder private func summary(_ violet: Color) -> some View {
+            Text(cut.byAI ? "Sua IA cortou \(cut.total - cut.shown) de \(cut.total) trechos" : "Na tela: \(cut.shown) de \(cut.total) trechos")
+                .font(metrics.font(.callout).weight(.bold)).tracking(1.6).textCase(.uppercase)
+                .foregroundStyle(violet)
+            (Text(cut.reasons + " ").foregroundStyle(RadarGlass.secondary)
+                + Text("Ver tudo →").foregroundStyle(RadarGlass.metric).fontWeight(.semibold))
+                .font(metrics.font(16))
+                .fixedSize(horizontal: false, vertical: true)
+                .onTapGesture(perform: onSeeAll)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction(named: "Ver o relatório inteiro", onSeeAll)
     }
 
     /// One line, one click: "Perguntar ao agente: “…”" sends exactly the quoted question. The ✕ hides it.
