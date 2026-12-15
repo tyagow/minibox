@@ -17,6 +17,12 @@ Formato de cada entrada: `### O que mudou` com itens `- `, e `### Como testar` c
 
 ### O que mudou
 
+### Como testar
+
+## Build 508 · 15/12/2026 12:54
+
+### O que mudou
+
 - Teatro: em janela baixa ou com texto grande (1,44×), nada fica mais escondido embaixo do palco. Quando a pergunta e os dois cartões de baixo não cabem, os cartões "Sua IA cortou" e "A seguir" viram uma linha só, presa embaixo do palco: "Sua IA cortou 2 de 5 trechos · Ver tudo" e o botão "A seguir: O que aconteceu?". A pergunta rola acima dela, com uma borda suave que mostra que tem mais. A sugestão "Perguntar ao agente" continua no palco, logo abaixo da pergunta.
 - Teatro: em janela baixa, as cinco perguntas no alto ficam numa linha só (número e nome lado a lado). O nome inteiro aparece ao passar o mouse.
 - Teatro: em tela grande (1440 × 900) com texto normal, o palco fica igual a antes.
