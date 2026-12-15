@@ -93,3 +93,56 @@ An agent can address a question to another agent session: `ticker_post_interacti
 - End-to-end test (`Tests/MiniBoxTests/Veto2WayDeliveryE2ETests.swift`): in-process server on an ephemeral port with a temp data directory. Agent posts, goes idle with only a listener lease (route 2) or a T3 origin (route 1, with a fake `t3` command), human answers, agent receives within the target (p95 < 2 s), receipt is posted, phase reaches `received`. The same test fails on generation-4 code.
 - Latency benchmark: 50+ runs, p50/p95 reported.
 - Render-compare PNGs of every phase at 3 sizes (before/after), invented content only.
+
+## 4. Generation 5.1: changes after the Opus and Astra reviews
+
+Both independent reviews (Opus xhigh, Astra xhigh) agreed on the verdict: keep the storage core, the default-on T3 wake and `/api/inbox/wait`; change what "delivered" means. Findings are tracked as F1–F12 (Opus) and P0/P1 (Astra).
+
+### 4.1 Receipt drives delivery (F1, Astra P0-1)
+- `deliveredToAgentAt` keeps its meaning of *handed to a listener/transport* only. It never stops recovery.
+- Only `agentReceipt.phase >= received` for the exact response revision stops redelivery, wake retries and escalation.
+- `ticker_wait` / `/api/inbox/wait` return entries handed off but not receipted after 30 s (redelivery), with `redelivery_count`.
+- Wake schedule keyed on receipt: immediate (when no active waiter), 60 s, 5 min. New persisted fields on `TickerInteractionState`: `wakeResult: String?` (`started` | `queued` | `refused_pending_request` | `failed`), `wakeAttempts: Int`, `nextRecoveryAt: Date?`. Deadlines are recovered on app start.
+- Only an *active* wait counts as listening (no 90 s lease). A `callback_url` never counts as a live listener.
+- One waiter per session: a new wait supersedes the old one (old one returns `superseded`). Each response is claimed once per wake cycle.
+
+### 4.2 Durable, complete answers (Astra P0-2, P0-3)
+- The response inbox stores the complete versioned `TickerUserResponse` (selected_variant_id, visual_pins, decision_answers, form values, choices) and returns it.
+- On start, board and inbox are reconciled by response id; a responded card without an inbox entry gets one.
+- Amendments get a new revision id; delivery and receipts bind to the revision.
+
+### 4.3 Identity (F9, Astra P0-4)
+- The server issues a random `session_key` per local session on first use (returned once, in the post/ask result and from `ticker_heartbeat`). Calls that read, claim, receipt or answer for a session must present it (header `X-MiniBox-Session-Key` or argument `session_key`), compared in constant time. Calls without it keep working only for sessions that have never been issued a key (compatibility), and the result says so.
+- The listener reads the key from `MINIBOX_SESSION_KEY` or a 0600 file, never from argv.
+- A T3 origin is bound to the session that first posted with it.
+
+### 4.4 Replies never hide a question (F2, Astra P1)
+- `ticker_reply` with no `mode`: `ask` when `actions` or `input` are supplied or the human asked for context; otherwise `inform` only if the latest response has a `received` receipt; otherwise 400 with guidance. `inform` rejects question fields.
+- Any agent message sets `isRead = false` and is indexed into conversation history at once.
+- Mutating replies (`ask`, `resolve`) must carry the current turn's response id.
+
+### 4.5 Agent ↔ agent (F4, F8, Astra P1)
+- Each open question carries a `question_revision`; `ticker_answer` must match it.
+- A question is stamped as handed to its recipient so listeners do not spin; they wake only on new or changed questions.
+- `to_origin` lets the asker give the recipient's T3 thread for a wake. At the deadline the card escalates to Tiago, who can answer for the recipient (`responder_kind: human`). The asker is told when the question expires.
+- Responses carry `responder_kind: human | agent` everywhere, including Theater.
+
+### 4.6 Cards never vanish silently (Opus §5, Astra §5)
+- Capacity trim never drops pinned cards or answered cards without a receipt; it archives instead of deleting.
+- Agent `ticker_clear`, `DELETE /api/items`, `ticker_dismiss` skip pinned cards and cards owned by another principal unless `include_pinned: true` and the caller owns them.
+- Every removal records reason, principal, time and item id in the MCP activity log.
+
+### 4.7 Harness integration (F5, F11, Opus §1)
+- `MiniBoxAgentSkillInstaller` installs `minibox-listen` at an absolute path (`~/.minibox/bin/minibox-listen`) and Claude Code hooks: an `asyncRewake` hook that long-polls the inbox for the session; SessionStart/UserPromptSubmit hooks that inject pending replies as `additionalContext`; a Stop hook that blocks once when the session owns an open card with no listener and no origin. Codex: Stop hook only. `next.listen` returns the absolute path.
+- The listener retries on curl codes 7, 28, 52, 56 with backoff, exits when its parent dies, keeps one pidfile per session, and stops at the card's expiry.
+
+### 4.8 Honest UI (F10, Astra §4)
+- One evaluator (`TickerDeliveryPhase`) for bar, Radar, Theater and composer.
+- Phases: Enviado → Na fila ("leitura ainda não confirmada") → Chamando no T3 (only when `wakeResult` is `started`/`queued`; `queued` reads "IA ocupada · aviso na fila do T3") → Entregue ao ouvinte · leitura pendente (queued tone, not green) → Recebido (green) → Feito/Falhou. Unknown times show as "—", never invented.
+- Escalation at 60 s without a receipt, including after hand-off. Overdue answers stay as a persistent attention row in the bar even when the detail closes.
+- "Enviar a outra sessão ativa" calls `POST /api/interactions/<id>/reroute {response_id, to_session_id}` (broker `reroute(responseID:toPrincipalID:)`), listing `liveSessions()` with an active waiter or a heartbeat within 2 min.
+
+### 4.9 Release gate
+1. Real idle round trip: a real `minibox-listen` process on a test port, the agent "turn" ends, Tiago answers, the listener exits with the full decision, the test posts the receipt. Report p50/p95 to receipt separately from transport.
+2. Kill the consumer after hand-off, before the receipt: redelivery and escalation happen; restart the isolated server: deadlines resume.
+3. Spoofed session without key is refused; pinned report survives capacity pressure and agent clears.
