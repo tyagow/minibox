@@ -3,7 +3,29 @@ import Foundation
 import MiniBoxCore
 import Observation
 
-/// Observable state, preferences (`minibox.disk-sweep.*`), history log, and background scheduler for DiskSweep.
+/// Active tab inside the Saúde do Mac (`DiskSweep`) window.
+public enum MacHealthTab: String, CaseIterable, Identifiable, Sendable {
+    case system
+    case disk
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .system: "Sistema (M4)"
+        case .disk: "Disco"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .system: "cpu"
+        case .disk: "internaldrive"
+        }
+    }
+}
+
+/// Observable state, preferences (`minibox.disk-sweep.*`), history log, M4 pulse monitor, and Radar reporting.
 @MainActor
 @Observable
 public final class DiskSweepStore {
@@ -11,14 +33,20 @@ public final class DiskSweepStore {
 
     // MARK: - Scoped Preference Keys (Rule R06)
     public static let autoCleanEnabledKey = "minibox.disk-sweep.autoCleanEnabled"
+    public static let radarReportsEnabledKey = "minibox.disk-sweep.radarReportsEnabled"
     public static let scheduleHoursKey = "minibox.disk-sweep.scheduleHours"
     public static let lowDiskThresholdGBKey = "minibox.disk-sweep.lowDiskThresholdGB"
     public static let enabledAutoTargetsKey = "minibox.disk-sweep.enabledAutoTargets"
     public static let lastAutoCleanAtKey = "minibox.disk-sweep.lastAutoCleanAt"
     public static let lastScanAtKey = "minibox.disk-sweep.lastScanAt"
+    public static let lastRadarAlertAtKey = "minibox.disk-sweep.lastRadarAlertAt"
 
+    // MARK: - Disk State
+    public var activeTab: MacHealthTab = .system
     public var volume: DiskVolumeSnapshot
     public var results: [DiskSweepTargetResult] = []
+    public var scannedCount = 0
+    public var totalTargetCount: Int
     public var selectedTargetIDs: Set<String>
     public var autoTargetIDs: Set<String>
     public var isScanning = false
@@ -28,10 +56,25 @@ public final class DiskSweepStore {
     public var history: [DiskSweepHistoryEntry] = []
     public var molePath: String?
 
+    // MARK: - M4 System Pulse State
+    public var systemPulse: MacSystemPulseSnapshot
+    public var isRefreshingPulse = false
+    public var busySimulatorUDIDs: Set<String> = []
+    public var isShuttingDownAllSimulators = false
+
+    /// Wired by `MiniBoxAppMain` so reports post cleanly into Veto Radar with zero cross-tool imports (Rule R01).
+    @ObservationIgnored public var onPostRadarReport: (@MainActor (DiskSweepRadarReport) -> Void)?
+
     public var autoCleanEnabled: Bool {
         didSet {
             defaults.set(autoCleanEnabled, forKey: Self.autoCleanEnabledKey)
             if autoCleanEnabled { startSchedulerIfNeeded() }
+        }
+    }
+
+    public var radarReportsEnabled: Bool {
+        didSet {
+            defaults.set(radarReportsEnabled, forKey: Self.radarReportsEnabledKey)
         }
     }
 
@@ -65,11 +108,20 @@ public final class DiskSweepStore {
         }
     }
 
+    public var lastRadarAlertAt: Date? {
+        didSet {
+            if let lastRadarAlertAt {
+                defaults.set(lastRadarAlertAt.timeIntervalSince1970, forKey: Self.lastRadarAlertAtKey)
+            }
+        }
+    }
+
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let scanner: DiskSweepScanner
     @ObservationIgnored private let targets: [DiskSweepTarget]
     @ObservationIgnored private let historyURL: URL
     @ObservationIgnored private var scanTask: Task<Void, Never>?
+    @ObservationIgnored private var pulseTask: Task<Void, Never>?
     @ObservationIgnored private var schedulerTask: Task<Void, Never>?
 
     public init(
@@ -81,8 +133,10 @@ public final class DiskSweepStore {
         self.defaults = defaults
         self.scanner = scanner
         self.targets = targets
+        self.totalTargetCount = targets.count
         self.historyURL = historyURL ?? Self.defaultHistoryURL()
         self.volume = scanner.volumeSnapshot()
+        self.systemPulse = MacSystemPulseSnapshot()
         self.molePath = DiskSweepScanner.detectInstalledMolePath()
 
         let defaultAuto = Set(targets.filter(\.defaultAutoClean).map(\.id))
@@ -94,6 +148,12 @@ public final class DiskSweepStore {
         self.selectedTargetIDs = Set(targets.filter { $0.safety == .safeAuto }.map(\.id))
 
         self.autoCleanEnabled = defaults.bool(forKey: Self.autoCleanEnabledKey)
+        if defaults.object(forKey: Self.radarReportsEnabledKey) == nil {
+            self.radarReportsEnabled = true
+        } else {
+            self.radarReportsEnabled = defaults.bool(forKey: Self.radarReportsEnabledKey)
+        }
+
         let savedHours = defaults.integer(forKey: Self.scheduleHoursKey)
         self.schedule = DiskSweepSchedule(rawValue: savedHours) ?? .daily
         let savedThreshold = defaults.integer(forKey: Self.lowDiskThresholdGBKey)
@@ -103,6 +163,8 @@ public final class DiskSweepStore {
         self.lastAutoCleanAt = lastAutoEpoch > 0 ? Date(timeIntervalSince1970: lastAutoEpoch) : nil
         let lastScanEpoch = defaults.double(forKey: Self.lastScanAtKey)
         self.lastScanAt = lastScanEpoch > 0 ? Date(timeIntervalSince1970: lastScanEpoch) : nil
+        let lastAlertEpoch = defaults.double(forKey: Self.lastRadarAlertAtKey)
+        self.lastRadarAlertAt = lastAlertEpoch > 0 ? Date(timeIntervalSince1970: lastAlertEpoch) : nil
 
         self.history = Self.loadHistory(from: self.historyURL)
     }
@@ -110,15 +172,20 @@ public final class DiskSweepStore {
     // MARK: - Computed Metrics
 
     public var safeResults: [DiskSweepTargetResult] {
-        results.filter { $0.target.safety == .safeAuto }
+        orderedResults.filter { $0.target.safety == .safeAuto }
     }
 
     public var reviewResults: [DiskSweepTargetResult] {
-        results.filter { $0.target.safety == .manualReview }
+        orderedResults.filter { $0.target.safety == .manualReview }
     }
 
     public var inspectResults: [DiskSweepTargetResult] {
-        results.filter { $0.target.safety == .inspectOnly }
+        orderedResults.filter { $0.target.safety == .inspectOnly }
+    }
+
+    private var orderedResults: [DiskSweepTargetResult] {
+        let map = Dictionary(uniqueKeysWithValues: results.map { ($0.id, $0) })
+        return targets.compactMap { map[$0.id] }
     }
 
     public var selectedBytes: Int64 {
@@ -137,6 +204,10 @@ public final class DiskSweepStore {
 
     public var health: DiskVolumeSnapshot.Health {
         volume.health(thresholdGB: lowDiskThresholdGB)
+    }
+
+    public var topBarBadge: MacHealthBadgeState {
+        MacHealthBadgeState(volume: volume, pulse: systemPulse, lowDiskThresholdGB: lowDiskThresholdGB)
     }
 
     // MARK: - Selection & Auto-Clean Target Toggles
@@ -162,7 +233,83 @@ public final class DiskSweepStore {
         defaults.set(Array(autoTargetIDs).sorted(), forKey: Self.enabledAutoTargetsKey)
     }
 
-    // MARK: - Scan & Clean Actions
+    // MARK: - System Pulse Actions
+
+    public func refreshPulse() {
+        pulseTask?.cancel()
+        isRefreshingPulse = true
+        pulseTask = Task { [weak self] in
+            let snapshot = await Task.detached(priority: .utility) {
+                MacSystemPulseCollector.capture()
+            }.value
+            guard !Task.isCancelled, let self else { return }
+            self.systemPulse = snapshot
+            self.volume = self.scanner.volumeSnapshot()
+            self.isRefreshingPulse = false
+        }
+    }
+
+    public func shutdownSimulator(_ sim: MacBootedSimulator) {
+        guard !busySimulatorUDIDs.contains(sim.udid) else { return }
+        busySimulatorUDIDs.insert(sim.udid)
+        let udid = sim.udid
+        let name = sim.name
+        Task { [weak self] in
+            let ok = await Task.detached(priority: .userInitiated) {
+                MacSystemPulseCollector.shutdownSimulator(udid: udid)
+            }.value
+            guard let self else { return }
+            self.busySimulatorUDIDs.remove(udid)
+            ToastHUD.shared.show(
+                title: ok ? "Simulador desligado" : "Falha ao desligar simulador",
+                subtitle: name,
+                symbolName: ok ? "power" : "exclamationmark.triangle",
+                accent: ok ? MiniBoxTheme.signalGreen : MiniBoxTheme.signalAmber
+            )
+            self.refreshPulse()
+        }
+    }
+
+    public func shutdownAllSimulators() {
+        guard !isShuttingDownAllSimulators else { return }
+        let count = systemPulse.bootedSimulators.count
+        guard count > 0 else { return }
+        isShuttingDownAllSimulators = true
+        Task { [weak self] in
+            let ok = await Task.detached(priority: .userInitiated) {
+                MacSystemPulseCollector.shutdownAllSimulators()
+            }.value
+            guard let self else { return }
+            self.isShuttingDownAllSimulators = false
+            ToastHUD.shared.show(
+                title: ok ? "\(count) simulador(es) desligados" : "Não foi possível desligar todos",
+                subtitle: "RAM e processos de fundo liberados",
+                symbolName: "power",
+                accent: ok ? MiniBoxTheme.signalGreen : MiniBoxTheme.signalAmber
+            )
+            self.refreshPulse()
+        }
+    }
+
+    public func terminateBuild(_ build: MacActiveBuild) {
+        let pid = build.pid
+        let label = "\(build.tool) (\(build.workspaceLabel))"
+        Task { [weak self] in
+            let ok = await Task.detached(priority: .userInitiated) {
+                MacSystemPulseCollector.terminateBuild(pid: pid)
+            }.value
+            guard let self else { return }
+            ToastHUD.shared.show(
+                title: ok ? "Build encerrado" : "Processo já finalizado",
+                subtitle: label,
+                symbolName: "xmark.circle",
+                accent: ok ? MiniBoxTheme.signalAmber : MiniBoxTheme.PlaceAccent.snapshot.color
+            )
+            self.refreshPulse()
+        }
+    }
+
+    // MARK: - Parallel Streaming Disk Scan & Clean
 
     public func refreshVolume() {
         volume = scanner.volumeSnapshot()
@@ -171,29 +318,45 @@ public final class DiskSweepStore {
     public func scan() {
         scanTask?.cancel()
         isScanning = true
-        statusMessage = "Escaneando caches e builds…"
+        scannedCount = 0
+        totalTargetCount = targets.count
+        statusMessage = "Escaneando \(targets.count) categorias em paralelo…"
         let activeScanner = scanner
         let activeTargets = targets
 
         scanTask = Task { [weak self] in
-            let measured = await Task.detached(priority: .utility) {
-                await activeScanner.scanAll(targets: activeTargets)
-            }.value
-            guard !Task.isCancelled, let self else { return }
-            self.results = measured
-            self.volume = activeScanner.volumeSnapshot()
-            self.lastScanAt = Date()
-            self.isScanning = false
-            let reclaimable = self.safeReclaimableBytes
-            self.statusMessage = reclaimable > 0
-                ? "\(DiskSweepFormatter.bytes(reclaimable)) seguros prontos para limpar"
-                : "Caches seguros já estão limpos"
+            guard let store = self else { return }
+            await activeScanner.scanStreaming(targets: activeTargets) { result in
+                await store.receiveScannedResult(result)
+            }
+            guard !Task.isCancelled else { return }
+            store.finishScan(activeScanner: activeScanner)
         }
+    }
+
+    private func receiveScannedResult(_ result: DiskSweepTargetResult) {
+        if let idx = results.firstIndex(where: { $0.id == result.id }) {
+            results[idx] = result
+        } else {
+            results.append(result)
+        }
+        scannedCount += 1
+        statusMessage = "Escaneado \(scannedCount)/\(totalTargetCount) · \(DiskSweepFormatter.bytes(safeReclaimableBytes)) seguros"
+    }
+
+    private func finishScan(activeScanner: DiskSweepScanner) {
+        volume = activeScanner.volumeSnapshot()
+        lastScanAt = Date()
+        isScanning = false
+        let reclaimable = safeReclaimableBytes
+        statusMessage = reclaimable > 0
+            ? "\(DiskSweepFormatter.bytes(reclaimable)) seguros prontos para limpar"
+            : "Caches seguros já estão limpos"
     }
 
     public func cleanSelected() {
         guard !isCleaning else { return }
-        let chosen = results.filter { $0.target.safety != .inspectOnly && selectedTargetIDs.contains($0.id) && !$0.isEmpty }
+        let chosen = orderedResults.filter { $0.target.safety != .inspectOnly && selectedTargetIDs.contains($0.id) && !$0.isEmpty }
         guard !chosen.isEmpty else {
             statusMessage = "Nenhum item selecionado com espaço para liberar."
             return
@@ -205,6 +368,7 @@ public final class DiskSweepStore {
         guard !isCleaning else { return }
         Task { [weak self] in
             guard let self else { return }
+            let volumeBefore = self.scanner.volumeSnapshot()
             let activeScanner = self.scanner
             let allowedIDs = mode == .automatic ? self.autoTargetIDs : Set(self.targets.filter { $0.safety == .safeAuto }.map(\.id))
             let safeTargets = self.targets.filter { $0.safety == .safeAuto && allowedIDs.contains($0.id) }
@@ -218,11 +382,12 @@ public final class DiskSweepStore {
                 return activeScanner.clean(results: fresh, dryRun: false)
             }.value
 
-            self.finishClean(summary: summary, mode: mode)
+            self.finishClean(summary: summary, mode: mode, volumeBefore: volumeBefore)
         }
     }
 
     private func runClean(_ targetsToClean: [DiskSweepTargetResult], mode: DiskSweepHistoryEntry.Mode) {
+        let volumeBefore = scanner.volumeSnapshot()
         isCleaning = true
         statusMessage = "Limpando \(targetsToClean.count) categoria(s)…"
         let activeScanner = scanner
@@ -232,11 +397,11 @@ public final class DiskSweepStore {
                 activeScanner.clean(results: targetsToClean, dryRun: false)
             }.value
             guard let self else { return }
-            self.finishClean(summary: summary, mode: mode)
+            self.finishClean(summary: summary, mode: mode, volumeBefore: volumeBefore)
         }
     }
 
-    private func finishClean(summary: DiskSweepCleanSummary, mode: DiskSweepHistoryEntry.Mode) {
+    private func finishClean(summary: DiskSweepCleanSummary, mode: DiskSweepHistoryEntry.Mode, volumeBefore: DiskVolumeSnapshot) {
         isCleaning = false
         lastSummary = summary
         volume = scanner.volumeSnapshot()
@@ -264,11 +429,60 @@ public final class DiskSweepStore {
                 symbolName: "sparkles",
                 accent: MiniBoxTheme.signalGreen
             )
+
+            // Post full Markdown receipt to Veto Radar when enabled (always for auto-clean >= 250 MB or any manual clean >= 50 MB).
+            let reportThreshold: Int64 = mode == .automatic ? 250 * 1024 * 1024 : 50 * 1024 * 1024
+            if radarReportsEnabled, summary.bytesFreed >= reportThreshold {
+                let report = DiskSweepReportBuilder.cleanupReport(
+                    summary: summary,
+                    mode: mode,
+                    volumeBefore: volumeBefore,
+                    volumeAfter: volume,
+                    inspectResults: inspectResults,
+                    pulse: systemPulse
+                )
+                onPostRadarReport?(report)
+            }
         } else {
             statusMessage = summary.errors.isEmpty ? "Nada para remover." : "Alguns itens não puderam ser removidos."
         }
 
         scan()
+    }
+
+    // MARK: - Reports (Copy & Send to Veto Radar)
+
+    public func currentSnapshotReport() -> DiskSweepRadarReport {
+        DiskSweepReportBuilder.healthSnapshotReport(
+            volume: volume,
+            results: orderedResults,
+            pulse: systemPulse,
+            lowDiskThresholdGB: lowDiskThresholdGB,
+            isAlert: false
+        )
+    }
+
+    public func copyMarkdownReport() {
+        let report = currentSnapshotReport()
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(report.markdown, forType: .string)
+        ToastHUD.shared.show(
+            title: "Relatório copiado",
+            subtitle: "Markdown completo na área de transferência",
+            symbolName: "doc.on.doc",
+            accent: MiniBoxTheme.PlaceAccent.snapshot.color
+        )
+    }
+
+    public func sendReportToRadar() {
+        let report = currentSnapshotReport()
+        onPostRadarReport?(report)
+        ToastHUD.shared.show(
+            title: "Relatório enviado ao Radar",
+            subtitle: report.headline,
+            symbolName: "dot.radiowaves.left.and.right",
+            accent: MiniBoxTheme.PlaceAccent.radar.color
+        )
     }
 
     public func revealInFinder(path: String) {
@@ -286,12 +500,12 @@ public final class DiskSweepStore {
     public func startSchedulerIfNeeded() {
         guard schedulerTask == nil else { return }
         schedulerTask = Task { [weak self] in
-            // Initial quiet check 20s after launch so startup stays instant.
-            try? await Task.sleep(for: .seconds(20))
+            // Initial quiet check 15s after launch so startup stays instant.
+            try? await Task.sleep(for: .seconds(15))
             while !Task.isCancelled {
                 guard let self else { return }
-                self.evaluateBackgroundCheck()
-                try? await Task.sleep(for: .seconds(1800)) // check every 30 min
+                await self.evaluateBackgroundCheck()
+                try? await Task.sleep(for: .seconds(900)) // check every 15 min
             }
         }
     }
@@ -301,8 +515,13 @@ public final class DiskSweepStore {
         schedulerTask = nil
     }
 
-    public func evaluateBackgroundCheck(now: Date = Date()) {
+    public func evaluateBackgroundCheck(now: Date = Date()) async {
         refreshVolume()
+        let freshPulse = await Task.detached(priority: .utility) {
+            MacSystemPulseCollector.capture()
+        }.value
+        systemPulse = freshPulse
+
         let shouldClean = DiskSweepScanner.shouldRunAutoClean(
             enabled: autoCleanEnabled,
             schedule: schedule,
@@ -313,6 +532,27 @@ public final class DiskSweepStore {
         )
         if shouldClean, !isCleaning {
             cleanSafeNow(mode: .automatic)
+            return
+        }
+
+        let shouldAlert = DiskSweepScanner.shouldPostRadarAlert(
+            radarReportsEnabled: radarReportsEnabled,
+            volume: volume,
+            pulse: systemPulse,
+            lowDiskThresholdGB: lowDiskThresholdGB,
+            lastAlertAt: lastRadarAlertAt,
+            now: now
+        )
+        if shouldAlert {
+            lastRadarAlertAt = now
+            let alert = DiskSweepReportBuilder.healthSnapshotReport(
+                volume: volume,
+                results: orderedResults,
+                pulse: systemPulse,
+                lowDiskThresholdGB: lowDiskThresholdGB,
+                isAlert: true
+            )
+            onPostRadarReport?(alert)
         }
     }
 

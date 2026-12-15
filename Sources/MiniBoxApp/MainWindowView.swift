@@ -1,4 +1,5 @@
 import AppKit
+import DiskSweepTool
 import MiniBoxCore
 import PrismTool
 import SnapShotTool
@@ -9,6 +10,7 @@ struct MainWindowView<SettingsPage: View>: View {
     let navigation: MainNavigation
     let updater: MiniBoxUpdater
     let onSearch: () -> Void
+    let onDiskHealth: (() -> Void)?
     /// The view of a place. Radar, Chat and SnapShot are the main view of their app; Estúdio and Replay are a second view of one.
     var placeView: @MainActor (MainPlace, MiniApp) -> AnyView? = MainPlaceViews.standard
     @ViewBuilder let settings: () -> SettingsPage
@@ -16,11 +18,13 @@ struct MainWindowView<SettingsPage: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(navigation: MainNavigation, updater: MiniBoxUpdater, onSearch: @escaping () -> Void,
+         onDiskHealth: (() -> Void)? = nil,
          placeView: @escaping @MainActor (MainPlace, MiniApp) -> AnyView? = MainPlaceViews.standard,
          @ViewBuilder settings: @escaping () -> SettingsPage) {
         self.navigation = navigation
         self.updater = updater
         self.onSearch = onSearch
+        self.onDiskHealth = onDiskHealth
         self.placeView = placeView
         self.settings = settings
     }
@@ -29,7 +33,7 @@ struct MainWindowView<SettingsPage: View>: View {
         let place = navigation.place
         return VStack(spacing: 0) {
             MainGlassBar(navigation: navigation, update: UpdateNotice(updater.state), onSearch: onSearch,
-                         onUpdate: updater.downloadAndInstallUpdate)
+                         onDiskHealth: onDiskHealth, onUpdate: updater.downloadAndInstallUpdate)
             ZStack {
                 page(place).id(place)
                     .transition(reduceMotion ? .opacity : .asymmetric(insertion: .offset(y: 8).combined(with: .opacity), removal: .opacity))
@@ -177,6 +181,7 @@ struct MainGlassBar: View {
     let navigation: MainNavigation
     let update: UpdateNotice?
     let onSearch: () -> Void
+    let onDiskHealth: (() -> Void)?
     let onUpdate: () -> Void
     @Namespace private var glide
 
@@ -193,6 +198,9 @@ struct MainGlassBar: View {
                     GlassUpdatePill(update: update, action: onUpdate)
                         .transition(.scale(scale: 0.9).combined(with: .opacity))
                 }
+                if let onDiskHealth {
+                    diskHealthButton(action: onDiskHealth)
+                }
                 styleSwitch
                 GlassGhostButton(symbol: "magnifyingglass", name: "Buscar em tudo", shortcut: "⌘K", action: onSearch)
                     .background(MainGlassPalette.groupFill, in: Circle())
@@ -206,6 +214,25 @@ struct MainGlassBar: View {
         .miniBoxWindowDragHandle(zoomOnDoubleClick: true)
         .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.80), value: navigation.place)
         .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.72), value: update)
+    }
+
+    /// Direct top-bar trigger for Saúde do Mac (Disk + M4 System Pulse), lighting up when disk/swap/simulators need attention.
+    private func diskHealthButton(action: @escaping () -> Void) -> some View {
+        let badge = DiskSweepStore.shared.topBarBadge
+        let dotColor: Color? = switch badge.health {
+        case .healthy: nil
+        case .attention: MainGlassPalette.badgeAmberSRGB.color
+        case .critical: MainGlassPalette.badgeCoralSRGB.color
+        }
+        return GlassGhostButton(
+            symbol: "internaldrive",
+            name: badge.tooltip,
+            shortcut: "",
+            dot: dotColor,
+            action: action
+        )
+        .background(MainGlassPalette.groupFill, in: Circle())
+        .accessibilityLabel(badge.tooltip)
     }
 
     /// The quick switch of the app-wide transparency: one click goes Vidro → Fosco → Sólido, in every window at once.

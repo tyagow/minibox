@@ -1,7 +1,7 @@
 import MiniBoxCore
 import SwiftUI
 
-/// Native DiskSweep screen using MiniBox Obsidian & Veto Glass tokens exclusively.
+/// Native "Saúde do Mac" screen (Sistema M4 + Limpar Disco + Relatórios) using MiniBox tokens exclusively.
 public struct DiskSweepMainView: View {
     @Bindable var store: DiskSweepStore
     @Environment(\.miniboxScale) private var metrics
@@ -10,6 +10,8 @@ public struct DiskSweepMainView: View {
 
     @State private var expandedIDs: Set<String> = []
     @State private var confirmingClean = false
+    @State private var confirmingKillBuildPID: Int32?
+    @State private var sortProcessesByCPU = true
 
     public init(store: DiskSweepStore = .shared) {
         self.store = store
@@ -22,6 +24,493 @@ public struct DiskSweepMainView: View {
                 .fill(isGlass ? MiniBoxTheme.GlassShell.hairline : MiniBoxTheme.Obsidian.line)
                 .frame(height: 1)
 
+            tabStrip
+            Rectangle()
+                .fill(isGlass ? MiniBoxTheme.GlassShell.hairline : MiniBoxTheme.Obsidian.line)
+                .frame(height: 1)
+
+            if store.activeTab == .system {
+                systemTabBody
+            } else {
+                diskTabBody
+            }
+        }
+        .frame(minWidth: 700, minHeight: 540)
+        .background(.miniboxPageCanvas)
+        .foregroundStyle(MiniBoxTheme.Obsidian.ink)
+        .environment(\.colorScheme, .dark)
+        .onAppear {
+            store.refreshVolume()
+            store.refreshPulse()
+            if store.results.isEmpty && !store.isScanning {
+                store.scan()
+            }
+        }
+    }
+
+    // MARK: - Top Header & Tab Strip
+
+    private var headerBar: some View {
+        MiniBoxPlaceBar(
+            symbol: "internaldrive",
+            name: "Saúde do Mac",
+            phrase: headerPhrase,
+            color: overallAccent
+        ) {
+            HStack(spacing: metrics.space(MiniBoxTheme.Space.s2)) {
+                MiniBoxBarButton(
+                    "Copiar relatório",
+                    symbol: "doc.on.doc",
+                    help: "Copiar relatório completo em Markdown"
+                ) {
+                    store.copyMarkdownReport()
+                }
+                MiniBoxBarButton(
+                    "Enviar no Radar",
+                    symbol: "dot.radiowaves.left.and.right",
+                    help: "Postar diagnóstico completo no Veto Radar"
+                ) {
+                    store.sendReportToRadar()
+                }
+                MiniBoxBarButton(
+                    isRefreshingCurrentTab ? "Atualizando…" : "Atualizar",
+                    symbol: "arrow.clockwise",
+                    help: "Recalcular métricas ao vivo"
+                ) {
+                    if store.activeTab == .system {
+                        store.refreshPulse()
+                    } else {
+                        store.scan()
+                    }
+                }
+                .disabled(isRefreshingCurrentTab || store.isCleaning)
+            }
+        }
+    }
+
+    private var isRefreshingCurrentTab: Bool {
+        store.activeTab == .system ? store.isRefreshingPulse : store.isScanning
+    }
+
+    private var headerPhrase: String {
+        if store.activeTab == .system {
+            return store.systemPulse.bottleneckSummary
+        }
+        let free = DiskSweepFormatter.bytes(store.volume.availableBytes)
+        let total = DiskSweepFormatter.bytes(store.volume.totalBytes)
+        let pct = Int((store.volume.usedFraction * 100).rounded())
+        return "\(free) livres de \(total) · \(pct)% usado"
+    }
+
+    private var overallAccent: Color {
+        accentColor(for: store.topBarBadge.health)
+    }
+
+    private func accentColor(for health: DiskVolumeSnapshot.Health) -> Color {
+        switch health {
+        case .healthy: MiniBoxTheme.signalGreen
+        case .attention: MiniBoxTheme.signalAmber
+        case .critical: MiniBoxTheme.signalRed
+        }
+    }
+
+    private func actionToken(for health: DiskVolumeSnapshot.Health) -> MiniBoxTheme.ActionToken {
+        switch health {
+        case .healthy: MiniBoxTheme.actionToken(for: .positive)
+        case .attention: MiniBoxTheme.actionToken(for: .warning)
+        case .critical: MiniBoxTheme.actionToken(for: .destructive)
+        }
+    }
+
+    private var tabStrip: some View {
+        HStack(spacing: metrics.space(MiniBoxTheme.Space.s2)) {
+            ForEach(MacHealthTab.allCases) { tab in
+                let selected = store.activeTab == tab
+                let token = MiniBoxTheme.actionToken(for: selected ? .primaryMint : .secondary)
+                let radius = metrics.corner(MiniBoxTheme.Radius.control)
+                Button {
+                    withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.pop) {
+                        store.activeTab = tab
+                    }
+                    if tab == .system {
+                        store.refreshPulse()
+                    } else if store.results.isEmpty && !store.isScanning {
+                        store.scan()
+                    }
+                } label: {
+                    HStack(spacing: metrics.space(MiniBoxTheme.Space.s2)) {
+                        Image(systemName: tab.symbolName)
+                            .font(.system(size: metrics.icon(12), weight: .semibold))
+                        Text(tab.title)
+                            .font(metrics.font(12, weight: selected ? .semibold : .medium))
+                        if tab == .system && !store.systemPulse.bootedSimulators.isEmpty {
+                            Text("\(store.systemPulse.bootedSimulators.count) sims")
+                                .font(metrics.font(10, weight: .semibold, design: .monospaced))
+                                .opacity(0.85)
+                        }
+                        if tab == .disk && store.safeReclaimableBytes > 0 {
+                            Text(DiskSweepFormatter.bytes(store.safeReclaimableBytes))
+                                .font(metrics.font(10, weight: .semibold, design: .monospaced))
+                                .opacity(0.85)
+                        }
+                    }
+                    .foregroundStyle(token.foregroundColor)
+                    .padding(.horizontal, metrics.space(MiniBoxTheme.Space.s3))
+                    .frame(minHeight: metrics.controlHeight(30))
+                    .background(token.backgroundColor, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .strokeBorder(token.borderColor, lineWidth: 0.75)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+
+            Spacer()
+
+            Text("Atualizado \(DiskSweepFormatter.relativeDate(store.systemPulse.capturedAt))")
+                .font(metrics.font(.caption))
+                .foregroundStyle(MiniBoxTheme.Obsidian.faint)
+        }
+        .padding(.horizontal, metrics.space(MiniBoxTheme.Space.s4))
+        .padding(.vertical, metrics.space(MiniBoxTheme.Space.s2))
+    }
+
+    // MARK: - TAB 1: Sistema (M4 Ao Vivo)
+
+    private var systemTabBody: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: metrics.space(MiniBoxTheme.Space.s4)) {
+                systemKpiGrid
+                bootedSimulatorsCard
+                activeBuildsCard
+                processGroupsCard
+            }
+            .padding(metrics.space(MiniBoxTheme.Space.s4))
+        }
+    }
+
+    private var systemKpiGrid: some View {
+        let pulse = store.systemPulse
+        return HStack(spacing: metrics.space(MiniBoxTheme.Space.s3)) {
+            metricTile(
+                symbol: "cpu",
+                title: "Load CPU",
+                value: String(format: "%.1f", pulse.load1m),
+                detail: "\(pulse.cpuCoreCount) cores · 5m: \(String(format: "%.1f", pulse.load5m))",
+                accent: pulse.loadRatio >= 4 ? MiniBoxTheme.signalRed : (pulse.loadRatio >= 2 ? MiniBoxTheme.signalAmber : MiniBoxTheme.signalGreen)
+            )
+            metricTile(
+                symbol: "memorychip",
+                title: "Swap & RAM",
+                value: DiskSweepFormatter.bytes(pulse.swapUsedBytes),
+                detail: "\(pulse.memoryFreePercent)% RAM livre · \(DiskSweepFormatter.bytes(pulse.physicalMemoryBytes))",
+                accent: pulse.swapUsedGB >= 14 ? MiniBoxTheme.signalRed : (pulse.swapUsedGB >= 8 ? MiniBoxTheme.signalAmber : MiniBoxTheme.PlaceAccent.snapshot.color)
+            )
+            metricTile(
+                symbol: "apps.iphone",
+                title: "Simuladores",
+                value: "\(pulse.bootedSimulators.count)",
+                detail: pulse.bootedSimulators.isEmpty ? "Nenhum ligado" : "Ligados em segundo plano",
+                accent: pulse.bootedSimulators.count >= 4 ? MiniBoxTheme.signalRed : (pulse.bootedSimulators.count >= 2 ? MiniBoxTheme.signalAmber : MiniBoxTheme.signalGreen)
+            )
+            metricTile(
+                symbol: "flame",
+                title: "Processos & Térmica",
+                value: "\(pulse.totalProcessCount)",
+                detail: "Térmica: \(pulse.thermal.label)",
+                accent: pulse.thermal >= .serious ? MiniBoxTheme.signalRed : MiniBoxTheme.Obsidian.ink
+            )
+        }
+    }
+
+    private func metricTile(symbol: String, title: String, value: String, detail: String, accent: Color) -> some View {
+        let radius = metrics.corner(MiniBoxTheme.Radius.card)
+        return VStack(alignment: .leading, spacing: metrics.space(MiniBoxTheme.Space.s1)) {
+            HStack(spacing: metrics.space(MiniBoxTheme.Space.s1)) {
+                Image(systemName: symbol)
+                    .font(.system(size: metrics.icon(12), weight: .semibold))
+                    .foregroundStyle(accent)
+                Text(title)
+                    .font(metrics.font(.caption))
+                    .foregroundStyle(MiniBoxTheme.Obsidian.faint)
+            }
+            Text(value)
+                .font(metrics.font(20, weight: .bold, design: .monospaced))
+                .foregroundStyle(accent)
+                .contentTransition(.numericText())
+            Text(detail)
+                .font(metrics.font(.caption))
+                .foregroundStyle(MiniBoxTheme.Obsidian.muted)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(metrics.space(MiniBoxTheme.Space.s3))
+        .background(surfaceFill, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(MiniBoxTheme.Obsidian.line, lineWidth: 0.8)
+        )
+    }
+
+    private var bootedSimulatorsCard: some View {
+        let sims = store.systemPulse.bootedSimulators
+        let cardRadius = metrics.corner(MiniBoxTheme.Radius.card)
+        let destructive = MiniBoxTheme.actionToken(for: .destructive)
+        let btnRadius = metrics.corner(MiniBoxTheme.Radius.control)
+
+        return VStack(alignment: .leading, spacing: metrics.space(MiniBoxTheme.Space.s2)) {
+            HStack {
+                Text("Simuladores iOS ligados")
+                    .font(metrics.font(.headline))
+                    .foregroundStyle(MiniBoxTheme.Obsidian.ink)
+                Text("· \(sims.count)")
+                    .font(metrics.font(12, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(sims.isEmpty ? MiniBoxTheme.Obsidian.faint : MiniBoxTheme.signalAmber)
+                Spacer()
+                if !sims.isEmpty {
+                    Button {
+                        store.shutdownAllSimulators()
+                    } label: {
+                        HStack(spacing: metrics.space(MiniBoxTheme.Space.s1)) {
+                            Image(systemName: "power")
+                            Text(store.isShuttingDownAllSimulators ? "Desligando…" : "Desligar todos (\(sims.count))")
+                        }
+                        .font(metrics.font(12, weight: .semibold))
+                        .foregroundStyle(destructive.foregroundColor)
+                        .padding(.horizontal, metrics.space(MiniBoxTheme.Space.s3))
+                        .frame(minHeight: metrics.controlHeight(28))
+                        .background(destructive.backgroundColor, in: RoundedRectangle(cornerRadius: btnRadius, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: btnRadius, style: .continuous)
+                                .strokeBorder(destructive.borderColor, lineWidth: 0.75)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(store.isShuttingDownAllSimulators)
+                }
+            }
+
+            if sims.isEmpty {
+                Text("Nenhum simulador ligado agora — zero processos zumbis de CoreSimulator.")
+                    .font(metrics.font(.callout))
+                    .foregroundStyle(MiniBoxTheme.Obsidian.faint)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(metrics.space(MiniBoxTheme.Space.s3))
+                    .background(surfaceFill, in: RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                            .strokeBorder(MiniBoxTheme.Obsidian.line, lineWidth: 0.8)
+                    )
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(sims.enumerated()), id: \.element.id) { index, sim in
+                        HStack(spacing: metrics.space(MiniBoxTheme.Space.s3)) {
+                            Image(systemName: "iphone")
+                                .font(.system(size: metrics.icon(14), weight: .medium))
+                                .foregroundStyle(MiniBoxTheme.signalAmber)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(sim.name)
+                                    .font(metrics.font(13, weight: .semibold))
+                                    .foregroundStyle(MiniBoxTheme.Obsidian.ink)
+                                Text("\(sim.runtime) · \(sim.udid.prefix(8))…")
+                                    .font(metrics.font(11, design: .monospaced))
+                                    .foregroundStyle(MiniBoxTheme.Obsidian.faint)
+                            }
+                            Spacer()
+                            Button {
+                                store.shutdownSimulator(sim)
+                            } label: {
+                                Text(store.busySimulatorUDIDs.contains(sim.udid) ? "Desligando…" : "Desligar")
+                                    .font(metrics.font(11, weight: .semibold))
+                                    .foregroundStyle(destructive.foregroundColor)
+                                    .padding(.horizontal, metrics.space(MiniBoxTheme.Space.s2))
+                                    .frame(minHeight: metrics.controlHeight(28))
+                                    .background(destructive.backgroundColor, in: RoundedRectangle(cornerRadius: btnRadius, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(store.busySimulatorUDIDs.contains(sim.udid))
+                        }
+                        .padding(.horizontal, metrics.space(MiniBoxTheme.Space.s3))
+                        .padding(.vertical, metrics.space(MiniBoxTheme.Space.s2))
+                        if index < sims.count - 1 {
+                            Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(height: 1)
+                        }
+                    }
+                }
+                .background(surfaceFill, in: RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                        .strokeBorder(MiniBoxTheme.Obsidian.line, lineWidth: 0.8)
+                )
+            }
+        }
+    }
+
+    private var activeBuildsCard: some View {
+        let builds = store.systemPulse.activeBuilds
+        let cardRadius = metrics.corner(MiniBoxTheme.Radius.card)
+        let destructive = MiniBoxTheme.actionToken(for: .destructive)
+        let secondary = MiniBoxTheme.actionToken(for: .secondary)
+        let btnRadius = metrics.corner(MiniBoxTheme.Radius.control)
+
+        return VStack(alignment: .leading, spacing: metrics.space(MiniBoxTheme.Space.s2)) {
+            HStack {
+                Text("Builds e testes Swift ativos")
+                    .font(metrics.font(.headline))
+                    .foregroundStyle(MiniBoxTheme.Obsidian.ink)
+                Text("· \(builds.count)")
+                    .font(metrics.font(12, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(MiniBoxTheme.Obsidian.muted)
+                Spacer()
+                Text("Encerrar apenas se algum teste travou")
+                    .font(metrics.font(.caption))
+                    .foregroundStyle(MiniBoxTheme.Obsidian.faint)
+            }
+
+            if builds.isEmpty {
+                Text("Nenhum `swift-build`, `swift-test` ou `xcodebuild` rodando no momento.")
+                    .font(metrics.font(.callout))
+                    .foregroundStyle(MiniBoxTheme.Obsidian.faint)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(metrics.space(MiniBoxTheme.Space.s3))
+                    .background(surfaceFill, in: RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                            .strokeBorder(MiniBoxTheme.Obsidian.line, lineWidth: 0.8)
+                    )
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(builds.enumerated()), id: \.element.id) { index, build in
+                        HStack(spacing: metrics.space(MiniBoxTheme.Space.s3)) {
+                            Image(systemName: "hammer")
+                                .font(.system(size: metrics.icon(13), weight: .semibold))
+                                .foregroundStyle(MiniBoxTheme.PlaceAccent.snapshot.color)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(build.tool) · \(build.workspaceLabel)")
+                                    .font(metrics.font(13, weight: .semibold))
+                                    .foregroundStyle(MiniBoxTheme.Obsidian.ink)
+                                    .lineLimit(1)
+                                Text("PID \(build.pid) · rodando há \(build.elapsed)")
+                                    .font(metrics.font(11, design: .monospaced))
+                                    .foregroundStyle(MiniBoxTheme.Obsidian.faint)
+                            }
+                            Spacer()
+                            if confirmingKillBuildPID == build.pid {
+                                Button {
+                                    confirmingKillBuildPID = nil
+                                } label: {
+                                    Text("Cancelar")
+                                        .font(metrics.font(11, weight: .medium))
+                                        .foregroundStyle(secondary.foregroundColor)
+                                        .padding(.horizontal, metrics.space(MiniBoxTheme.Space.s2))
+                                        .frame(minHeight: metrics.controlHeight(28))
+                                        .background(secondary.backgroundColor, in: RoundedRectangle(cornerRadius: btnRadius, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    confirmingKillBuildPID = nil
+                                    store.terminateBuild(build)
+                                } label: {
+                                    Text("Confirmar")
+                                        .font(metrics.font(11, weight: .semibold))
+                                        .foregroundStyle(destructive.foregroundColor)
+                                        .padding(.horizontal, metrics.space(MiniBoxTheme.Space.s2))
+                                        .frame(minHeight: metrics.controlHeight(28))
+                                        .background(destructive.backgroundColor, in: RoundedRectangle(cornerRadius: btnRadius, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            } else {
+                                Button {
+                                    confirmingKillBuildPID = build.pid
+                                } label: {
+                                    Text("Encerrar")
+                                        .font(metrics.font(11, weight: .medium))
+                                        .foregroundStyle(destructive.foregroundColor)
+                                        .padding(.horizontal, metrics.space(MiniBoxTheme.Space.s2))
+                                        .frame(minHeight: metrics.controlHeight(28))
+                                        .background(destructive.backgroundColor, in: RoundedRectangle(cornerRadius: btnRadius, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, metrics.space(MiniBoxTheme.Space.s3))
+                        .padding(.vertical, metrics.space(MiniBoxTheme.Space.s2))
+                        if index < builds.count - 1 {
+                            Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(height: 1)
+                        }
+                    }
+                }
+                .background(surfaceFill, in: RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                        .strokeBorder(MiniBoxTheme.Obsidian.line, lineWidth: 0.8)
+                )
+            }
+        }
+    }
+
+    private var processGroupsCard: some View {
+        let groups = sortProcessesByCPU ? store.systemPulse.topByCPU : store.systemPulse.topByMemory
+        let cardRadius = metrics.corner(MiniBoxTheme.Radius.card)
+
+        return VStack(alignment: .leading, spacing: metrics.space(MiniBoxTheme.Space.s2)) {
+            HStack {
+                Text("Processos agrupados")
+                    .font(metrics.font(.headline))
+                    .foregroundStyle(MiniBoxTheme.Obsidian.ink)
+                Spacer()
+                HStack(spacing: metrics.space(MiniBoxTheme.Space.s1)) {
+                    pillButton(title: "Por CPU", isSelected: sortProcessesByCPU) {
+                        sortProcessesByCPU = true
+                    }
+                    pillButton(title: "Por RAM", isSelected: !sortProcessesByCPU) {
+                        sortProcessesByCPU = false
+                    }
+                }
+            }
+
+            VStack(spacing: 0) {
+                ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+                    HStack(spacing: metrics.space(MiniBoxTheme.Space.s3)) {
+                        Text("\(group.count)×")
+                            .font(metrics.font(11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(MiniBoxTheme.Obsidian.faint)
+                            .frame(width: 40, alignment: .trailing)
+                        Text(group.name)
+                            .font(metrics.font(13, weight: .medium))
+                            .foregroundStyle(MiniBoxTheme.Obsidian.ink)
+                            .lineLimit(1)
+                        Spacer()
+                        Text(String(format: "%.1f%% CPU", group.totalCPUPercent))
+                            .font(metrics.font(12, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(group.totalCPUPercent >= 100 ? MiniBoxTheme.signalAmber : MiniBoxTheme.Obsidian.muted)
+                            .frame(width: 96, alignment: .trailing)
+                        Text(DiskSweepFormatter.bytes(group.totalMemoryBytes))
+                            .font(metrics.font(12, weight: .medium, design: .monospaced))
+                            .foregroundStyle(MiniBoxTheme.PlaceAccent.snapshot.color)
+                            .frame(width: 76, alignment: .trailing)
+                    }
+                    .padding(.horizontal, metrics.space(MiniBoxTheme.Space.s3))
+                    .padding(.vertical, metrics.space(MiniBoxTheme.Space.s2))
+                    if index < groups.count - 1 {
+                        Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(height: 1)
+                    }
+                }
+            }
+            .background(surfaceFill, in: RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                    .strokeBorder(MiniBoxTheme.Obsidian.line, lineWidth: 0.8)
+            )
+        }
+    }
+
+    // MARK: - TAB 2: Disco
+
+    private var diskTabBody: some View {
+        VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: metrics.space(MiniBoxTheme.Space.s4)) {
                     volumeSummaryCard
@@ -44,60 +533,11 @@ public struct DiskSweepMainView: View {
 
             bottomActionDock
         }
-        .frame(minWidth: 640, minHeight: 500)
-        .background(.miniboxPageCanvas)
-        .foregroundStyle(MiniBoxTheme.Obsidian.ink)
-        .environment(\.colorScheme, .dark)
-        .onAppear {
-            store.refreshVolume()
-            if store.results.isEmpty && !store.isScanning {
-                store.scan()
-            }
-        }
     }
-
-    // MARK: - Top Bar
-
-    private var headerBar: some View {
-        MiniBoxPlaceBar(
-            symbol: "internaldrive",
-            name: "Limpar Disco",
-            phrase: headerPhrase,
-            color: healthAccent
-        ) {
-            HStack(spacing: metrics.space(MiniBoxTheme.Space.s2)) {
-                MiniBoxBarButton(
-                    store.isScanning ? "Escaneando…" : "Reescanear",
-                    symbol: "arrow.clockwise",
-                    help: "Recalcular caches e espaço livre"
-                ) {
-                    store.scan()
-                }
-                .disabled(store.isScanning || store.isCleaning)
-            }
-        }
-    }
-
-    private var headerPhrase: String {
-        let free = DiskSweepFormatter.bytes(store.volume.availableBytes)
-        let total = DiskSweepFormatter.bytes(store.volume.totalBytes)
-        let pct = Int((store.volume.usedFraction * 100).rounded())
-        return "\(free) livres de \(total) · \(pct)% usado"
-    }
-
-    private var healthAccent: Color {
-        switch store.health {
-        case .healthy: MiniBoxTheme.signalGreen
-        case .attention: MiniBoxTheme.signalAmber
-        case .critical: MiniBoxTheme.signalRed
-        }
-    }
-
-    // MARK: - Volume Summary Card
 
     private var volumeSummaryCard: some View {
         let cardRadius = metrics.corner(MiniBoxTheme.Radius.card)
-        let badgeToken = healthActionToken
+        let badgeToken = actionToken(for: store.health)
 
         return VStack(alignment: .leading, spacing: metrics.space(MiniBoxTheme.Space.s3)) {
             HStack(alignment: .center, spacing: metrics.space(MiniBoxTheme.Space.s3)) {
@@ -162,14 +602,6 @@ public struct DiskSweepMainView: View {
         )
     }
 
-    private var healthActionToken: MiniBoxTheme.ActionToken {
-        switch store.health {
-        case .healthy: MiniBoxTheme.actionToken(for: .positive)
-        case .attention: MiniBoxTheme.actionToken(for: .warning)
-        case .critical: MiniBoxTheme.actionToken(for: .destructive)
-        }
-    }
-
     private func kpiBlock(label: String, value: String, accent: Color) -> some View {
         VStack(alignment: .trailing, spacing: 2) {
             Text(label)
@@ -188,6 +620,7 @@ public struct DiskSweepMainView: View {
         let usedRatio = min(1, max(0, Double(store.volume.usedBytes) / total))
         let reclaimableRatio = min(usedRatio, max(0, Double(store.safeReclaimableBytes) / total))
         let solidUsedRatio = max(0, usedRatio - reclaimableRatio)
+        let diskAccent = accentColor(for: store.health)
 
         return VStack(alignment: .leading, spacing: metrics.space(MiniBoxTheme.Space.s1)) {
             GeometryReader { geo in
@@ -198,7 +631,7 @@ public struct DiskSweepMainView: View {
 
                     HStack(spacing: 0) {
                         Rectangle()
-                            .fill(healthAccent)
+                            .fill(diskAccent)
                             .frame(width: width * solidUsedRatio)
                         if reclaimableRatio > 0 {
                             Rectangle()
@@ -212,7 +645,7 @@ public struct DiskSweepMainView: View {
             .frame(height: 10)
 
             HStack(spacing: metrics.space(MiniBoxTheme.Space.s3)) {
-                legendDot(color: healthAccent, text: "Usado (\(DiskSweepFormatter.bytes(store.volume.usedBytes)))")
+                legendDot(color: diskAccent, text: "Usado (\(DiskSweepFormatter.bytes(store.volume.usedBytes)))")
                 legendDot(color: MiniBoxTheme.PlaceAccent.snapshot.color, text: "Limpeza segura (\(DiskSweepFormatter.bytes(store.safeReclaimableBytes)))")
                 Spacer()
                 Text("Total \(DiskSweepFormatter.bytes(store.volume.totalBytes))")
@@ -233,7 +666,7 @@ public struct DiskSweepMainView: View {
         }
     }
 
-    // MARK: - Auto-Clean Card
+    // MARK: - Auto-Clean & Radar Report Card
 
     private var autoCleanCard: some View {
         let cardRadius = metrics.corner(MiniBoxTheme.Radius.card)
@@ -302,8 +735,24 @@ public struct DiskSweepMainView: View {
                 }
             }
 
+            Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(height: 1)
+
             HStack(spacing: metrics.space(MiniBoxTheme.Space.s2)) {
-                Text(store.autoCleanEnabled ? "Ativa · limpa somente caches seguros e builds antigos" : "Desligada · ligue acima para manter o disco leve sem lembrar")
+                Image(systemName: "dot.radiowaves.left.and.right")
+                    .font(.system(size: metrics.icon(13), weight: .semibold))
+                    .foregroundStyle(MiniBoxTheme.PlaceAccent.radar.color)
+                Text("Enviar relatórios e alertas automáticos no Veto Radar")
+                    .font(metrics.font(.caption))
+                    .foregroundStyle(MiniBoxTheme.Obsidian.muted)
+                Spacer()
+                Toggle("", isOn: $store.radarReportsEnabled)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .accessibilityLabel("Enviar relatórios no Veto Radar")
+            }
+
+            HStack(spacing: metrics.space(MiniBoxTheme.Space.s2)) {
+                Text(store.autoCleanEnabled ? "Ativa · limpa caches seguros e builds inativos há 2h+" : "Desligada · ligue acima para manter o disco leve automaticamente")
                     .font(metrics.font(.caption))
                     .foregroundStyle(activeToken.foregroundColor)
                 Spacer()
@@ -330,9 +779,9 @@ public struct DiskSweepMainView: View {
 
     private var autoCleanStatusText: String {
         if let last = store.lastAutoCleanAt {
-            return "Última execução automática \(DiskSweepFormatter.relativeDate(last)) · nunca toca documentos, modelos nem backups."
+            return "Última execução automática \(DiskSweepFormatter.relativeDate(last)) · protege worktrees ativas, documentos, modelos e backups."
         }
-        return "Quando ativa, limpa automaticamente caches regeneráveis e builds parados há 2+ dias."
+        return "Quando ativa, limpa caches regeneráveis e builds inativos (2h+ em worktrees, 7+ dias em ~/workspace)."
     }
 
     private func pillButton(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
@@ -417,7 +866,7 @@ public struct DiskSweepMainView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .miniBoxIconLabel(name: isSelected ? "Desmarcar \(result.target.title)" : "Marcar \(result.target.title)", side: .bottom)
+                    .accessibilityLabel(isSelected ? "Desmarcar \(result.target.title)" : "Marcar \(result.target.title)")
                 } else {
                     Image(systemName: result.target.symbolName)
                         .font(.system(size: metrics.icon(15), weight: .medium))
@@ -484,7 +933,7 @@ public struct DiskSweepMainView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .miniBoxIconLabel(name: isExpanded ? "Recolher detalhes" : "Ver pastas encontradas", side: .bottom)
+                    .accessibilityLabel(isExpanded ? "Recolher detalhes" : "Ver pastas encontradas")
                 }
             }
             .padding(.horizontal, metrics.space(MiniBoxTheme.Space.s3))
@@ -562,8 +1011,6 @@ public struct DiskSweepMainView: View {
         }
     }
 
-    // MARK: - Scanning Placeholder
-
     private func historyRow(_ entry: DiskSweepHistoryEntry) -> some View {
         HStack(spacing: metrics.space(MiniBoxTheme.Space.s2)) {
             Text(entry.mode == .automatic ? "Automática" : "Manual")
@@ -583,11 +1030,13 @@ public struct DiskSweepMainView: View {
         }
     }
 
+    // MARK: - Scanning Placeholder
+
     private var scanningPlaceholder: some View {
         HStack(spacing: metrics.space(MiniBoxTheme.Space.s3)) {
             ProgressView()
                 .controlSize(.small)
-            Text("Medindo caches, builds em worktrees, modelos locais e backups…")
+            Text("Medindo caches, builds em worktrees, ~/workspace, modelos locais e backups…")
                 .font(metrics.font(.body))
                 .foregroundStyle(MiniBoxTheme.Obsidian.muted)
         }
@@ -614,7 +1063,7 @@ public struct DiskSweepMainView: View {
 
             HStack(spacing: metrics.space(MiniBoxTheme.Space.s3)) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(confirmingClean ? "Confirmar remoção permanente dos selecionados?" : "Selecionados para limpeza")
+                    Text(confirmingClean ? "Confirmar remoção dos selecionados?" : "Selecionados para limpeza")
                         .font(metrics.font(11, weight: .medium))
                         .foregroundStyle(confirmingClean ? MiniBoxTheme.signalAmber : MiniBoxTheme.Obsidian.faint)
                     Text(DiskSweepFormatter.bytes(store.selectedBytes))

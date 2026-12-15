@@ -6,10 +6,11 @@ import SwiftUI
 public final class DiskSweepMiniApp: MiniApp {
     public static let openActionID = "disk-sweep.open"
     public static let cleanSafeActionID = "disk-sweep.clean-safe"
+    public static let openSystemActionID = "disk-sweep.system"
 
     public let id = "disk-sweep"
-    public let name = "Limpar Disco"
-    public let tagline = "Monitora espaço em disco, limpa caches seguros e mantém o Mac leve automaticamente."
+    public let name = "Saúde do Mac"
+    public let tagline = "Monitora CPU, RAM, swap, simuladores e disco; limpa caches e builds inativos e envia relatórios no Radar."
     public let symbolName = "internaldrive"
     public let accentColor = MiniBoxTheme.signalGreen
     public let category: MiniAppCategory = .system
@@ -17,8 +18,14 @@ public final class DiskSweepMiniApp: MiniApp {
 
     public let store: DiskSweepStore
 
-    /// Wired by the host shell (`MiniBoxAppMain`) to open/focus the standalone DiskSweep window.
+    /// Wired by the host shell (`MiniBoxAppMain`) to open/focus the standalone Saúde do Mac window.
     public var onOpenMainWindow: (@MainActor () -> Void)?
+
+    /// Wired by the host shell (`MiniBoxAppMain`) to post reports/alerts into Veto Radar.
+    public var onPostRadarReport: (@MainActor (DiskSweepRadarReport) -> Void)? {
+        get { store.onPostRadarReport }
+        set { store.onPostRadarReport = newValue }
+    }
 
     public init(store: DiskSweepStore = .shared, registerMCPTools: Bool = true) {
         self.store = store
@@ -31,10 +38,17 @@ public final class DiskSweepMiniApp: MiniApp {
         [
             MiniAppMenuAction(
                 id: Self.openActionID,
-                title: "Limpar disco",
+                title: "Saúde do Mac e Limpar Disco",
                 symbolName: symbolName
             ) { [weak self] in
-                self?.openWindow()
+                self?.openWindow(tab: .disk)
+            },
+            MiniAppMenuAction(
+                id: Self.openSystemActionID,
+                title: "Monitor M4 (CPU, Swap e Simuladores)",
+                symbolName: "cpu"
+            ) { [weak self] in
+                self?.openWindow(tab: .system)
             },
             MiniAppMenuAction(
                 id: Self.cleanSafeActionID,
@@ -46,7 +60,10 @@ public final class DiskSweepMiniApp: MiniApp {
         ]
     }
 
-    public func openWindow() {
+    public func openWindow(tab: MacHealthTab? = nil) {
+        if let tab {
+            store.activeTab = tab
+        }
         onOpenMainWindow?()
         triggerPrimaryAction()
     }
@@ -57,6 +74,7 @@ public final class DiskSweepMiniApp: MiniApp {
 
     public func triggerPrimaryAction() {
         store.refreshVolume()
+        store.refreshPulse()
         if store.results.isEmpty && !store.isScanning {
             store.scan()
         }
@@ -66,7 +84,7 @@ public final class DiskSweepMiniApp: MiniApp {
         AnyView(DiskSweepMainView(store: store).miniBoxDisplay())
     }
 
-    // MARK: - MCP (Read-Only Disk Status)
+    // MARK: - MCP (Read-Only Disk & M4 Health Status)
 
     private static func registerMCPTools(store: DiskSweepStore) {
         MiniBoxMCPRegistry.shared.register(
@@ -105,6 +123,29 @@ public final class DiskSweepMiniApp: MiniApp {
                     lines.append("- [\(item.target.safety.rawValue)] \(item.target.title): \(DiskSweepFormatter.bytes(item.totalBytes)) (\(item.itemCount) items)")
                 }
                 return (lines.joined(separator: "\n"), false)
+            }
+        )
+
+        MiniBoxMCPRegistry.shared.register(
+            MiniBoxMCPTool(
+                name: "mac_health",
+                ownerAppID: "disk-sweep",
+                description: "Returns live macOS CPU load, RAM/Swap pressure, thermal state, booted iOS Simulators, active Swift builds, and top resource-consuming process groups (read-only).",
+                inputSchemaJSON: #"{"type":"object","properties":{}}"#
+            ) { _ in
+                let pulse = await Task.detached(priority: .utility) {
+                    MacSystemPulseCollector.capture()
+                }.value
+                store.systemPulse = pulse
+                store.refreshVolume()
+                let report = DiskSweepReportBuilder.healthSnapshotReport(
+                    volume: store.volume,
+                    results: store.results,
+                    pulse: pulse,
+                    lowDiskThresholdGB: store.lowDiskThresholdGB,
+                    isAlert: pulse.health == .critical
+                )
+                return (report.markdown, false)
             }
         )
     }

@@ -42,8 +42,9 @@ public enum DiskSweepDeletionMode: String, Codable, Sendable {
 public enum DiskSweepMatcher: Equatable, Hashable, Sendable {
     /// Remove the contents inside one or more home-relative directories (keeping the parent directory itself).
     case directoryContents([String])
-    /// Match concrete named directories (e.g. `.build`, `node_modules`) inside a home-relative parent tree up to `maxDepth`.
-    case namedSubdirectories(root: String, names: [String], maxDepth: Int, minAgeDays: Int)
+    /// Match concrete named directories (e.g. `.build`, `target`) inside a home-relative parent tree up to `maxDepth`,
+    /// skipping any directory modified within `minIdleHours` or currently referenced by a running process.
+    case namedSubdirectories(root: String, names: [String], maxDepth: Int, minIdleHours: Int)
     /// Match files/folders directly inside a home-relative directory that have not been modified in `minAgeDays` days.
     case staleChildren(root: String, minAgeDays: Int)
     /// Measure one or more home-relative paths for read-only inspection.
@@ -136,7 +137,7 @@ public struct DiskVolumeSnapshot: Equatable, Sendable {
             switch self {
             case .healthy: "Saudável"
             case .attention: "Atenção"
-            case .critical: "Disco quase cheio"
+            case .critical: "Crítico"
             }
         }
     }
@@ -182,6 +183,35 @@ public struct DiskVolumeSnapshot: Equatable, Sendable {
     }
 }
 
+/// Combined health indicator for the Veto main-window top bar.
+public struct MacHealthBadgeState: Equatable, Sendable {
+    public let health: DiskVolumeSnapshot.Health
+    public let tooltip: String
+    public let showsAlertDot: Bool
+
+    public init(volume: DiskVolumeSnapshot, pulse: MacSystemPulseSnapshot, lowDiskThresholdGB: Int) {
+        let diskHealth = volume.health(thresholdGB: lowDiskThresholdGB)
+        let pulseHealth = pulse.health
+        if diskHealth == .critical || pulseHealth == .critical {
+            self.health = .critical
+        } else if diskHealth == .attention || pulseHealth == .attention {
+            self.health = .attention
+        } else {
+            self.health = .healthy
+        }
+        self.showsAlertDot = self.health != .healthy
+
+        var parts = ["Saúde do Mac · \(DiskSweepFormatter.bytes(volume.availableBytes)) livres"]
+        if pulse.bootedSimulators.count >= 2 {
+            parts.append("\(pulse.bootedSimulators.count) sims")
+        }
+        if pulse.swapUsedGB >= 6 {
+            parts.append("Swap \(DiskSweepFormatter.bytes(pulse.swapUsedBytes))")
+        }
+        self.tooltip = parts.joined(separator: " · ")
+    }
+}
+
 /// Outcome of executing a clean run (manual or scheduled).
 public struct DiskSweepCleanSummary: Equatable, Sendable {
     public let bytesFreed: Int64
@@ -202,6 +232,176 @@ public struct DiskSweepCleanSummary: Equatable, Sendable {
         self.errors = errors
         self.targetTitles = targetTitles
         self.isDryRun = isDryRun
+    }
+}
+
+/// Structured Markdown report ready to post to Veto Radar or copy to the clipboard.
+public struct DiskSweepRadarReport: Equatable, Sendable {
+    public let headline: String
+    public let summary: String
+    public let markdown: String
+    public let dedupeKey: String
+    public let symbolName: String
+    public let isAlert: Bool
+
+    public init(
+        headline: String,
+        summary: String,
+        markdown: String,
+        dedupeKey: String,
+        symbolName: String = "internaldrive",
+        isAlert: Bool = false
+    ) {
+        self.headline = headline
+        self.summary = summary
+        self.markdown = markdown
+        self.dedupeKey = dedupeKey
+        self.symbolName = symbolName
+        self.isAlert = isAlert
+    }
+}
+
+/// Pure report generator for cleanup receipts, manual snapshots, and M4 health alerts.
+public enum DiskSweepReportBuilder {
+    public static func cleanupReport(
+        summary: DiskSweepCleanSummary,
+        mode: DiskSweepHistoryEntry.Mode,
+        volumeBefore: DiskVolumeSnapshot,
+        volumeAfter: DiskVolumeSnapshot,
+        inspectResults: [DiskSweepTargetResult],
+        pulse: MacSystemPulseSnapshot
+    ) -> DiskSweepRadarReport {
+        let freed = DiskSweepFormatter.bytes(summary.bytesFreed)
+        let beforeFree = DiskSweepFormatter.bytes(volumeBefore.availableBytes)
+        let afterFree = DiskSweepFormatter.bytes(volumeAfter.availableBytes)
+        let modeLabel = mode == .automatic ? "Limpeza automática" : "Limpeza manual"
+
+        let headline = "\(modeLabel) liberou \(freed) · \(afterFree) livres"
+        let shortSummary = "\(summary.itemsRemoved) itens removidos (\(beforeFree) → \(afterFree) livres)"
+
+        var md: [String] = [
+            "# Relatório — Saúde do Mac (\(modeLabel))",
+            "",
+            "Tiago solicitou o acompanhamento contínuo de disco e recursos no MiniBox.",
+            "",
+            "## Resumo do Disco",
+            "| Métrica | Antes | Depois |",
+            "|---|---:|---:|",
+            "| Espaço livre | \(beforeFree) | **\(afterFree)** |",
+            "| Uso do volume | \(Int((volumeBefore.usedFraction * 100).rounded()))% | \(Int((volumeAfter.usedFraction * 100).rounded()))% |",
+            "| Liberado nesta execução | — | **+\(freed)** (\(summary.itemsRemoved) itens) |",
+            "",
+            "## Categorias limpas",
+        ]
+
+        if summary.targetTitles.isEmpty {
+            md.append("- Nenhuma categoria alterada.")
+        } else {
+            for title in summary.targetTitles {
+                md.append("- \(title)")
+            }
+        }
+
+        if !summary.errors.isEmpty {
+            md.append("")
+            md.append("## Avisos (\(summary.errors.count))")
+            for err in summary.errors.prefix(6) {
+                md.append("- \(err)")
+            }
+        }
+
+        let topInspect = inspectResults.filter { $0.totalBytes > 0 }.sorted { $0.totalBytes > $1.totalBytes }
+        if !topInspect.isEmpty {
+            md.append("")
+            md.append("## Onde está o resto (só leitura)")
+            md.append("| Categoria | Tamanho |")
+            md.append("|---|---:|")
+            for row in topInspect {
+                md.append("| \(row.target.title) | \(DiskSweepFormatter.bytes(row.totalBytes)) |")
+            }
+        }
+
+        md.append("")
+        md.append("## Pulso do M4 agora")
+        md.append("- **Status:** \(pulse.bottleneckSummary)")
+        md.append("- **Memória livre:** \(pulse.memoryFreePercent)% · **Swap:** \(DiskSweepFormatter.bytes(pulse.swapUsedBytes)) · **Processos:** \(pulse.totalProcessCount)")
+        if !pulse.bootedSimulators.isEmpty {
+            md.append("- **Simuladores ligados (\(pulse.bootedSimulators.count)):** \(pulse.bootedSimulators.map(\.name).joined(separator: ", "))")
+        }
+
+        return DiskSweepRadarReport(
+            headline: headline,
+            summary: shortSummary,
+            markdown: md.joined(separator: "\n"),
+            dedupeKey: "disk-sweep-report-\(mode.rawValue)",
+            symbolName: "sparkles",
+            isAlert: false
+        )
+    }
+
+    public static func healthSnapshotReport(
+        volume: DiskVolumeSnapshot,
+        results: [DiskSweepTargetResult],
+        pulse: MacSystemPulseSnapshot,
+        lowDiskThresholdGB: Int,
+        isAlert: Bool
+    ) -> DiskSweepRadarReport {
+        let free = DiskSweepFormatter.bytes(volume.availableBytes)
+        let safeTotal = results.filter { $0.target.safety == .safeAuto }.reduce(Int64(0)) { $0 + $1.totalBytes }
+        let headline = isAlert
+            ? "M4 sob pressão · \(free) livres · \(pulse.bottleneckSummary)"
+            : "Relatório Saúde do Mac · \(free) livres · \(DiskSweepFormatter.bytes(safeTotal)) seguros p/ limpar"
+
+        var md: [String] = [
+            "# Saúde do Mac — Diagnóstico Completo",
+            "",
+            "## Disco",
+            "- **Livre:** \(free) de \(DiskSweepFormatter.bytes(volume.totalBytes)) (\(Int((volume.usedFraction * 100).rounded()))% usado)",
+            "- **Pronto para limpeza segura:** \(DiskSweepFormatter.bytes(safeTotal))",
+            "",
+            "## M4 (CPU, RAM, Swap e Simuladores)",
+            "- **Load:** \(String(format: "%.1f / %.1f / %.1f", pulse.load1m, pulse.load5m, pulse.load15m)) (\(pulse.cpuCoreCount) cores)",
+            "- **Swap:** \(DiskSweepFormatter.bytes(pulse.swapUsedBytes)) · **Memória livre:** \(pulse.memoryFreePercent)% · **Térmica:** \(pulse.thermal.label)",
+            "- **Processos totais:** \(pulse.totalProcessCount) · **Simuladores ligados:** \(pulse.bootedSimulators.count) · **Builds Swift ativos:** \(pulse.activeBuilds.count)",
+        ]
+
+        if !pulse.bootedSimulators.isEmpty {
+            md.append("")
+            md.append("### Simuladores ligados")
+            for sim in pulse.bootedSimulators {
+                md.append("- `\(sim.name)` (\(sim.runtime))")
+            }
+        }
+
+        if !pulse.topByCPU.isEmpty {
+            md.append("")
+            md.append("### Maiores consumidores de CPU")
+            md.append("| Grupo | Instâncias | CPU | RAM |")
+            md.append("|---|---:|---:|---:|")
+            for g in pulse.topByCPU.prefix(6) {
+                md.append("| \(g.name) | \(g.count)× | \(String(format: "%.1f%%", g.totalCPUPercent)) | \(DiskSweepFormatter.bytes(g.totalMemoryBytes)) |")
+            }
+        }
+
+        let nonZero = results.filter { $0.totalBytes > 0 }.sorted { $0.totalBytes > $1.totalBytes }
+        if !nonZero.isEmpty {
+            md.append("")
+            md.append("### Categorias de disco")
+            md.append("| Categoria | Tipo | Tamanho |")
+            md.append("|---|---|---:|")
+            for r in nonZero {
+                md.append("| \(r.target.title) | \(r.target.safety.sectionTitle) | \(DiskSweepFormatter.bytes(r.totalBytes)) |")
+            }
+        }
+
+        return DiskSweepRadarReport(
+            headline: headline,
+            summary: pulse.bottleneckSummary,
+            markdown: md.joined(separator: "\n"),
+            dedupeKey: isAlert ? "mac-health-alert" : "mac-health-snapshot",
+            symbolName: isAlert ? "exclamationmark.triangle.fill" : "internaldrive",
+            isAlert: isAlert
+        )
     }
 }
 
@@ -290,12 +490,22 @@ public enum DiskSweepCatalog {
         // MARK: Safe & regenerable (eligible for auto-clean)
         DiskSweepTarget(
             id: "worktree-builds",
-            title: "Builds antigos em worktrees",
-            detail: "Pastas .build e target intocadas há 2+ dias dentro de ~/.t3/worktrees",
+            title: "Builds inativos em worktrees (2h+)",
+            detail: "Pastas .build, target e .next paradas há 2h+ em ~/.t3/worktrees (protege worktrees com processo ativo)",
             symbolName: "hammer",
             safety: .safeAuto,
             deletionMode: .permanent,
-            matcher: .namedSubdirectories(root: ".t3/worktrees", names: [".build", "target", ".next"], maxDepth: 5, minAgeDays: 2),
+            matcher: .namedSubdirectories(root: ".t3/worktrees", names: [".build", "target", ".next"], maxDepth: 5, minIdleHours: 2),
+            defaultAutoClean: true
+        ),
+        DiskSweepTarget(
+            id: "workspace-stale-builds",
+            title: "Builds antigos em ~/workspace (7+ dias)",
+            detail: "Pastas .build, target, .next e .turbo intocadas há 7+ dias em projetos parados",
+            symbolName: "folder.badge.minus",
+            safety: .safeAuto,
+            deletionMode: .permanent,
+            matcher: .namedSubdirectories(root: "workspace", names: [".build", "target", ".next", ".turbo"], maxDepth: 4, minIdleHours: 168),
             defaultAutoClean: true
         ),
         DiskSweepTarget(
@@ -330,7 +540,7 @@ public enum DiskSweepCatalog {
         ),
         DiskSweepTarget(
             id: "js-pkg-caches",
-            title: "Caches npm, pnpm e Playwright",
+            title: "Caches npm e Playwright",
             detail: "Caches de pacotes Node/JS e navegadores de teste",
             symbolName: "cube",
             safety: .safeAuto,
@@ -361,7 +571,7 @@ public enum DiskSweepCatalog {
         DiskSweepTarget(
             id: "browser-caches",
             title: "Caches de navegadores",
-            detail: "Cache HTTP temporário de Chrome, Brave e Dia (não apaga logins nem histórico)",
+            detail: "Cache HTTP temporário de Chrome e Brave (não apaga logins nem histórico)",
             symbolName: "globe",
             safety: .safeAuto,
             deletionMode: .permanent,
@@ -435,7 +645,7 @@ public enum DiskSweepCatalog {
         DiskSweepTarget(
             id: "inspect-simulators",
             title: "Simuladores do Xcode",
-            detail: "Runtimes e dispositivos em CoreSimulator — gerencie com `xcrun simctl`",
+            detail: "Runtimes e dispositivos em CoreSimulator — gerencie na aba Sistema ou via `xcrun simctl`",
             symbolName: "apps.iphone",
             safety: .inspectOnly,
             deletionMode: .readOnly,

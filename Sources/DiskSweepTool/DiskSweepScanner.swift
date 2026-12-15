@@ -86,34 +86,91 @@ public struct DiskSweepScanner: Sendable {
         return true
     }
 
-    // MARK: - Scanning
+    /// Returns whether a directory (or its immediate owning worktree/project) is currently referenced by a running process.
+    public static func isPathReferencedByActiveProcess(_ candidatePath: String, rootPath: String, activeProcessArgsText: String) -> Bool {
+        guard !activeProcessArgsText.isEmpty else { return false }
+        if activeProcessArgsText.contains(candidatePath) { return true }
+
+        // Also check the top-level worktree / project container under `rootPath` (e.g. ~/.t3/worktrees/mi-ai/t3-xxxx)
+        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        guard candidatePath.hasPrefix(prefix) else { return false }
+        let relative = String(candidatePath.dropFirst(prefix.count))
+        let components = relative.split(separator: "/")
+        // For `.t3/worktrees/<repo>/<wt-id>/...`, protect `<root>/<repo>/<wt-id>`.
+        if rootPath.hasSuffix(".t3/worktrees"), components.count >= 2 {
+            let worktreeRoot = prefix + components[0] + "/" + components[1]
+            return activeProcessArgsText.contains(worktreeRoot)
+        }
+        // For `workspace/<repo>/...`, protect `<root>/<repo>`.
+        if let first = components.first {
+            let projectRoot = prefix + first
+            return activeProcessArgsText.contains(projectRoot)
+        }
+        return false
+    }
+
+    // MARK: - Parallel Streaming Scanning
 
     public func scanAll(
         targets: [DiskSweepTarget],
+        activeProcessArgsText: String? = nil,
         now: Date = Date()
     ) async -> [DiskSweepTargetResult] {
-        var results: [DiskSweepTargetResult] = []
-        results.reserveCapacity(targets.count)
-        for target in targets {
-            if Task.isCancelled { break }
-            let result = scan(target: target, now: now)
-            results.append(result)
+        let processArgs = activeProcessArgsText ?? MacSystemPulseCollector.captureActiveProcessArgsText()
+        var byID: [String: DiskSweepTargetResult] = [:]
+
+        await withTaskGroup(of: DiskSweepTargetResult.self) { group in
+            for target in targets {
+                group.addTask {
+                    self.scan(target: target, activeProcessArgsText: processArgs, now: now)
+                }
+            }
+            for await result in group {
+                byID[result.id] = result
+            }
         }
-        return results
+
+        return targets.compactMap { byID[$0.id] }
     }
 
-    public func scan(target: DiskSweepTarget, now: Date = Date()) -> DiskSweepTargetResult {
+    /// Scans all targets concurrently and delivers each finished result immediately for progressive UI rendering.
+    public func scanStreaming(
+        targets: [DiskSweepTarget],
+        activeProcessArgsText: String? = nil,
+        now: Date = Date(),
+        onResult: @escaping @Sendable (DiskSweepTargetResult) async -> Void
+    ) async {
+        let processArgs = activeProcessArgsText ?? MacSystemPulseCollector.captureActiveProcessArgsText()
+        await withTaskGroup(of: DiskSweepTargetResult.self) { group in
+            for target in targets {
+                group.addTask {
+                    self.scan(target: target, activeProcessArgsText: processArgs, now: now)
+                }
+            }
+            for await result in group {
+                if Task.isCancelled { break }
+                await onResult(result)
+            }
+        }
+    }
+
+    public func scan(
+        target: DiskSweepTarget,
+        activeProcessArgsText: String = "",
+        now: Date = Date()
+    ) -> DiskSweepTargetResult {
         let fm = FileManager.default
         switch target.matcher {
         case .directoryContents(let relativePaths):
             return scanDirectoryContents(target: target, relativePaths: relativePaths, fileManager: fm, now: now)
-        case .namedSubdirectories(let root, let names, let maxDepth, let minAgeDays):
+        case .namedSubdirectories(let root, let names, let maxDepth, let minIdleHours):
             return scanNamedSubdirectories(
                 target: target,
                 root: root,
                 names: Set(names),
                 maxDepth: maxDepth,
-                minAgeDays: minAgeDays,
+                minIdleHours: minIdleHours,
+                activeProcessArgsText: activeProcessArgsText,
                 fileManager: fm,
                 now: now
             )
@@ -171,7 +228,8 @@ public struct DiskSweepScanner: Sendable {
         root: String,
         names: Set<String>,
         maxDepth: Int,
-        minAgeDays: Int,
+        minIdleHours: Int,
+        activeProcessArgsText: String,
         fileManager: FileManager,
         now: Date
     ) -> DiskSweepTargetResult {
@@ -180,7 +238,7 @@ public struct DiskSweepScanner: Sendable {
             return DiskSweepTargetResult(target: target, totalBytes: 0, items: [], scannedAt: now)
         }
 
-        let cutoff = now.addingTimeInterval(-TimeInterval(max(0, minAgeDays)) * 86_400)
+        let cutoff = now.addingTimeInterval(-TimeInterval(max(0, minIdleHours)) * 3600)
         var items: [DiskSweepMatchedItem] = []
         var total: Int64 = 0
         let rootPath = Self.canonicalURL(rootURL).path
@@ -207,7 +265,7 @@ public struct DiskSweepScanner: Sendable {
             let depth = canonicalItem.pathComponents.count - rootComponentsCount
             let name = canonicalItem.lastPathComponent
 
-            if name == ".git" {
+            if name == ".git" || name == "node_modules" {
                 enumerator.skipDescendants()
                 continue
             }
@@ -215,7 +273,10 @@ public struct DiskSweepScanner: Sendable {
             if names.contains(name) {
                 enumerator.skipDescendants()
                 let modified = values?.contentModificationDate
-                if minAgeDays > 0, let modified, modified > cutoff {
+                if minIdleHours > 0, let modified, modified > cutoff {
+                    continue
+                }
+                if Self.isPathReferencedByActiveProcess(canonicalItem.path, rootPath: rootPath, activeProcessArgsText: activeProcessArgsText) {
                     continue
                 }
                 let size = allocatedSize(of: canonicalItem, fileManager: fileManager)
@@ -443,5 +504,23 @@ public struct DiskSweepScanner: Sendable {
         }
         guard let last = lastAutoCleanAt else { return true }
         return now.timeIntervalSince(last) >= schedule.intervalSeconds
+    }
+
+    /// Returns whether a proactive Veto Radar health alert should fire (with 2h cooldown so it never spams).
+    public static func shouldPostRadarAlert(
+        radarReportsEnabled: Bool,
+        volume: DiskVolumeSnapshot,
+        pulse: MacSystemPulseSnapshot,
+        lowDiskThresholdGB: Int,
+        lastAlertAt: Date?,
+        now: Date = Date()
+    ) -> Bool {
+        guard radarReportsEnabled else { return false }
+        if let last = lastAlertAt, now.timeIntervalSince(last) < 7200 {
+            return false
+        }
+        let diskLow = volume.totalBytes > 0 && volume.availableGB < Double(lowDiskThresholdGB)
+        let systemHot = pulse.health == .critical || (pulse.bootedSimulators.count >= 3 && pulse.swapUsedGB >= 8)
+        return diskLow || systemHot
     }
 }
