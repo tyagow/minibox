@@ -207,7 +207,7 @@ struct ImageStudioSidebar: View {
             state.librarySelection = ImageStudioLibrarySelection(ids: [open], anchor: open)
         }
         let opens = state.librarySelection.click(item.id, modifier: modifier, ordered: ordered)
-        if opens { withAnimation(StudioDusk.spring(reduceMotion)) { state.open(item) } }
+        if opens { withAnimation(StudioDusk.spring(reduceMotion)) { _ = state.open(item) } }
     }
 
     @ViewBuilder private func menu(_ item: ImageStudioLibraryItem) -> some View {
@@ -306,7 +306,7 @@ struct ImageStudioSlimLibrary: View {
         let isOpen = item.id == state.selectedVersion?.id
         let isSelected = state.librarySelection.isMultiple && state.librarySelection.ids.contains(item.id)
         return LibraryThumb(item: item, library: library, isOpen: isOpen, isSelected: isSelected, compact: true,
-                            onClick: { withAnimation(StudioDusk.spring(reduceMotion)) { state.open(item) } },
+                            onClick: { withAnimation(StudioDusk.spring(reduceMotion)) { _ = state.open(item) } },
                             menu: { stripThumbMenu(item) })
             .frame(width: 44, height: 44)
             .id(item.id)
