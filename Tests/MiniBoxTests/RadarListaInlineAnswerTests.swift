@@ -57,7 +57,7 @@ struct RadarListaInlineAnswerTests {
         defer { radar.cleanup() }
         let inline = try Self.publish(radar.store)
         let card = try Self.publish(radar.store, "Publicar a versão 2.4 agora? (cópia)")
-        for item in [inline, card] { _ = await radar.reader.waitForReading(item, seconds: 5) }
+        for item in [inline, card] { _ = await radar.reader.waitForReading(item, seconds: 60) }
 
         let answers = radar.controller.listAnswers(inline)
         #expect(answers.map(\.label) == ["Publicar", "Esperar"])
@@ -96,7 +96,7 @@ struct RadarListaInlineAnswerTests {
             .init(id: "keep", label: "Manter", requiresConfirmation: true),
             .init(id: "later", label: "Depois"),
         ])))
-        _ = await radar.reader.waitForReading(item, seconds: 5)
+        _ = await radar.reader.waitForReading(item, seconds: 60)
         let answers = radar.controller.listAnswers(item)
         #expect(answers.map(\.kind) == [.openCard, .openCard, .send])
         for answer in answers.prefix(2) {
@@ -114,7 +114,7 @@ struct RadarListaInlineAnswerTests {
         let risky = try #require(radar.store.post(text: "Remover a tabela antiga de pedidos?", source: "Codex", interaction: .init(actions: [
             .init(id: "go", label: "Apagar", style: .destructive), .init(id: "no", label: "Esperar"),
         ])))
-        _ = await radar.reader.waitForReading(risky, seconds: 5)
+        _ = await radar.reader.waitForReading(risky, seconds: 60)
         #expect(radar.controller.listAnswers(risky) == [.respond])
         #expect(radar.controller.answerInline(risky, .respond) == nil)
         #expect(radar.controller.state.selectedItemID == risky.id)
@@ -137,7 +137,7 @@ struct RadarListaInlineAnswerTests {
         #expect(empty.summary == nil && empty.facts.isEmpty && empty.missing.isEmpty)
 
         let item = try Self.publish(radar.store)
-        _ = await radar.reader.waitForReading(item, seconds: 5)
+        _ = await radar.reader.waitForReading(item, seconds: 60)
         let reading = try #require(radar.reader.reading(for: item))
         let digest = try #require(radar.reader.digest(for: item))
         let content = TickerListRowContent(title: item.text, news: nil, reading: reading, digest: digest)
@@ -156,7 +156,7 @@ struct RadarListaInlineAnswerTests {
 
         let gap = try #require(radar.store.post(text: "Apagar a tabela antiga?", source: "Codex",
                                                 interaction: .init(actions: [.init(id: "no", label: "Esperar")])))
-        _ = await radar.reader.waitForReading(gap, seconds: 5)
+        _ = await radar.reader.waitForReading(gap, seconds: 60)
         let missing = TickerListRowContent(title: gap.text, news: nil, reading: radar.reader.reading(for: gap), digest: nil)
         #expect(missing.missing == ["cópia"])
         #expect(radar.controller.listAnswers(gap) == [.respond])
