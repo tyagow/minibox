@@ -1050,6 +1050,7 @@ struct TickerTheaterDecisionDock: View {
                         row(decision, questionWidth: metrics.space(250)).fixedSize()
                     }
                     Spacer(minLength: 0)
+                    sendButton
                 }
             }
             VStack(alignment: .leading, spacing: metrics.space(12)) {
@@ -1085,7 +1086,7 @@ struct TickerTheaterDecisionDock: View {
         HStack(alignment: .firstTextBaseline, spacing: metrics.space(10)) {
             Text("Precisa de você · \(decisions.count)")
                 .font(metrics.font(16, weight: .semibold)).foregroundStyle(MiniBoxTheme.PlaceAccent.radar.color)
-            Text(caption).font(metrics.font(13)).foregroundStyle(RadarGlass.secondary)
+            TheaterSendLine(state: sendState, idle: caption)
         }
     }
 
