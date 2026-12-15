@@ -17,6 +17,12 @@ Formato de cada entrada: `### O que mudou` com itens `- `, e `### Como testar` c
 
 ### O que mudou
 
+### Como testar
+
+## Build 473 · 15/12/2026 10:56
+
+### O que mudou
+
 - Novidades agora mostra cada build instalado neste Mac: o que mudou e como testar, o mais novo em cima.
 - A partir deste build, toda instalação registra a sua entrada sozinha e manda o resumo no Radar.
 - Os cards animados (Placar, Decisão, Passos) agora aparecem logo ao abrir um relatório, em cima do Resumo. Antes só apareciam no fim do Original.
