@@ -130,6 +130,12 @@ An icon button may round to a share of its side (`side * 0.32`) so its shape sta
   `.textFieldStyle(.miniBoxField)`, `.toggleStyle(.miniBoxSwitch)` / `.miniBoxLabeledSwitch`, `MiniBoxMenuPicker`,
   `MiniBoxSegmentedPicker` and `.miniBoxDrawnMenu()`. Each keeps the native height at 1.0× and grows with `metrics.text`.
   `MiniBoxPopoverShell` gives an unstyled button `.miniBoxSecondary`. Ajustes keeps the macOS Settings controls.
+- **Keyboard focus ring.** Every drawn control shows a ring while it has keyboard focus (`.miniBoxFocusRing`): the
+  `MiniBoxTheme.Focus.ring` sky blue #8DC8FF, 2 pt, 1.5 pt off the control's edge, following its corners, with a 1 pt dark
+  halo outside, all growing with `metrics.text`. It keeps ≥ 3:1 on every glass and solid surface (6.2:1 on the Radar pane
+  top #2A3A6A; `FocusRingTests`). Buttons, switches, menus and segments take focus only by Tab with keyboard navigation on
+  (System Settings › Keyboard) and never by a click, so a click shows no ring; a text field shows it whenever it holds the
+  cursor, like the native field. A new drawn control adds `.miniBoxFocusRing(cornerRadius:)` in its face.
 - **Glass shell sizes** (main window only): place 12 · title 23 · headline 16 · body 14 · gap 16 · inset 16 · margin 18 (`GlassShell`).
 
 ---
@@ -297,7 +303,8 @@ Add a file to the test's `guarded` list once it is moved onto tokens.
 - Native control styles (`.bordered`, `.borderedProminent`, `.switch`, `.roundedBorder`, `.menu`/`.segmented` pickers,
   `Stepper`, `.borderlessButton` menus) are counted per file in `nativeControls`, and `Button("…")` without a style in its
   own chain in `unstyledButtons`. 2026-12-15: 12 native styles in 5 files (Ajustes, Disk Sweep, two views shown nowhere),
-  down from 31 in 18; 63 unstyled text buttons in 18 files, down from 67. Both only go down.
+  down from 31 in 18; 62 unstyled text buttons in 17 files, down from 67. Both only go down.
+  `TheaterButtonStyleTests` holds the Teatro report view and the views it embeds at zero buttons, of any kind, without their own style.
 - Fixed font sizes (`.system(size:`) are counted the same way in `fontSizeLiterals`, outside the token files and
   `MiniBoxDisplayScale.swift`. 2026-12-15: 59 in 16 files, of which 41 wait in the Estúdio and the Radar rail and 18 are glyphs
   in boxes of fixed size or marks on a screen picture, each with its reason on the line.

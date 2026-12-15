@@ -168,7 +168,10 @@ struct TickerDock: View {
                                     .font(metrics.iconFont(11, weight: .semibold))
                                     .foregroundStyle(palette.tertiaryText)
                                     .frame(width: metrics.controlHeight(22), height: metrics.controlHeight(22))
+                                    .contentShape(Rectangle())
                             }
+                            // Its own style: without one an icon button draws the AppKit bezel around the chevron.
+                            .buttonStyle(.plain)
                             .miniBoxIconLabel(name: "Recolher conversa")
                         }
                     }
@@ -238,7 +241,10 @@ struct TickerDock: View {
                     .frame(height: metrics.controlHeight(34))
                     .background(Color.white.opacity(0.08), in: Capsule())
                     .overlay(Capsule().strokeBorder(Color.white.opacity(0.13), lineWidth: 0.75))
+                    .contentShape(Capsule())
                 }
+                // The capsule is the button: no AppKit bezel around it.
+                .buttonStyle(.plain)
                 .help("Clique para trocar ideia com sua IA ou responder ao agente")
             }
         }
@@ -656,6 +662,7 @@ struct TickerDock: View {
                     submit()
                 }
             }
+            .buttonStyle(.plain)
             .keyboardShortcut(.return, modifiers: .command).opacity(0).accessibilityHidden(true)
         }
     }

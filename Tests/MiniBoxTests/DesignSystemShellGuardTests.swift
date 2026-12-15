@@ -393,7 +393,7 @@ struct DesignSystemShellGuardTests {
         "Sources/MiniBoxCore/MiniBoxModelCatalog.swift": 5,
     ]
 
-    /// Unstyled text buttons left on 2026-12-15 (W15Y), down from 67 in 21 files. Most are menu or context-menu items, hidden
+    /// Unstyled text buttons left on 2026-12-15 (W15Z: 62 in 17 files; W15Y: 63), down from 67 in 21 files. Most are menu or context-menu items, hidden
     /// keyboard-shortcut buttons, Ajustes, the Estúdio (waits on its redesign) or buttons under a parent `.plain`.
     static let unstyledButtons: [String: Int] = [
         "Sources/MiniBoxApp/MobileSettingsView.swift": 5,
@@ -411,7 +411,6 @@ struct DesignSystemShellGuardTests {
         "Sources/SnapShotTool/PinnedImageWindow.swift": 5,
         "Sources/SnapShotTool/SnapShotPage.swift": 6,
         "Sources/TickerTool/TickerAgentSpace.swift": 2,
-        "Sources/TickerTool/TickerContextPicker.swift": 1,
         "Sources/TickerTool/TickerDock.swift": 1,
         "Sources/TickerTool/TickerRadarRow.swift": 9,
     ]
