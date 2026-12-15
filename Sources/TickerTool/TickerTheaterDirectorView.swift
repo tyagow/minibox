@@ -441,8 +441,8 @@ private struct DirectorButton: View {
                 Text(title).font(metrics.font(17, weight: .semibold)).lineLimit(1)
                 if let trailing { Image(systemName: trailing).font(.system(size: metrics.icon(14), weight: .semibold)) }
             }
-            .padding(.horizontal, metrics.space(18))
-            .frame(minHeight: metrics.controlHeight(44))
+            .padding(.horizontal, metrics.space(15))
+            .frame(minHeight: metrics.controlHeight(38))
             .foregroundStyle(primary ? token.foregroundColor : RadarGlass.primary)
             .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
                 .fill(primary ? token.backgroundColor : Color.white.opacity(0.07)))
@@ -979,8 +979,8 @@ private struct DecisionOption: View {
                 if picked { Image(systemName: "checkmark").font(.system(size: metrics.icon(13), weight: .bold)) }
                 Text(title).font(metrics.font(16, weight: .semibold)).lineLimit(1)
             }
-            .padding(.horizontal, metrics.space(16))
-            .frame(minHeight: metrics.controlHeight(44))
+            .padding(.horizontal, metrics.space(14))
+            .frame(minHeight: metrics.controlHeight(38))
             .foregroundStyle(solid ? token.foregroundColor : RadarGlass.primary)
             .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
                 .fill(solid ? token.backgroundColor : Color.white.opacity(0.06)))
