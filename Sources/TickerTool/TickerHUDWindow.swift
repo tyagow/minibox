@@ -51,6 +51,9 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     var dismissedOverdueResponseIDs: Set<UUID> = []
     /// The card that just sent the user's words. It says so for a moment, then leaves.
     var sentID: UUID?
+    /// Answers sent from a row of the Lista. A sent row confirms in place for a moment, then moves to "Vale saber".
+    var inlineSends: [UUID: TickerInlineSend] = [:]
+    @ObservationIgnored var inlineSendTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var leaveTask: Task<Void, Never>?
     /// Where the window is going while it moves by itself.
     @ObservationIgnored private var movingTo: NSRect?

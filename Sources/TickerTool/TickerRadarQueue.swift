@@ -81,7 +81,8 @@ extension TickerHUDController {
                 return TickerRadarGroup(id: key, title: first.sourceName, items: cards)
             }.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
         }
-        return TickerRadarGroup.make(items, by: grouping, place: reader.placement)
+        // A row answered from the Lista keeps its place while it says it was sent.
+        return TickerRadarGroup.make(items, by: grouping, place: { self.listPlacement($0) })
     }
 
     /// What needs the user. The open one stays until the user moves on, also after the answer.

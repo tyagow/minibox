@@ -692,7 +692,7 @@ private struct TickerSurfaceContent: View {
         Group {
             if split, let item = selected {
                 HStack(spacing: 0) {
-                    overview(width: queueWidth).safeAreaInset(edge: .bottom, spacing: 0) { undoPill }.frame(width: queueWidth)
+                    overview(width: queueWidth, beside: true).safeAreaInset(edge: .bottom, spacing: 0) { undoPill }.frame(width: queueWidth)
                     MiniBoxSplitDivider(state: state, available: available, minimum: queueMin, otherMinimum: detailMin)
                     opened(item)
                 }
@@ -719,7 +719,8 @@ private struct TickerSurfaceContent: View {
         .clipped()
     }
 
-    @ViewBuilder private func overview(width: CGFloat) -> some View {
+    /// `beside` is true when the list shares the window with an open card: only then does it fold into a narrow column.
+    @ViewBuilder private func overview(width: CGFloat, beside: Bool = false) -> some View {
         if deck { TickerFocusDeck(controller: controller, palette: palette) }
         else if isStage { stage }
         else if items.isEmpty { empty }
@@ -729,17 +730,18 @@ private struct TickerSurfaceContent: View {
                 case .columns: TickerColumnsView(controller: controller, palette: palette, items: items)
                 case .recap: TickerRecapView(controller: controller, palette: palette)
                 case .filter: TickerFilterView(controller: controller, palette: palette, items: items)
-                default: feed(width: width).onChange(of: state.selectedItemID) { _, id in if let id { proxy.scrollTo(id) } }
+                default: feed(width: width, beside: beside).onChange(of: state.selectedItemID) { _, id in if let id { proxy.scrollTo(id) } }
                 }
             }
         }
     }
 
-    private func feed(width: CGFloat) -> some View {
+    private func feed(width: CGFloat, beside: Bool) -> some View {
         let rows = controller.feedRows(items)
         let cut = rows.cut
         let grouping = controller.layout.listGrouping
-        let compact = TickerRadarLayout.compactList(width: width, text: metrics.text, wasCompact: compactList)
+        // Alone in the window, a narrow list keeps the full rows (Mock A) and wraps the answers under the text.
+        let compact = beside && TickerRadarLayout.compactList(width: width, text: metrics.text, wasCompact: compactList)
         let layout: TickerRadarRow.Layout = compact ? .compact : .list(wide: width >= 760 * metrics.text)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
@@ -757,6 +759,7 @@ private struct TickerSurfaceContent: View {
                         }
                     }
                 }
+                .animation(reduceMotion ? nil : MiniBoxTheme.Motion.settle, value: controller.inlineSends)
                 ForEach(rows.daily) { group in
                     DisclosureGroup {
                         ForEach(group.items) { row($0) }
