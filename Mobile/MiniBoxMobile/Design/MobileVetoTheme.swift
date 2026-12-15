@@ -317,10 +317,13 @@ public struct VetoButtonStyle: ButtonStyle {
     @Environment(\.displayScale) private var scale
     var primary = false
     var compact = false
+    /// The reader's bottom band: 52 pt choices, as tall as the main Arquivar.
+    var tall = false
 
-    public init(primary: Bool = false, compact: Bool = false) {
+    public init(primary: Bool = false, compact: Bool = false, tall: Bool = false) {
         self.primary = primary
         self.compact = compact
+        self.tall = tall
     }
 
     public func makeBody(configuration: Configuration) -> some View {
@@ -332,7 +335,7 @@ public struct VetoButtonStyle: ButtonStyle {
             .minimumScaleFactor(compact ? 0.75 : 1)
             .padding(.horizontal, compact ? 8 : 14)
             .padding(.vertical, 5)
-            .frame(maxWidth: .infinity, minHeight: compact ? 38 : 48)
+            .frame(maxWidth: .infinity, minHeight: compact ? 38 : tall ? 52 : 48)
             .background {
                 if enabled && primary {
                     Capsule().fill(Veto.pearlFill)

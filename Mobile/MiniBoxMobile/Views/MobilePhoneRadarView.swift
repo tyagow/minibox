@@ -101,6 +101,13 @@ struct MobilePhoneRadarView: View {
                     opened = first.id
                     proof = MobileProofFocus(cardID: first.id, spans: [], reading: true)
                 }
+            case "update": opened = cards.first { !$0.isPendingDecision && $0.summary != nil }?.id
+            case "decide":
+                if let card = cards.first(where: { $0.actions.contains { $0.requiresHold } }) {
+                    opened = card.id
+                    choice = card.actions.first { $0.requiresHold }
+                    Task { try? await Task.sleep(for: .seconds(1)); decisionCard = card }
+                }
             case "undo":
                 if let card = cards.first(where: { !$0.isPendingDecision }) { store.archive(card) }
             case "cardUndo":
@@ -132,6 +139,8 @@ struct MobilePhoneRadarView: View {
     }
 
     private func perform(_ action: MobileThumbAction, _ card: MobileRadarCard) {
+        // The composer's context follows the row the user acts on.
+        if action.intent != .archive { store.selectedID = card.id }
         switch action.intent {
         case .archive: performArchive(card, in: store.visibleCards)
         case .review(let id): review(card, card.actions.first { $0.id == id })
@@ -167,6 +176,7 @@ struct MobilePhoneRadarView: View {
     }
 
     private func review(_ card: MobileRadarCard, _ action: MobileRadarAction?) {
+        store.selectedID = card.id
         if card.visualMock != nil || (card.decisionSheet == nil && card.actions.isEmpty) { open(card); return }
         choice = action
         decisionCard = card

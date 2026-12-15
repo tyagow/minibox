@@ -140,12 +140,11 @@ struct MobileBiometricHoldButton: View {
     /// High-impact path: continuous 850 ms hold with a progress fill, then Face ID.
     private var holdBar: some View {
         ZStack(alignment: .leading) {
-            RoundedRectangle(cornerRadius: Veto.Radius.sm, style: .continuous)
-                .fill(Veto.ActionRole.secondary.surface)
+            Capsule().fill(Veto.ActionRole.secondary.surface)
             GeometryReader { proxy in
-                RoundedRectangle(cornerRadius: Veto.Radius.sm, style: .continuous)
-                    .fill(role.surface)
-                    .frame(width: proxy.size.width * progress)
+                Capsule().fill(role.surface)
+                    .frame(width: max(proxy.size.height, proxy.size.width * progress))
+                    .opacity(progress > 0 ? 1 : 0)
                     .animation(reduceMotion ? nil : .linear(duration: 0.016), value: progress)
             }
             // The label is drawn twice: light ink over the empty track, the role's own ink clipped to
@@ -153,12 +152,13 @@ struct MobileBiometricHoldButton: View {
             holdLabel.foregroundStyle(Veto.ink)
             holdLabel.foregroundStyle(role.ink)
                 .mask(alignment: .leading) {
-                    Rectangle().frame(width: size.width * progress)
+                    Rectangle().frame(width: progress > 0 ? max(size.height, size.width * progress) : 0)
                 }
                 .accessibilityHidden(true)
         }
-        .frame(minHeight: 56)
-        .overlay(RoundedRectangle(cornerRadius: Veto.Radius.sm, style: .continuous)
+        .frame(minHeight: 64)
+        .clipShape(Capsule())
+        .overlay(Capsule()
             .strokeBorder(role.border == .clear ? Veto.hairline : role.border, lineWidth: 1))
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .contentShape(Rectangle())
@@ -190,15 +190,16 @@ struct MobileBiometricHoldButton: View {
             if busy {
                 ProgressView().tint(Veto.ink)
             } else {
-                Image(systemName: progress > 0 ? systemImage : "hand.tap")
+                Image(systemName: systemImage)
             }
             Text(busy ? "Confirmando…" : progress > 0 ? "Continue segurando" : "Segure para \(title.lowercased())")
                 .lineLimit(2)
                 .minimumScaleFactor(0.85)
         }
-        .font(.subheadline.weight(.semibold))
+        .font(.headline)
+        .multilineTextAlignment(.center)
         .padding(.horizontal, Veto.Spacing.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .center)
     }
 
     private func begin() {
@@ -615,6 +616,7 @@ struct MobileDecisionPanel: View {
 struct MobileReviewButtons: View {
     let card: MobileRadarCard
     var compact = false
+    var large = false
     let review: (MobileRadarAction?) -> Void
     @Environment(\.dynamicTypeSize) private var type
 
@@ -624,7 +626,7 @@ struct MobileReviewButtons: View {
         if card.decisionSheet != nil || card.visualMock != nil || card.actions.isEmpty
             || (!grid && card.actions.count > 2) || card.actions.contains(where: { $0.label.count > 24 }) {
             Button("Revisar") { review(nil) }
-                .buttonStyle(VetoButtonStyle(primary: true, compact: compact))
+                .buttonStyle(VetoButtonStyle(primary: true, compact: compact, tall: large))
         } else if grid {
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())]) { choices }
         } else if compact || type.isAccessibilitySize {
@@ -637,7 +639,7 @@ struct MobileReviewButtons: View {
     private var choices: some View {
         ForEach(card.actions) { action in
             Button(action.label) { review(action) }
-                .buttonStyle(VetoButtonStyle(primary: action.role == .primary, compact: compact))
+                .buttonStyle(VetoButtonStyle(primary: action.role == .primary, compact: compact, tall: large))
                 .accessibilityHint("Abre a revisão antes de confirmar")
         }
     }
