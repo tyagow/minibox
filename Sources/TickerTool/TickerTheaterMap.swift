@@ -83,6 +83,13 @@ struct TickerTheaterMapEntry: Identifiable, Equatable, Sendable {
         return entries.indices.contains(next) ? entries[next].id : nil
     }
 
+    /// "Próximo · 3 de 5 · de <agente>" for the row `id` of `entries` (W16Z, after OK).
+    static func arrival(_ id: UUID, in entries: [TickerTheaterMapEntry], item: (UUID) -> TickerItem?) -> TickerArchiveHandoff? {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return nil }
+        let agent = item(id).flatMap { TickerCardOrigin.originLine(for: $0).who } ?? ""
+        return .next(id: id, position: index + 1, total: entries.count, agent: agent)
+    }
+
     /// Where the stage goes when its item leaves the Radar: the next row, else the previous one, else nowhere.
     static func successor(of id: UUID, in entries: [TickerTheaterMapEntry]) -> UUID? {
         neighbor(of: id, step: 1, in: entries) ?? neighbor(of: id, step: -1, in: entries)
@@ -108,12 +115,39 @@ final class TickerTheaterNavigator {
     /// The item the last OK of this Teatro marked as read, and whether it was unread before, for ⌘Z.
     var lastRead: (id: UUID, wasUnread: Bool)?
     @ObservationIgnored var onChange: (@MainActor (UUID) -> Void)?
+    /// W16Z: what the stage says after Arquivar or OK, the same words as the Foco (W16X): "Próximo · 2 de 5 · de
+    /// Agente Exemplo" for a moment on the item that arrived, or "Tudo lido" when nothing is left.
+    private(set) var handoff: TickerArchiveHandoff?
+    /// How long the "Próximo" label stays. Pictures hold it longer.
+    @ObservationIgnored var handoffDuration: Double = TickerArchiveHandoff.labelDuration
+    @ObservationIgnored private var handoffTask: Task<Void, Never>?
 
     init(itemID: UUID) { self.itemID = itemID }
+
+    /// True after the last item left: the stage says "Tudo lido" in place of the archived item.
+    var isAllRead: Bool { handoff == .allRead }
+
+    /// Shows `handoff`; a "Próximo" label leaves by itself after `handoffDuration`.
+    func note(_ handoff: TickerArchiveHandoff?) {
+        handoffTask?.cancel()
+        self.handoff = handoff
+        guard case .next = handoff else { return }
+        let duration = handoffDuration
+        handoffTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(duration))
+            guard !Task.isCancelled, let self, case .next = self.handoff else { return }
+            self.handoff = nil
+        }
+    }
+
+    /// Undo or a switch by hand: the label no longer describes the stage.
+    func clearHandoff() { note(nil) }
 
     func select(_ id: UUID) {
         guard id != itemID else { return }
         itemID = id
+        // A label that names another item, or "Tudo lido", leaves when the user picks an item himself.
+        if let handoff, handoff.arrivalID != id { clearHandoff() }
         onChange?(id)
     }
 
@@ -143,14 +177,19 @@ extension TickerHUDController {
     /// Returns the item the stage moved to, or nil when it stayed.
     @discardableResult
     func theaterOK(_ item: TickerItem, navigator: TickerTheaterNavigator) -> UUID? {
-        let next = TickerTheaterMap.neighbor(of: item.id, step: 1, in: theaterMap(current: item.id))
+        let map = theaterMap(current: item.id)
+        let next = TickerTheaterMap.neighbor(of: item.id, step: 1, in: map)
         let wasUnread = store.items.first(where: { $0.id == item.id })?.isRead == false
         if wasUnread { store.markRead(id: item.id) }
         reader.recordUsed(item)
         navigator.acknowledge(item.id)
         navigator.lastRead = (item.id, wasUnread)
         navigator.lastArchived = nil
-        if let next { navigator.select(next) }
+        if let next {
+            navigator.select(next)
+            // W16Z: the same words as after Arquivar, so the change of item is seen.
+            navigator.note(TickerTheaterMap.arrival(next, in: map) { [store] id in store.items.first { $0.id == id } })
+        }
         return next
     }
 
@@ -164,19 +203,30 @@ extension TickerHUDController {
         if read.wasUnread { store.markRead(id: read.id, isRead: false) }
         navigator.unacknowledge(read.id)
         navigator.select(read.id)
+        navigator.clearHandoff()
         return true
     }
 
-    /// Arquivar in the Teatro: the Radar's own archive (⌘Z brings it back), then the next item takes the stage.
-    /// Returns the item the stage moved to, or nil when nothing is left and the Teatro closes.
+    /// Arquivar in the Teatro: the Radar's own archive (⌘Z brings it back), then the next item takes the stage with
+    /// "Próximo · 2 de 5 · de <agente>" (W16Z, the Foco's words). Returns the item the stage moved to, or nil when
+    /// nothing is left: then the stage says "Tudo lido" and stays, so ⌘Z can still bring the item back.
     @discardableResult
     func theaterArchive(_ item: TickerItem, navigator: TickerTheaterNavigator) -> UUID? {
-        let next = TickerTheaterMap.successor(of: item.id, in: theaterMap(current: item.id))
+        let before = theaterMap(current: item.id)
+        let next = TickerTheaterMap.successor(of: item.id, in: before)
         archiveItem(item)
         navigator.lastArchived = item.id
         navigator.lastRead = nil
-        if let next { navigator.select(next) }
-        return next
+        let lookup: (UUID) -> TickerItem? = { [store] id in
+            store.items.first { $0.id == id } ?? store.archivedItems.first { $0.id == id }
+        }
+        let after = next.map { theaterMap(current: $0) } ?? []
+        let handoff = TickerArchiveHandoff.after(archiving: [item.id], before: before.compactMap { lookup($0.id) },
+                                                 front: item.id, after: after.compactMap { lookup($0.id) })
+        let target = handoff?.arrivalID ?? next
+        if let target { navigator.select(target) }
+        navigator.note(handoff)
+        return target
     }
 
     /// ⌘Z in the Teatro: the Radar's undo of the last archive. The restored item takes the stage again.
@@ -185,6 +235,7 @@ extension TickerHUDController {
         guard undoArchive() else { return false }
         if let id = navigator.lastArchived, store.items.contains(where: { $0.id == id }) { navigator.select(id) }
         navigator.lastArchived = nil
+        navigator.clearHandoff()
         return true
     }
 }

@@ -102,6 +102,7 @@ struct TickerTheaterInWindow {
 
 /// The Teatro lens: the Teatro window's stage, in the main window's content area, beside the Radar's rail.
 struct TickerTheaterLensView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let controller: TickerHUDController
     let lens: TickerTheaterLensState
     let lenses: AnyView
@@ -119,6 +120,7 @@ struct TickerTheaterLensView: View {
                                    inWindow: TickerTheaterInWindow(backName: TickerTheaterLensState.backName(to: lens.returnView),
                                                                    lenses: lenses, width: proxy.size.width))
                 .id(itemID)
+                .transition(TickerTheaterOpening.swap(reduceMotion: reduceMotion))
         }
         .tickerTheaterLensEscape(speaker, itemID: itemID) { controller.leaveTheaterLens() }
     }
