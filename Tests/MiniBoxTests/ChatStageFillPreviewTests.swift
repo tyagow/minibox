@@ -96,7 +96,10 @@ struct ChatStageFillPreviewTests {
                     let file = out.appendingPathComponent("\(state)-\(textName)-\(tag).png")
                     if state == "imagem-expandida" {
                         // The picture of a conversation, opened large: the same stage, over the Chat's place.
-                        let view = ChatStage { ChatImageStage(image: Self.samplePicture(), title: "Captura de exemplo") {} }
+                        // Since W16J the picture opens in the one viewer, not on the stage.
+                        let session = MiniBoxViewerSession(items: [.image(Self.samplePicture(), id: "p", title: "Captura de exemplo",
+                                                                          accent: prismAccent)], index: 0)
+                        let view = MiniBoxViewerPage(session: session, accent: prismAccent) {}
                             .background(MiniBoxTheme.Obsidian.canvas)
                             .environment(\.miniboxScale, scale.metrics)
                         try await Self.write(view, size, to: file)

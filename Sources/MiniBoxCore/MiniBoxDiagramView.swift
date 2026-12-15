@@ -12,6 +12,8 @@ public struct MiniBoxDiagramView: View {
     private let onOpen: (() -> Void)?
     private let onAsk: ((String) -> Void)?
     private let fillsSpace: Bool
+    /// Set only in the large viewer: its − % + and pinch make the drawing larger than the fit, and the room scrolls.
+    private let zoom: MiniBoxViewerStepZoom?
     @State private var chosen: MiniBoxDiagramLens?
     @State private var focus: String?
     @State private var hovered: String?
@@ -22,19 +24,22 @@ public struct MiniBoxDiagramView: View {
 
     /// `fillsSpace` is for a stage: the drawing takes all the room under the header, centered, at the largest size
     /// that fits (its text is laid out again at that size, so it stays sharp). Inline it keeps its reading size.
+    /// `onOpen` shows the one "Expandir" (`MiniBoxExpandButton`) at the header's right end and opens the viewer on a
+    /// double click on the drawing. `zoom` is the viewer's (it implies `fillsSpace`).
     public init(_ diagram: MiniBoxDiagram, source: String, accent: Color, lens: MiniBoxDiagramLens? = nil, fillsSpace: Bool = false,
-                onOpen: (() -> Void)? = nil, onAsk: ((String) -> Void)? = nil) {
+                zoom: MiniBoxViewerStepZoom? = nil, onOpen: (() -> Void)? = nil, onAsk: ((String) -> Void)? = nil) {
         self.diagram = diagram
         self.source = source
         self.accent = accent
-        self.fillsSpace = fillsSpace
+        self.fillsSpace = fillsSpace || zoom != nil
+        self.zoom = zoom
         self.onOpen = onOpen
         self.onAsk = onAsk
         _chosen = State(initialValue: lens)
     }
 
     /// The drawing's metrics: the window's, with the text `fill` times larger on a stage.
-    private var metrics: MiniBoxScaleMetrics { chrome.scaledText(by: fill) }
+    private var metrics: MiniBoxScaleMetrics { chrome.scaledText(by: fill * (zoom?.level ?? 1)) }
     /// Text of a drawing that fills a stage grows to at most this many times the 1.0 size: past it a short flow reads
     /// as posters, not as a diagram.
     static let largestStageText: CGFloat = 2.2
@@ -51,16 +56,26 @@ public struct MiniBoxDiagramView: View {
                     Spacer(minLength: 0)
                 }
                 MiniBoxToolDock(groups: tools, hovered: $hovered, size: 28, isFramed: false, labelEdge: .bottom)
+                if let onOpen {
+                    if diagram.title == nil { Spacer(minLength: 0) }
+                    MiniBoxExpandButton(action: onOpen)
+                }
             }
             .zIndex(2)
             if fillsSpace {
                 stage
             } else if width > 0 {
                 let layout = layout(width)
-                if layout.size.width > width + 1 {
-                    ScrollView(.horizontal) { scene(layout).padding(.bottom, chrome.space(10)) }
-                } else {
-                    scene(layout).frame(maxWidth: .infinity)
+                Group {
+                    if layout.size.width > width + 1 {
+                        ScrollView(.horizontal) { scene(layout).padding(.bottom, chrome.space(10)) }
+                    } else {
+                        scene(layout).frame(maxWidth: .infinity)
+                    }
+                }
+                // A double click on the drawing's empty room opens the viewer; the steps keep their own clicks.
+                .background {
+                    if let onOpen { Color.clear.contentShape(Rectangle()).onTapGesture(count: 2, perform: onOpen) }
                 }
             }
             if let focus { walker(focus) }
@@ -91,9 +106,6 @@ public struct MiniBoxDiagramView: View {
             NSPasteboard.general.setString(source, forType: .string)
             ToastHUD.shared.show(title: "Mermaid copiado", symbolName: "doc.on.clipboard", accent: accent)
         })
-        if let onOpen {
-            actions.append(.init(id: "open", symbol: "arrow.up.left.and.arrow.down.right", title: "Expandir", action: onOpen))
-        }
         return [views, actions]
     }
 
@@ -281,10 +293,18 @@ public struct MiniBoxDiagramView: View {
     private var stage: some View {
         Color.clear
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // In the viewer a double click on the empty room toggles fit and 200%, like the Radar's 100% / fit.
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) {
+                guard let zoom else { return }
+                withAnimation(spring) { zoom.actualSize() }
+            }
             .overlay {
                 if room.width > 0, room.height > 0 {
+                    // The viewer's zoom grows the fitted drawing as a whole: the same arrangement, wider and larger.
+                    let level = zoom?.level ?? 1
                     let unit = metrics.text
-                    let layout = layout(stageWidth(unit), unit: unit)
+                    let layout = layout(stageWidth(unit / level) * level, unit: unit)
                     let box = layout.contentBounds(unit: unit, edgeLabels: edgeLabels)
                     let drawing = scene(layout)
                         .offset(x: -box.minX, y: -box.minY)

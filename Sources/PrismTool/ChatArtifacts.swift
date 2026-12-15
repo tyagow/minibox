@@ -17,6 +17,11 @@ struct PrismChatArtifact: Identifiable {
     let markdown: String
 
     var isDocument: Bool { id.index < 0 }
+    /// A drawing, chart, page or SVG: it opens in the viewer, never on the stage.
+    var isVisual: Bool {
+        guard !isDocument, case .visual? = segments.first else { return false }
+        return true
+    }
 
     static func isLong(_ turn: PrismConversationTurn) -> Bool { turn.markdown.count > 1_600 }
 
@@ -70,7 +75,7 @@ struct PrismChatArtifact: Identifiable {
     }
 }
 
-/// A visual opened large: a stage over the Chat, inset from its edges, on the floating glass. The conversation stays
+/// Text opened large (code, a table, a long answer): a stage over the Chat, inset from its edges, on the floating glass. The conversation stays
 /// one column under it and comes back with Esc or the close button. It is never a split.
 struct ChatStage<Content: View>: View {
     @Environment(\.miniboxScale) private var metrics
@@ -88,56 +93,7 @@ struct ChatStage<Content: View>: View {
     }
 }
 
-/// The picture of a conversation, large. Copy and close are visible icons.
-struct ChatImageStage: View {
-    @Environment(\.miniboxScale) private var metrics
-    let image: NSImage
-    let title: String
-    let close: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: metrics.space(MiniBoxTheme.Space.s3)) {
-            HStack(spacing: metrics.space(MiniBoxTheme.Space.s1)) {
-                Text("Imagem").font(metrics.font(.caption).weight(.semibold)).foregroundStyle(prismAccent)
-                    .padding(.horizontal, metrics.space(MiniBoxTheme.Space.s2)).frame(height: metrics.controlHeight(26))
-                    .background(prismAccent.opacity(0.14), in: Capsule()).fixedSize()
-                Text(title).font(metrics.font(.headline)).foregroundStyle(MiniBoxTheme.Obsidian.ink).lineLimit(1)
-                Spacer(minLength: 0)
-                ChatIconButton("doc.on.doc", "Copiar a imagem") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.writeObjects([image])
-                    ToastHUD.shared.show(title: "Imagem copiada", symbolName: "photo", accent: prismAccent)
-                }
-                ChatIconButton("xmark", "Fechar", shortcut: "Esc", action: close)
-            }
-            .miniBoxWindowDragHandle()
-            // As large as the stage allows, centered, but never wider than 2 points per pixel.
-            let largest = Self.largestSize(pixels: Self.pixelSize(of: image))
-            Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
-                .frame(maxWidth: largest.width, maxHeight: largest.height)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityLabel(title)
-        }
-        .padding(metrics.space(MiniBoxTheme.Space.s4))
-    }
-
-    /// The largest bitmap in the image, in pixels. An image without one (a PDF) reports its size at the screen scale.
-    static func pixelSize(of image: NSImage) -> CGSize {
-        let bitmaps = image.representations.filter { $0.pixelsWide > 0 && $0.pixelsHigh > 0 }
-        guard let best = bitmaps.max(by: { $0.pixelsWide * $0.pixelsHigh < $1.pixelsWide * $1.pixelsHigh }) else {
-            return CGSize(width: image.size.width * 2, height: image.size.height * 2)
-        }
-        return CGSize(width: best.pixelsWide, height: best.pixelsHigh)
-    }
-
-    /// The most room, in points, a picture may take: 2 points per pixel, so "Expandir" always grows
-    /// a small picture past its size in the answer, and a large one still fits the stage.
-    static func largestSize(pixels: CGSize) -> CGSize {
-        CGSize(width: pixels.width * 2, height: pixels.height * 2)
-    }
-}
-
-/// A diagram, a table, code or a long answer, large on the stage.
+/// A table, code or a long answer, large on the stage. Visuals open in the viewer (`ChatVisualViewer`).
 struct ChatArtifactPane: View {
     @Environment(\.miniboxScale) private var metrics
     let session: PrismCardSession

@@ -385,6 +385,11 @@ extension ChatView {
     func handleKey(_ event: NSEvent) -> Bool {
         let code = event.keyCode
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        // The large viewer of a visual uses Esc first (W16J, the Radar's order of W16I).
+        if modifiers.isEmpty, ChatEscapeOrder.closeViewer(keyCode: code) {
+            scheduleCommandFocus()
+            return true
+        }
         if window.showModelSwitcherPopover {
             if code == 53 { window.showModelSwitcherPopover = false; return true }
             return modifiers.isEmpty && window.handleModelKey?(code) == true
@@ -449,11 +454,6 @@ extension ChatView {
         }
         if code == 53, window.isDrawerOpen {
             window.isDrawerOpen = false
-            return true
-        }
-        if code == 53, isSourceExpanded {
-            isSourceExpanded = false
-            scheduleCommandFocus()
             return true
         }
         if code == 53, session.studioID != nil {

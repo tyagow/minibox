@@ -283,8 +283,9 @@ struct PrismRichMarkdownView: View {
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if let onStudio {
+                    // Code and tables are text: they open on the stage over the Chat. "Expandir" names only a visual's viewer.
                     Button { onStudio(index) } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
-                        .buttonStyle(.plain).fixedSize().miniBoxIconLabel(name: "Expandir", side: .bottom)
+                        .buttonStyle(.plain).fixedSize().miniBoxIconLabel(name: "Abrir grande", side: .bottom)
                 }
                 Button {
                     NSPasteboard.general.clearContents()
