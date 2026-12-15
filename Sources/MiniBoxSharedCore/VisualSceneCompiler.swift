@@ -54,6 +54,17 @@ public struct VisualSceneQualityMetrics: Codable, Equatable, Sendable {
                     unknown.insert(bar.span)
                     return document.slice(for: bar.span) != nil
                 }, valid: chart.bars.contains { !$0.isUnknown })
+            case .scoreRing(let ring):
+                let line = document.slice(for: ring.span)
+                count([line?.contains(ring.token) == true] + ring.facts.map { ProseStory.verified($0, in: document) }
+                      + (ring.next.map { [ProseStory.verified($0, in: document)] } ?? []),
+                      valid: ring.total >= 2 && ring.part <= ring.total)
+            case .choiceCards(let choice):
+                count(choice.options.flatMap { option in
+                    option.facts.map { document.slice(for: option.span)?.contains($0) == true }
+                }, minimum: 2, valid: choice.options.count >= 2)
+            case .stepTrack(let track):
+                count(track.steps.map { ProseStory.verified($0, in: document) }, minimum: 3)
             case .evidenceClaims(let prose):
                 count(prose.claims.map { claim in
                     if claim.isUnsupported { unknown.insert(claim.span) }
@@ -115,7 +126,7 @@ public enum VisualSceneCompiler {
         var refusal: String?
         // Same priority as VisualLensReprojector.auto. Its rendered path runs the
         // verifier against the cached table, avoiding a fresh extraction per chip.
-        for lens in [VisualLensID.matrix, .compare, .spine, .quadrant, .bars, .claims] {
+        for lens in [VisualLensID.matrix, .compare, .score, .choice, .steps, .spine, .quadrant, .bars, .claims] {
             switch VisualLensReprojector.reproject(document: document, evidence: evidence, to: lens) {
             case .rendered(let scene):
                 let metrics = VisualSceneQualityMetrics(verified: scene, document: document, evidence: evidence)

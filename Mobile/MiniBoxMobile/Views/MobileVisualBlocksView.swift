@@ -104,6 +104,8 @@ struct MobileVisualBlockView: View {
             case .stageSpine(let spec): MobileStageSpineView(spec: spec, onProof: onProof)
             case .flowGraph(let spec): MobileFlowEdgesView(spec: spec, onProof: onProof)
             case .evidenceClaims(let spec): MobileSentencePlayheadView(spec: spec, onProof: onProof)
+            case .scoreRing, .choiceCards, .stepTrack:
+                MobileSentencePlayheadView(spec: block.kind.storyClaims ?? .init(claims: []), onProof: onProof)
             }
         }
         .padding(Veto.Spacing.md)

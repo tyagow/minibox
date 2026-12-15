@@ -319,7 +319,8 @@ struct TickerReadingView: View {
         if result.spec.suggestedLenses.count >= 2 { return true }
         return result.spec.blocks.contains { block in
             switch block.kind {
-            case .deltaStrip, .exceptionMatrix, .magnitudeBars, .quadrant2D, .stageSpine, .flowGraph:
+            case .deltaStrip, .exceptionMatrix, .magnitudeBars, .quadrant2D, .stageSpine, .flowGraph,
+                 .scoreRing, .choiceCards, .stepTrack:
                 return true
             case .evidenceClaims:
                 return false

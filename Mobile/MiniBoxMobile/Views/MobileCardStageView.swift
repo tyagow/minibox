@@ -272,6 +272,9 @@ struct MobileLensCarousel: View {
         case .matrix: "Só exceções"
         case .spine: "Etapas"
         case .claims: "Frases"
+        case .score: "Placar"
+        case .choice: "Decisão"
+        case .steps: "Passos"
         }
     }
 }

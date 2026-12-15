@@ -5,7 +5,7 @@ public enum GridLayout: String, Codable, Equatable, Sendable {
 }
 
 public enum VisualLensID: String, Codable, Equatable, Sendable {
-    case auto, compare, bars, quadrant, matrix, spine, claims
+    case auto, compare, bars, quadrant, matrix, spine, claims, score, choice, steps
 }
 
 public struct LensOption: Codable, Equatable, Sendable {
@@ -53,6 +53,9 @@ public enum VisualBlockKind: Codable, Equatable, Sendable {
     case stageSpine(StageSpineSpec)
     case flowGraph(FlowGraphSpec)
     case evidenceClaims(EvidenceClaimsSpec)
+    case scoreRing(ScoreRingSpec)
+    case choiceCards(ChoiceSpec)
+    case stepTrack(StepTrackSpec)
 }
 
 public struct DeltaStripSpec: Codable, Equatable, Sendable {
@@ -383,6 +386,12 @@ private struct SceneEvidence {
                 return .init(quote: claim.quote, span: span, isUnsupported: claim.isUnsupported)
             }
             return claims.isEmpty ? nil : .evidenceClaims(.init(claims: claims))
+        case .scoreRing(let spec):
+            return ProseStory.verify(spec, in: document).map(VisualBlockKind.scoreRing)
+        case .choiceCards(let spec):
+            return ProseStory.verify(spec, in: document).map(VisualBlockKind.choiceCards)
+        case .stepTrack(let spec):
+            return ProseStory.verify(spec, in: document).map(VisualBlockKind.stepTrack)
         }
     }
 
@@ -426,6 +435,12 @@ private struct SceneEvidence {
             return rows.isEmpty ? nil : .exceptionMatrix(.init(rows: rows))
         case .claims:
             return .evidenceClaims(.reading(document))
+        case .score:
+            return ProseStory.score(document).map(VisualBlockKind.scoreRing)
+        case .choice:
+            return ProseStory.choice(document).map(VisualBlockKind.choiceCards)
+        case .steps:
+            return ProseStory.steps(document).map(VisualBlockKind.stepTrack)
         case .bars:
             for table in evidence.tables {
                 let headers = table.headers.dropFirst()
@@ -505,6 +520,7 @@ public enum VisualLensReprojector {
         let source = SceneEvidence(document: document, evidence: evidence)
         let options: [LensOption] = [
             .init(id: .matrix, label: "Exceções"), .init(id: .compare, label: "Comparar"),
+            .init(id: .score, label: "Placar"), .init(id: .choice, label: "Decisão"), .init(id: .steps, label: "Passos"),
             .init(id: .spine, label: "Etapas"), .init(id: .quadrant, label: "Gráfico 2D"),
             .init(id: .bars, label: "Barras"), .init(id: .claims, label: "Frases")
         ]
@@ -519,6 +535,9 @@ public enum VisualLensReprojector {
         case .compare: "Faltam valores comparáveis de antes e depois."
         case .matrix: "Faltam registros de cobertura ou exceção."
         case .spine: "Faltam 3 etapas identificadas e uma carga medida."
+        case .score: "Falta um placar escrito como \"38 de 40\"."
+        case .choice: "Faltam 2 opções com o que o texto diz de cada uma."
+        case .steps: "Faltam 3 passos em ordem."
         case .claims, .auto: "Não há trechos para exibir."
         }
         return .unsupported(reason: reason)

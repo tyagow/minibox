@@ -66,7 +66,7 @@ Fontes, datas e notas de privacidade de cada linha: [anexo de preços](2026-12-1
 |---|---|---|
 | `visual.cards` | `MiniBoxAIRunner` → JSON → 5 moldes SwiftUI (status, decisão, fluxo, gráfico, linha do tempo) + checagem de números | ligada |
 | `visual.illustration` | fila em segundo plano gera 1 ilustração sem texto por card (local primeiro; nuvem só com permissão, enviando só a descrição da cena) | desligada |
-| `visual.video` | clipe de 5 s sem texto para cards importantes | desligada |
+| `visual.video` | clipe de 5 s local (FastMetal), melhor de 3 sementes, texto nativo por cima | desligada; **decisão do Tiago, 14/12: o caminho principal é a animação SwiftUI** ("acho que o plano de fazer uma animação com o SwiftUI vai dar melhor"; "já tá indo para um caminho bom, tem que melhorar somente") |
 
 ## Higgsfield: plano de teste (não executado)
 

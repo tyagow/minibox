@@ -559,6 +559,9 @@ public struct MiniBoxVisualCanvasView: View {
         case .matrix: "tablecells"
         case .spine: "point.3.connected.trianglepath.dotted"
         case .claims: "text.quote"
+        case .score: "gauge.with.dots.needle.67percent"
+        case .choice: "checkmark.seal"
+        case .steps: "list.number"
         }
     }
 
@@ -703,6 +706,13 @@ public struct MiniBoxVisualCanvasView: View {
             return ("Fluxo", "arrow.triangle.branch", MiniBoxVisualCanvasFormat.plural(s.edges.count, "ligação citada", "ligações citadas"))
         case .evidenceClaims(let s):
             return ("Frases", "text.quote", MiniBoxVisualCanvasFormat.plural(s.claims.count, "trecho", "trechos"))
+        case .scoreRing(let s):
+            return ("Placar", "gauge.with.dots.needle.67percent", s.token)
+        case .choiceCards(let s):
+            return ("Decisão", "checkmark.seal", s.recommended.map { "recomendado: \($0)" }
+                    ?? MiniBoxVisualCanvasFormat.plural(s.options.count, "opção", "opções"))
+        case .stepTrack(let s):
+            return ("Passos", "list.number", MiniBoxVisualCanvasFormat.plural(s.steps.count, "passo", "passos"))
         }
     }
 
@@ -744,6 +754,9 @@ public struct MiniBoxVisualCanvasView: View {
         case .stageSpine(let s): StageSpineBlock(spec: s, ctx: ctx)
         case .flowGraph(let s): FlowGraphBlock(spec: s, ctx: ctx, onAsk: onAskFollowUp)
         case .evidenceClaims(let s): EvidenceClaimsBlock(spec: s, ctx: ctx, onAsk: onAskFollowUp)
+        case .scoreRing(let s): ScoreRingBlock(spec: s, ctx: ctx)
+        case .choiceCards(let s): ChoiceCardsBlock(spec: s, ctx: ctx)
+        case .stepTrack(let s): StepTrackBlock(spec: s, ctx: ctx)
         }
     }
 }
