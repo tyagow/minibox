@@ -52,6 +52,15 @@ public struct MiniBoxToolDock: View {
         self.labelEdge = labelEdge
     }
 
+    /// The accent wash of the selected tool (DESIGN_SYSTEM §2.3: text in the accent on a 16–17% wash of it).
+    public nonisolated static let selectedWashOpacity = 0.17
+
+    /// The ground the selected tool's title is read on: the card glass over `behind`, then the accent wash.
+    public nonisolated static func selectedGround(accent: MiniBoxTheme.SRGB, behind: MiniBoxTheme.SRGB) -> MiniBoxTheme.SRGB {
+        let card = MiniBoxAppearanceMath.blend(MiniBoxTheme.GlassShell.cardSRGB, over: behind, opacity: MiniBoxTheme.GlassShell.cardOpacity)
+        return MiniBoxAppearanceMath.blend(accent, over: card, opacity: selectedWashOpacity)
+    }
+
     private var spring: Animation? { reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.68) }
     private var side: CGFloat { metrics.controlHeight(size) }
 
@@ -104,7 +113,11 @@ public struct MiniBoxToolDock: View {
             .frame(minWidth: side, minHeight: side)
             .background {
                 if item.isOn {
-                    shape().fill(item.color.opacity(0.17)).overlay(shape().strokeBorder(item.color.opacity(0.42)))
+                    // The accent wash lies on the card glass, not straight on whatever is behind: over the lighter
+                    // Sólido stage the bare 17% wash left the accent title at 4.47:1 (R18, W15K).
+                    shape().fill(MiniBoxTheme.GlassShell.card)
+                        .overlay(shape().fill(item.color.opacity(Self.selectedWashOpacity)))
+                        .overlay(shape().strokeBorder(item.color.opacity(0.42)))
                         .matchedGeometryEffect(id: item.isExclusive ? "group-\(index)" : item.id, in: glide)
                 } else if isHot { shape().fill(.white.opacity(0.09)) }
             }

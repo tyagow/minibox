@@ -116,7 +116,9 @@ extension ChatView {
                 .background(fill, in: Circle())
                 .overlay(Circle().strokeBorder(border, lineWidth: 1))
                 .contentShape(Circle())
-        }.buttonStyle(.plain).miniBoxIconLabel(name: help, shortcut: shortcut)
+        }
+        // The colors passed in are the final look, disabled included: the plain style would dim them again by half.
+        .buttonStyle(ChatPressStyle()).miniBoxIconLabel(name: help, shortcut: shortcut)
     }
 
     /// A clean gap between groups: no vertical rule, just space.
@@ -138,8 +140,8 @@ extension ChatView {
                 roundButton(
                     "arrow.up",
                     "Enviar", shortcut: "Enter",
-                    foreground: hasText || isGlassShell ? ChatStyle.ink : MiniBoxTheme.Obsidian.faint.opacity(0.55),
-                    fill: hasText ? session.chatMode.color : isGlassShell ? MiniBoxTheme.GlassShell.send : ChatStyle.raised,
+                    foreground: hasText || isGlassShell ? ChatStyle.ink : MiniBoxTheme.Obsidian.faint,
+                    fill: hasText ? session.chatMode.color : isGlassShell ? MiniBoxTheme.GlassShell.sendIdle : ChatStyle.raised,
                     border: hasText ? .clear : ChatStyle.hairline,
                     action: submitCommand
                 )
