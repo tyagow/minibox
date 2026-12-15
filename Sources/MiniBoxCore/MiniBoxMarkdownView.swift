@@ -113,7 +113,7 @@ public struct MiniBoxMarkdownView: View {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, entry in
                     HStack(alignment: .firstTextBaseline, spacing: metrics.space(7)) {
                         Image(systemName: entry.checked ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: metrics.icon(12), weight: .semibold))
+                            .font(metrics.iconFont(12, weight: .semibold))
                             .foregroundStyle(entry.checked ? MiniBoxTheme.signalGreen : MiniBoxTheme.Obsidian.faint)
                         inlineText(entry.text)
                             .font(metrics.font(.body))

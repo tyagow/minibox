@@ -254,7 +254,7 @@ public struct MiniBoxTransparencyPicker: View {
                     withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.pop) { appearance.preset = step }
                 } label: {
                     Image(systemName: step.symbol)
-                        .font(.system(size: metrics.icon(13), weight: .semibold))
+                        .font(metrics.iconFont(13, weight: .semibold))
                         .foregroundStyle(isOn ? MiniBoxTheme.VetoGlass.primary : MiniBoxTheme.VetoGlass.tertiary)
                         .frame(width: metrics.controlHeight(30), height: metrics.controlHeight(26))
                         .background(isOn ? MiniBoxTheme.VetoGlass.smokeHighlight : .clear, in: Capsule())

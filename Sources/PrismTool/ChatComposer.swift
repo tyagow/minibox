@@ -111,7 +111,7 @@ extension ChatView {
 
     func roundButton(_ symbol: String, _ help: String, shortcut: String? = nil, foreground: Color, fill: Color, border: Color = .clear, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: metrics.icon(12), weight: .bold)).foregroundStyle(foreground)
+            Image(systemName: symbol).font(metrics.iconFont(12, weight: .bold)).foregroundStyle(foreground)
                 .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28))
                 .background(fill, in: Circle())
                 .overlay(Circle().strokeBorder(border, lineWidth: 1))
@@ -628,7 +628,7 @@ struct ComposerMicButton: View {
         let primaryToken = MiniBoxTheme.actionToken(for: .primary)
         Button(action: action) {
             Image(systemName: isListening ? "stop.fill" : "mic.fill")
-                .font(.system(size: metrics.icon(12), weight: .semibold))
+                .font(metrics.iconFont(12, weight: .semibold))
                 .foregroundStyle(isListening ? primaryToken.foregroundColor : isHovering ? MiniBoxTheme.Obsidian.ink : MiniBoxTheme.Obsidian.faint)
                 .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28))
                 .background(isListening ? primaryToken.backgroundColor : isHovering ? ChatStyle.hover : .clear, in: Circle())

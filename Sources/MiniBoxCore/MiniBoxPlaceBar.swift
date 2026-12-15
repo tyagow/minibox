@@ -51,7 +51,7 @@ public struct MiniBoxPlaceBar<Tools: View>: View {
                 MiniBoxBarButton(icon: "chevron.backward", "Voltar", tooltipAlignment: .bottomLeading, action: onBack)
             }
             if !isGlass {
-                Image(systemName: symbol).font(.system(size: metrics.icon(15), weight: .medium)).foregroundStyle(color)
+                Image(systemName: symbol).font(metrics.iconFont(15, weight: .medium)).foregroundStyle(color)
                     .symbolEffect(.bounce, value: isCalling && !reduceMotion).accessibilityHidden(true)
                 Text(name).font(metrics.font(17, weight: .semibold)).tracking(-0.2)
                     .foregroundStyle(MiniBoxTheme.Obsidian.ink).fixedSize()
@@ -149,7 +149,7 @@ public struct MiniBoxBarButton: View {
         if isGhost { return isHovering ? MiniBoxTheme.Obsidian.hover : .clear }
         return .white.opacity(isHovering ? 0.11 : 0.07)
     }
-    private var iconSize: CGFloat { metrics.icon(showsTitle ? 13 : isGlass ? 16 : 15) }
+    private var iconSize: CGFloat { showsTitle ? 13 : isGlass ? 16 : 15 }
 
     /// The color of an idle icon-only tool: faint on the glass shell, muted alone. Both pass 4.5:1 on their floor.
     nonisolated static func ghostInk(isGlass: Bool) -> MiniBoxTheme.SRGB {
@@ -160,7 +160,7 @@ public struct MiniBoxBarButton: View {
     public var body: some View {
         Button(action: action) {
             HStack(spacing: metrics.space(7)) {
-                Image(systemName: symbol).font(.system(size: iconSize, weight: iconWeight))
+                Image(systemName: symbol).font(metrics.iconFont(iconSize, weight: iconWeight))
                     .symbolEffect(.bounce, value: bounces)
                 if showsTitle {
                     Text(title).font(metrics.font(12.5, weight: .semibold))

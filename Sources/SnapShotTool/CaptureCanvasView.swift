@@ -112,9 +112,9 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     }
 
     let toolbarState = CaptureToolbarState()
-    private var toolbarHostView: FirstMouseHostingView<FloatingToolbarView>?
+    private var toolbarHostView: FirstMouseHostingView<MiniBoxScaledRoot<FloatingToolbarView>>?
     let studioRailState = SnapshotStudioRailState()
-    private var studioHostView: FirstMouseHostingView<SnapshotStudioChatView>?
+    private var studioHostView: FirstMouseHostingView<MiniBoxScaledRoot<SnapshotStudioChatView>>?
     private var studioDiscovery: Task<Void, Never>?
     private var studioProviderOptions: [SnapshotStudioProviderOption] = []
     private var studioState = SnapshotStudioState() {
@@ -421,11 +421,11 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         toolbarState.onSendToTicker = { [weak self] in self?.triggerSendToTicker() }
         toolbarState.onCancel = { [weak self] in self?.triggerCancel() }
 
-        let host = FirstMouseHostingView(rootView: FloatingToolbarView(state: toolbarState, compact: true))
+        let host = FirstMouseHostingView(rootView: MiniBoxScaledRoot(FloatingToolbarView(state: toolbarState, compact: true)))
         addSubview(host)
         // Measure both arrangements once, outside the mouse-drag path.
         compactToolbarSize = host.fittingSize
-        host.rootView = FloatingToolbarView(state: toolbarState, compact: false)
+        host.rootView = MiniBoxScaledRoot(FloatingToolbarView(state: toolbarState, compact: false))
         wideToolbarSize = host.fittingSize
         host.isHidden = true
         self.toolbarHostView = host
@@ -538,7 +538,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         studioRailState.onSendToRadar = { [weak self] in self?.triggerSendToTicker() }
         studioRailState.onOpenFullChat = { [weak self] in self?.triggerAskPrism() }
 
-        let studioHost = FirstMouseHostingView(rootView: SnapshotStudioChatView(state: studioRailState))
+        let studioHost = FirstMouseHostingView(rootView: MiniBoxScaledRoot(SnapshotStudioChatView(state: studioRailState)))
         addSubview(studioHost)
         studioHost.isHidden = true
         self.studioHostView = studioHost
@@ -597,8 +597,8 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
         host.isHidden = false
         if toolbarState.tickerDraft != nil {
-            if host.rootView.compact {
-                host.rootView = FloatingToolbarView(state: toolbarState, compact: false)
+            if host.rootView.content.compact {
+                host.rootView = MiniBoxScaledRoot(FloatingToolbarView(state: toolbarState, compact: false))
             }
             let measured = host.fittingSize
             let size = CGSize(
@@ -610,8 +610,8 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             let wide = Self.toolbarFrame(size: wideToolbarSize, selection: sel, bounds: bounds)
             let compact = Self.toolbarFrame(size: compactToolbarSize, selection: sel, bounds: bounds)
             let useCompact = !bounds.contains(wide) || (wide.intersects(sel) && !compact.intersects(sel))
-            if host.rootView.compact != useCompact {
-                host.rootView = FloatingToolbarView(state: toolbarState, compact: useCompact)
+            if host.rootView.content.compact != useCompact {
+                host.rootView = MiniBoxScaledRoot(FloatingToolbarView(state: toolbarState, compact: useCompact))
             }
             host.frame = useCompact ? compact : wide
         }
@@ -641,7 +641,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     static func studioRailFrame(selection sel: CGRect, toolbar: CGRect, bounds: CGRect) -> CGRect {
         let safe = bounds.insetBy(dx: 14, dy: 14)
-        let w = min(SnapshotStudioChatView.railWidth, safe.width)
+        let w = min(SnapshotStudioChatView.railWidth(MiniBoxDisplayScale.shared.metrics), safe.width)
         let h = min(safe.height - 28, SnapshotStudioChatView.maxRailHeight)
         let gap: CGFloat = 14
         let y = max(safe.minY, min(sel.midY - h / 2, safe.maxY - h))

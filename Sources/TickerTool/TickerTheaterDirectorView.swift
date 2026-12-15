@@ -582,9 +582,9 @@ private struct DirectorButton: View {
         let token = MiniBoxTheme.actionToken(for: .primaryMint)
         Button(action: action) {
             HStack(spacing: metrics.space(8)) {
-                if let leading { Image(systemName: leading).font(.system(size: metrics.icon(14), weight: .semibold)) }
+                if let leading { Image(systemName: leading).font(metrics.iconFont(14, weight: .semibold)) }
                 Text(title).font(metrics.font(17, weight: .semibold)).lineLimit(1)
-                if let trailing { Image(systemName: trailing).font(.system(size: metrics.icon(14), weight: .semibold)) }
+                if let trailing { Image(systemName: trailing).font(metrics.iconFont(14, weight: .semibold)) }
             }
             .padding(.horizontal, metrics.space(15))
             .frame(minHeight: metrics.controlHeight(38))
@@ -673,7 +673,7 @@ private struct DirectorCaption: View {
     var body: some View {
         HStack(alignment: .center, spacing: metrics.space(16)) {
             Image(systemName: "waveform")
-                .font(.system(size: metrics.icon(24), weight: .semibold))
+                .font(metrics.iconFont(24, weight: .semibold))
                 .foregroundStyle(RadarGlass.metric)
                 .accessibilityHidden(true)
             Text(DirectorText.caption(text))
@@ -899,7 +899,7 @@ private struct DirectorItemRow: View {
         Button(action: action) {
             HStack(alignment: .center, spacing: metrics.space(18)) {
                 Image(systemName: line.isOpen ? "exclamationmark" : "checkmark")
-                    .font(.system(size: metrics.icon(18), weight: .bold)).foregroundStyle(tint)
+                    .font(metrics.iconFont(18, weight: .bold)).foregroundStyle(tint)
                     .frame(width: metrics.space(44), height: metrics.space(44))
                     .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous).fill(tint.opacity(0.12)))
                     .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous).strokeBorder(tint.opacity(0.4), lineWidth: 1))
@@ -1147,7 +1147,7 @@ private struct DecisionOption: View {
         let solid = picked || isSend
         Button(action: action) {
             HStack(spacing: metrics.space(6)) {
-                if picked { Image(systemName: "checkmark").font(.system(size: metrics.icon(13), weight: .bold)) }
+                if picked { Image(systemName: "checkmark").font(metrics.iconFont(13, weight: .bold)) }
                 Text(title).font(metrics.font(16, weight: .semibold)).lineLimit(1)
             }
             .padding(.horizontal, metrics.space(14))

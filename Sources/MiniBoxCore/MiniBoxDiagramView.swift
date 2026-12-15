@@ -175,7 +175,7 @@ public struct MiniBoxDiagramView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 5 * metrics.text) {
                     if node.shape != .step {
                         Image(systemName: node.shape == .decision ? "arrow.triangle.branch" : node.shape == .data ? "doc.text" : "circle.circle")
-                            .font(.system(size: 10.5 * metrics.text, weight: .semibold)).foregroundStyle(tint)
+                            .font(metrics.font(10.5, weight: .semibold)).foregroundStyle(tint)
                             .frame(width: 13 * metrics.text)
                     }
                     Text(node.label).font(metrics.font(12.5, weight: .medium)).foregroundStyle(.white.opacity(0.94))
@@ -256,7 +256,7 @@ public struct MiniBoxDiagramView: View {
 
     private func arrow(_ symbol: String, _ title: String, isDisabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: chrome.icon(13), weight: .semibold))
+            Image(systemName: symbol).font(chrome.iconFont(13, weight: .semibold))
                 .frame(width: chrome.controlHeight(34), height: chrome.controlHeight(30))
                 .background(.white.opacity(0.08), in: Capsule()).contentShape(Capsule())
         }

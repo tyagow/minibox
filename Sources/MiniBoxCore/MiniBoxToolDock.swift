@@ -98,7 +98,7 @@ public struct MiniBoxToolDock: View {
         } label: {
             HStack(spacing: metrics.space(6)) {
                 Image(systemName: item.symbol)
-                    .font(.system(size: metrics.icon(size * 0.44), weight: .semibold))
+                    .font(metrics.iconFont(size * 0.44, weight: .semibold))
                     .symbolEffect(.bounce, value: bounces[item.id, default: 0])
                     .symbolEffect(.bounce, value: item.isSuggested && !reduceMotion)
                     .scaleEffect(magnification(item, in: group))

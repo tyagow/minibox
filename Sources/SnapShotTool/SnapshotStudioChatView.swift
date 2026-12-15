@@ -412,8 +412,10 @@ public final class SnapshotStudioRailState {
 // MARK: - Main Obsidian Snapshot Studio Side Rail View
 
 public struct SnapshotStudioChatView: View {
+    @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    public static let railWidth: CGFloat = 368
+    /// 368 pt at 1.0×; the rail widens with Tiago's text size so its rows keep the room they have at 1.0×.
+    public static func railWidth(_ metrics: MiniBoxScaleMetrics) -> CGFloat { ceil(368 * metrics.text) }
     public static let minRailHeight: CGFloat = 420
     public static let maxRailHeight: CGFloat = 740
 
@@ -439,7 +441,7 @@ public struct SnapshotStudioChatView: View {
                 toolsContent
             }
         }
-        .frame(width: Self.railWidth)
+        .frame(width: Self.railWidth(metrics))
         .frame(minHeight: Self.minRailHeight, maxHeight: Self.maxRailHeight)
         .background(obsidianCardBackground)
         .clipShape(RoundedRectangle(cornerRadius: MiniBoxTheme.radiusLG, style: .continuous))
@@ -553,7 +555,7 @@ public struct SnapshotStudioChatView: View {
                         .shadow(color: providerDotColor(for: state.activeProvider).opacity(0.65), radius: 3)
 
                     Text(activeProviderHeaderLabel)
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(metrics.font(11.5, weight: .semibold))
                         .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                         .lineLimit(1)
 
@@ -571,7 +573,7 @@ public struct SnapshotStudioChatView: View {
                     }
 
                     Image(systemName: state.isProviderPickerOpen ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 9.5, weight: .bold))
+                        .font(metrics.font(9.5, weight: .bold))
                         .foregroundStyle(MiniBoxTheme.Obsidian.muted)
                 }
                 .padding(.horizontal, 10)
@@ -619,7 +621,7 @@ public struct SnapshotStudioChatView: View {
             VStack(alignment: .leading, spacing: 6) {
                 if state.providers.isEmpty {
                     Text("Conecte uma conta em Ajustes → IA ou ative a IA deste Mac.")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(metrics.font(11, weight: .medium))
                         .foregroundStyle(MiniBoxTheme.Obsidian.muted)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(8)
@@ -660,13 +662,13 @@ public struct SnapshotStudioChatView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 5) {
                             Text(provider.displayName)
-                                .font(.system(size: 11.5, weight: .semibold))
+                                .font(metrics.font(11.5, weight: .semibold))
                                 .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                                 .lineLimit(1)
 
                             if !provider.badge.isEmpty {
                                 Text(provider.badge)
-                                    .font(.system(size: 9, weight: .bold))
+                                    .font(metrics.font(9, weight: .bold))
                                     .foregroundStyle(provider.isConfigured ? MiniBoxTheme.Obsidian.muted : StudioPalette.warningToken.foregroundColor)
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 1.5)
@@ -679,7 +681,7 @@ public struct SnapshotStudioChatView: View {
 
                         if provider.availableModels.count <= 1 {
                             Text(provider.model)
-                                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                .font(metrics.font(10, weight: .medium, design: .monospaced))
                                 .foregroundStyle(MiniBoxTheme.Obsidian.faint)
                                 .lineLimit(1)
                         }
@@ -698,7 +700,7 @@ public struct SnapshotStudioChatView: View {
 
                     if isSelectedProvider {
                         Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(metrics.font(12, weight: .semibold))
                             .foregroundStyle(MiniBoxTheme.signalGreen)
                     }
                 }
@@ -718,10 +720,10 @@ public struct SnapshotStudioChatView: View {
                             HStack(spacing: 3.5) {
                                 if isActiveModel {
                                     Image(systemName: "checkmark")
-                                        .font(.system(size: 8.5, weight: .bold))
+                                        .font(metrics.font(8.5, weight: .bold))
                                 }
                                 Text(model)
-                                    .font(.system(size: 10, weight: isActiveModel ? .bold : .medium, design: .monospaced))
+                                    .font(metrics.font(10, weight: isActiveModel ? .bold : .medium, design: .monospaced))
                                     .lineLimit(1)
                             }
                             .foregroundStyle(isActiveModel ? MiniBoxTheme.Obsidian.ink : MiniBoxTheme.Obsidian.muted)
@@ -768,7 +770,7 @@ public struct SnapshotStudioChatView: View {
 
     private func capabilityIcon(_ symbol: String, _ label: String) -> some View {
         Image(systemName: symbol)
-            .font(.system(size: 11, weight: .medium))
+            .font(.system(size: 11, weight: .medium))  // fixed: glyph fills an 18 pt hit box
             .foregroundStyle(MiniBoxTheme.Obsidian.faint)
             .frame(width: 18, height: 18)
             .contentShape(Rectangle())
@@ -792,12 +794,12 @@ public struct SnapshotStudioChatView: View {
                                 .strokeBorder(StudioPalette.violet.opacity(0.48), lineWidth: 0.85)
                                 .frame(width: 28, height: 28)
                             Image(systemName: "sparkles")
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: 12, weight: .semibold))  // fixed: glyph fills a 28 pt badge
                                 .foregroundStyle(Color(red: 0.82, green: 0.77, blue: 1.0))
                         }
 
                         Text("Fale ou digite o que criar ou editar nesta imagem.")
-                            .font(.system(size: 12.5, weight: .medium))
+                            .font(metrics.font(12.5, weight: .medium))
                             .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -805,7 +807,7 @@ public struct SnapshotStudioChatView: View {
 
                     if state.activeProvider?.badge == "Conectado via CLI" {
                         Label("A IA recebe o texto e o mapa dos elementos da captura.", systemImage: "text.viewfinder")
-                            .font(.system(size: 12)).foregroundStyle(MiniBoxTheme.Obsidian.muted)
+                            .font(metrics.font(12)).foregroundStyle(MiniBoxTheme.Obsidian.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if state.providers.isEmpty {
@@ -814,7 +816,7 @@ public struct SnapshotStudioChatView: View {
                             .padding(.horizontal, 12).frame(minHeight: 32).background(StudioPalette.raised, in: Capsule())
                     }
                     Text("AÇÕES RÁPIDAS DO ESTÚDIO")
-                        .font(.system(size: 9.5, weight: .bold))
+                        .font(metrics.font(9.5, weight: .bold))
                         .tracking(0.7)
                         .foregroundStyle(MiniBoxTheme.Obsidian.faint)
 
@@ -883,7 +885,7 @@ public struct SnapshotStudioChatView: View {
         HStack {
             Spacer(minLength: 42)
             Text(message.text)
-                .font(.system(size: 12, weight: .medium))
+                .font(metrics.font(12, weight: .medium))
                 .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 11)
@@ -906,10 +908,10 @@ public struct SnapshotStudioChatView: View {
                     if let tag = message.providerTag, !tag.isEmpty {
                         HStack(spacing: 4) {
                             Image(systemName: "sparkles")
-                                .font(.system(size: 9, weight: .bold))
+                                .font(metrics.font(9, weight: .bold))
                                 .foregroundStyle(StudioPalette.violet)
                             Text(tag)
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(metrics.font(10, weight: .semibold))
                                 .foregroundStyle(MiniBoxTheme.Obsidian.muted)
                                 .lineLimit(1)
                         }
@@ -923,9 +925,9 @@ public struct SnapshotStudioChatView: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "arrow.uturn.backward")
-                                    .font(.system(size: 9.5, weight: .bold))
+                                    .font(metrics.font(9.5, weight: .bold))
                                 Text("Desfazer")
-                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .font(metrics.font(10.5, weight: .semibold))
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3.5)
@@ -938,7 +940,7 @@ public struct SnapshotStudioChatView: View {
 
             if !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text(message.text)
-                    .font(.system(size: 12, weight: .regular))
+                    .font(metrics.font(12, weight: .regular))
                     .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                     .lineSpacing(2.5)
                     .fixedSize(horizontal: false, vertical: true)
@@ -958,7 +960,7 @@ public struct SnapshotStudioChatView: View {
                              "radar": "Enviar ao Radar", "chat": "Enviar ao Chat"][target] ?? "Exportar"
                 Button { state.confirmExport(message.id) } label: {
                     Label(label, systemImage: "square.and.arrow.up")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(metrics.font(11, weight: .semibold))
                         .foregroundStyle(StudioPalette.secondaryToken.foregroundColor)
                         .padding(.horizontal, 12)
                         .frame(height: 28)
@@ -982,7 +984,7 @@ public struct SnapshotStudioChatView: View {
 
     private func actionPillBadge(_ label: String) -> some View {
         Label(label, systemImage: "checkmark")
-            .font(.system(size: 10.5, weight: .medium))
+            .font(metrics.font(10.5, weight: .medium))
             .foregroundStyle(MiniBoxTheme.Obsidian.muted)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
@@ -1011,15 +1013,15 @@ public struct SnapshotStudioChatView: View {
         return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
                 Image(systemName: "photo.on.rectangle.angled")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(metrics.font(10.5, weight: .semibold))
                     .foregroundStyle(StudioPalette.violet)
                 Text(artifact.title.isEmpty ? "Imagem gerada" : artifact.title)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(metrics.font(11, weight: .semibold))
                     .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 Text("\(cgImage.width)×\(cgImage.height)")
-                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .font(metrics.font(9.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(MiniBoxTheme.Obsidian.faint)
             }
 
@@ -1041,9 +1043,9 @@ public struct SnapshotStudioChatView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 10.5, weight: .bold))
+                                .font(metrics.font(10.5, weight: .bold))
                             Text("Aplicar na captura")
-                                .font(.system(size: 10.5, weight: .bold))
+                                .font(metrics.font(10.5, weight: .bold))
                                 .lineLimit(1)
                         }
                         .foregroundStyle(secondary.foregroundColor)
@@ -1062,9 +1064,9 @@ public struct SnapshotStudioChatView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "doc.on.doc")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(metrics.font(10, weight: .semibold))
                         Text("Copiar")
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(metrics.font(10.5, weight: .semibold))
                             .lineLimit(1)
                     }
                     .foregroundStyle(secondary.foregroundColor)
@@ -1086,9 +1088,9 @@ public struct SnapshotStudioChatView: View {
                 } label: {
                     HStack(spacing: 3.5) {
                         Image(systemName: "pin.fill")
-                            .font(.system(size: 9.5, weight: .semibold))
+                            .font(metrics.font(9.5, weight: .semibold))
                         Text("Fixar")
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(metrics.font(10.5, weight: .semibold))
                             .lineLimit(1)
                     }
                     .foregroundStyle(secondary.foregroundColor)
@@ -1122,10 +1124,10 @@ public struct SnapshotStudioChatView: View {
         return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
                 Image(systemName: "point.3.connected.trianglepath.dotted")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(metrics.font(10.5, weight: .semibold))
                     .foregroundStyle(Color(red: 0.43, green: 0.91, blue: 0.72))
                 Text(artifact.title.isEmpty ? "Diagrama Mermaid" : artifact.title)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(metrics.font(11, weight: .semibold))
                     .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                     .lineLimit(1)
                 Spacer(minLength: 4)
@@ -1166,10 +1168,10 @@ public struct SnapshotStudioChatView: View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
                 Image(systemName: "doc.richtext")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(metrics.font(10.5, weight: .semibold))
                     .foregroundStyle(StudioPalette.cyan)
                 Text(artifact.title.isEmpty ? "Markdown" : artifact.title)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(metrics.font(11, weight: .semibold))
                     .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                     .lineLimit(1)
                 Spacer(minLength: 4)
@@ -1203,10 +1205,10 @@ public struct SnapshotStudioChatView: View {
         return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
                 Image(systemName: kindTag == "HTML" ? "globe" : "chevron.left.forwardslash.chevron.right")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(metrics.font(10.5, weight: .semibold))
                     .foregroundStyle(StudioPalette.cyan)
                 Text(artifact.title.isEmpty ? kindTag : artifact.title)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(metrics.font(11, weight: .semibold))
                     .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                     .lineLimit(1)
                 Spacer(minLength: 4)
@@ -1229,7 +1231,7 @@ public struct SnapshotStudioChatView: View {
     private func monospacedSnippetBox(_ text: String) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             Text(text)
-                .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                .font(metrics.font(10.5, weight: .regular, design: .monospaced))
                 .foregroundStyle(MiniBoxTheme.Obsidian.ink.opacity(0.92))
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1254,9 +1256,9 @@ public struct SnapshotStudioChatView: View {
         } label: {
             HStack(spacing: 3.5) {
                 Image(systemName: "doc.on.doc")
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(metrics.font(9.5, weight: .semibold))
                 Text(label)
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(metrics.font(10, weight: .semibold))
                     .lineLimit(1)
             }
             .foregroundStyle(secondary.foregroundColor)
@@ -1280,7 +1282,7 @@ public struct SnapshotStudioChatView: View {
                 .controlSize(.small)
                 .scaleEffect(0.8)
             Text(state.thinkingStatus.isEmpty ? "Processando no Estúdio IA…" : state.thinkingStatus)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(metrics.font(11.5, weight: .medium))
                 .foregroundStyle(MiniBoxTheme.Obsidian.muted)
                 .lineLimit(1)
             Spacer(minLength: 0)
@@ -1305,7 +1307,7 @@ public struct SnapshotStudioChatView: View {
                 .fill(MiniBoxTheme.signalGreen)
                 .frame(width: 6, height: 6)
             Text(state.hasGeneratedOverride && !state.hasStudioFX ? "Imagem gerada ativa" : "Efeitos ativos")
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(metrics.font(10.5, weight: .semibold))
                 .foregroundStyle(MiniBoxTheme.Obsidian.muted)
             Text("·")
                 .foregroundStyle(MiniBoxTheme.Obsidian.faint)
@@ -1313,7 +1315,7 @@ public struct SnapshotStudioChatView: View {
                 state.onResetStudioFX?()
             } label: {
                 Text("Resetar")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(metrics.font(11, weight: .medium))
                     .foregroundStyle(MiniBoxTheme.Obsidian.muted)
                     .frame(height: 24)
             }
@@ -1335,7 +1337,7 @@ public struct SnapshotStudioChatView: View {
                         .fill(MiniBoxTheme.signalRed)
                         .frame(width: 7, height: 7)
                     Text("Ouvindo (\(state.voice.language.shortLabel))…")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(metrics.font(10.5, weight: .semibold))
                         .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
@@ -1357,10 +1359,10 @@ public struct SnapshotStudioChatView: View {
             } else if let voiceError = state.voice.state.errorMessage {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 10))
+                        .font(metrics.font(10))
                         .foregroundStyle(StudioPalette.warningToken.foregroundColor)
                     Text(voiceError)
-                        .font(.system(size: 10, weight: .medium))
+                        .font(metrics.font(10, weight: .medium))
                         .foregroundStyle(StudioPalette.warningToken.foregroundColor)
                         .lineLimit(2)
                     Spacer(minLength: 2)
@@ -1368,7 +1370,7 @@ public struct SnapshotStudioChatView: View {
                         state.voice.clearError()
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 9, weight: .bold))
+                            .font(.system(size: 9, weight: .bold))  // fixed: glyph fills a 28 pt button
                             .foregroundStyle(StudioPalette.warningToken.foregroundColor)
                             .frame(width: 28, height: 28)
                             .contentShape(Rectangle())
@@ -1387,7 +1389,7 @@ public struct SnapshotStudioChatView: View {
             HStack(spacing: 6) {
                 TextField("Fale ou peça qualquer edição…", text: $state.draftPrompt)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(metrics.font(11.5, weight: .medium))
                     .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                     .focused($isPromptFocused)
                     .onSubmit {
@@ -1414,7 +1416,7 @@ public struct SnapshotStudioChatView: View {
                     state.toggleVoiceLanguage()
                 } label: {
                     Text(state.voice.language.shortLabel)
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(metrics.font(10.5, weight: .semibold))
                         .frame(width: 28, height: 28)
                 }
                 .buttonStyle(StudioGhostButtonStyle(cornerRadius: 7))
@@ -1427,7 +1429,7 @@ public struct SnapshotStudioChatView: View {
                     state.toggleVoiceDictation()
                 } label: {
                     Image(systemName: isListening ? "stop.fill" : "mic.fill")
-                        .font(.system(size: isListening ? 11 : 12.5, weight: .semibold))
+                        .font(.system(size: isListening ? 11 : 12.5, weight: .semibold))  // fixed: glyph fills a 28 pt button
                         .foregroundStyle(isListening ? StudioPalette.destructiveSolidToken.foregroundColor : MiniBoxTheme.Obsidian.ink)
                         .frame(width: 28, height: 28)
                         .background(
@@ -1450,7 +1452,7 @@ public struct SnapshotStudioChatView: View {
                     state.submitDraft()
                 } label: {
                     Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 22, weight: .semibold))
+                        .font(.system(size: 22, weight: .semibold))  // fixed: the send button is the glyph itself, sized to the composer
                         .foregroundStyle(
                             state.canSubmitDraft
                                 ? StudioPalette.violet
@@ -1477,7 +1479,7 @@ public struct SnapshotStudioChatView: View {
                         Spacer()
                         if state.visionElementCount > 0 {
                             Text("\(state.visionElementCount) elementos")
-                                .font(.system(size: 10, design: .monospaced))
+                                .font(metrics.font(10, design: .monospaced))
                                 .foregroundStyle(MiniBoxTheme.Obsidian.faint)
                         }
                     }
@@ -1612,10 +1614,10 @@ public struct SnapshotStudioChatView: View {
                         } label: {
                             HStack(spacing: 5) {
                                 Image(systemName: "sparkles")
-                                    .font(.system(size: 11, weight: .semibold))
+                                    .font(metrics.font(11, weight: .semibold))
                                     .foregroundStyle(Color(red: 0.82, green: 0.76, blue: 1.0))
                                 Text("Chat completo")
-                                    .font(.system(size: 11, weight: .semibold))
+                                    .font(metrics.font(11, weight: .semibold))
                                     .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                                     .lineLimit(1)
                                 Spacer(minLength: 2)
@@ -1642,9 +1644,9 @@ public struct SnapshotStudioChatView: View {
                             let radar = StudioPalette.secondaryToken
                             HStack(spacing: 5) {
                                 Image(systemName: "dot.radiowaves.left.and.right")
-                                    .font(.system(size: 11, weight: .bold))
+                                    .font(metrics.font(11, weight: .bold))
                                 Text("Mandar ao Radar")
-                                    .font(.system(size: 11, weight: .bold))
+                                    .font(metrics.font(11, weight: .bold))
                                     .lineLimit(1)
                             }
                             .foregroundStyle(radar.foregroundColor)
@@ -1679,7 +1681,7 @@ public struct SnapshotStudioChatView: View {
 
     private func toolsSectionLabel(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 9.5, weight: .bold))
+            .font(metrics.font(9.5, weight: .bold))
             .tracking(0.7)
             .foregroundStyle(MiniBoxTheme.Obsidian.faint)
     }
@@ -1691,7 +1693,7 @@ public struct SnapshotStudioChatView: View {
     ) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(metrics.font(10.5, weight: .semibold))
                 .foregroundStyle(token.foregroundColor)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
@@ -1709,7 +1711,7 @@ public struct SnapshotStudioChatView: View {
 
     private func keycapBadge(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 9, weight: .bold, design: .monospaced))
+            .font(metrics.font(9, weight: .bold, design: .monospaced))
             .foregroundStyle(MiniBoxTheme.Obsidian.muted)
             .padding(.horizontal, 4.5)
             .padding(.vertical, 1.5)
@@ -1738,6 +1740,7 @@ enum StudioPalette {
 // MARK: - Subcomponents
 
 private struct StudioSegmentedTabButton: View {
+    @Environment(\.miniboxScale) private var metrics
     let tab: SnapshotStudioRailState.Tab
     let isSelected: Bool
     let action: () -> Void
@@ -1749,9 +1752,9 @@ private struct StudioSegmentedTabButton: View {
             HStack(spacing: 5) {
                 Image(systemName: tab.symbolName)
                     .foregroundStyle(tab == .studioAI ? StudioPalette.violet : MiniBoxTheme.Obsidian.muted)
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(metrics.font(10.5, weight: .semibold))
                 Text(tab.title)
-                    .font(.system(size: 11.5, weight: isSelected ? .bold : .medium))
+                    .font(metrics.font(11.5, weight: isSelected ? .bold : .medium))
                     .lineLimit(1)
             }
             .foregroundStyle(
@@ -1788,6 +1791,7 @@ private struct StudioSegmentedTabButton: View {
 }
 
 private struct StudioPresetCard: View {
+    @Environment(\.miniboxScale) private var metrics
     let preset: SnapshotStudioRailState.CreativePreset
     let action: () -> Void
 
@@ -1797,17 +1801,17 @@ private struct StudioPresetCard: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 5) {
                 Image(systemName: preset.symbolName)
-                    .font(.system(size: 14, weight: .medium))
+                    .font(metrics.font(14, weight: .medium))
                     .foregroundStyle(isHovering ? StudioPalette.violet : MiniBoxTheme.Obsidian.muted)
                     .frame(height: 22)
 
                 Text(preset.title)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(metrics.font(11.5, weight: .semibold))
                     .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                     .lineLimit(1)
 
                 Text(preset.subtitle)
-                    .font(.system(size: 10, weight: .medium))
+                    .font(metrics.font(10, weight: .medium))
                     .foregroundStyle(MiniBoxTheme.Obsidian.muted)
                     .lineLimit(1)
             }
@@ -1839,6 +1843,7 @@ private struct StudioPresetCard: View {
 }
 
 private struct StudioToolTile: View {
+    @Environment(\.miniboxScale) private var metrics
     let title: String
     let symbol: String
     let keycap: String?
@@ -1853,12 +1858,12 @@ private struct StudioToolTile: View {
         Button(action: action) {
             HStack(spacing: 5) {
                 Image(systemName: symbol)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(metrics.font(11, weight: .semibold))
                     .foregroundStyle(isHovering && !disabled ? StudioPalette.violet : MiniBoxTheme.Obsidian.muted)
-                    .frame(width: 15)
+                    .frame(width: 15 * metrics.text)
 
                 Text(title)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(metrics.font(11, weight: .semibold))
                     .foregroundStyle(
                         disabled
                             ? MiniBoxTheme.Obsidian.faint.opacity(0.45)
@@ -1870,7 +1875,7 @@ private struct StudioToolTile: View {
 
                 if let keycap {
                     Text(keycap)
-                        .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                        .font(metrics.font(8.5, weight: .bold, design: .monospaced))
                         .foregroundStyle(disabled ? MiniBoxTheme.Obsidian.faint.opacity(0.4) : MiniBoxTheme.Obsidian.muted)
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1.5)
@@ -1927,7 +1932,7 @@ private struct StudioIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 11.5, weight: .semibold))
+                .font(.system(size: 11.5, weight: .semibold))  // fixed: glyph fills a fixed-size icon button
                 .foregroundStyle(isHovering ? hoverTint : tint)
                 .frame(width: size, height: size)
                 .background(

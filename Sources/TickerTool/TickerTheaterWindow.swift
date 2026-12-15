@@ -386,7 +386,7 @@ struct TickerTheaterStageView: View {
             withAnimation(MiniBoxTheme.Motion.settle) { composerOpen = true }
         } label: {
             HStack(spacing: metrics.space(10)) {
-                Image(systemName: "text.bubble").font(.system(size: metrics.icon(14), weight: .semibold))
+                Image(systemName: "text.bubble").font(metrics.iconFont(14, weight: .semibold))
                     .foregroundStyle(palette.tertiaryText)
                 Text(TheaterComposer.prompt(sender: item.source, canReachSender: item.canReachSender))
                     .font(metrics.font(14)).foregroundStyle(palette.tertiaryText).lineLimit(1)
@@ -577,7 +577,7 @@ struct TickerTheaterStageView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: metrics.space(8)) {
                 Image(systemName: "sparkles")
-                    .font(.system(size: metrics.icon(12), weight: .semibold))
+                    .font(metrics.iconFont(12, weight: .semibold))
                     .foregroundStyle(MiniBoxTheme.signalGreen)
                 Text("Conversa sobre este card")
                     .font(metrics.font(12.5, weight: .semibold))

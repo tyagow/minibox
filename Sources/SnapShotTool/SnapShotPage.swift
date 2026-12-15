@@ -327,7 +327,7 @@ struct SnapShotPage: View {
 
     private var empty: some View {
         VStack(spacing: metrics.space(14)) {
-            Image(systemName: "camera.viewfinder").font(.system(size: metrics.icon(44), weight: .light)).foregroundStyle(Self.color)
+            Image(systemName: "camera.viewfinder").font(metrics.iconFont(44, weight: .light)).foregroundStyle(Self.color)
             Text("Suas capturas ficam aqui").font(metrics.font(20, weight: .bold)).foregroundStyle(Ink.ink)
             Text(shortcut.isEmpty ? "Marque uma área da tela." : "Aperte \(shortcut) em qualquer app e marque uma área.")
                 .font(metrics.font(.headline).weight(.regular)).foregroundStyle(Ink.muted)

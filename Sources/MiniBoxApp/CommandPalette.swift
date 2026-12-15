@@ -260,7 +260,7 @@ struct CommandPaletteView: View {
 
     private var field: some View {
         HStack(spacing: metrics.space(12)) {
-            Image(systemName: "magnifyingglass").font(.system(size: metrics.icon(17), weight: .semibold)).foregroundStyle(Ink.muted)
+            Image(systemName: "magnifyingglass").font(metrics.iconFont(17, weight: .semibold)).foregroundStyle(Ink.muted)
             TextField("O que você quer fazer?", text: $model.query).textFieldStyle(.plain)
                 .font(metrics.font(18)).foregroundStyle(Ink.ink).focused($isFocused)
             if !model.query.isEmpty {
@@ -353,7 +353,7 @@ private struct CommandPaletteRow: View {
         let shape = RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
         Button(action: action) {
             HStack(spacing: metrics.space(12)) {
-                Image(systemName: item.symbolName).font(.system(size: metrics.icon(14), weight: .semibold)).foregroundStyle(item.accent)
+                Image(systemName: item.symbolName).font(metrics.iconFont(14, weight: .semibold)).foregroundStyle(item.accent)
                     .frame(width: metrics.icon(24))
                 Text(item.title).font(metrics.font(14, weight: .medium)).foregroundStyle(Ink.ink).layoutPriority(1)
                 Text(item.subtitle).font(metrics.font(.callout)).foregroundStyle(Ink.faint)

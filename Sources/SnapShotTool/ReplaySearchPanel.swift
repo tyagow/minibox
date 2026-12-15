@@ -327,7 +327,7 @@ struct ReplaySearchPanel: View {
 
     private func message(_ symbol: String, _ title: String, _ detail: String) -> some View {
         VStack(spacing: metrics.space(6)) {
-            Image(systemName: symbol).font(.system(size: metrics.icon(18))).foregroundStyle(accent.opacity(0.8))
+            Image(systemName: symbol).font(metrics.iconFont(18)).foregroundStyle(accent.opacity(0.8))
             Text(title).font(metrics.font(.body).weight(.semibold)).foregroundStyle(MiniBoxTheme.Obsidian.ink)
             Text(detail).font(metrics.font(.callout)).foregroundStyle(MiniBoxTheme.Obsidian.muted)
         }

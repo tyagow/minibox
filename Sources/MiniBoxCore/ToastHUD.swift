@@ -56,7 +56,7 @@ public final class ToastHUD {
             onAction: actionHandler
         )
 
-        let hosting = NSHostingView(rootView: contentView)
+        let hosting = NSHostingView(rootView: MiniBoxScaledRoot(contentView))
         let fittingSize = hosting.fittingSize
         let visibleFrame = Self.activeScreen()?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
         let size = NSSize(width: min(visibleFrame.width - 24, max(220, fittingSize.width)),
@@ -111,6 +111,7 @@ public final class ToastHUD {
 }
 
 struct ToastHUDView: View {
+    @Environment(\.miniboxScale) private var metrics
     let title: String
     let subtitle: String?
     let symbolName: String
@@ -127,18 +128,18 @@ struct ToastHUDView: View {
                     .fill(accent.opacity(0.18))
                     .frame(width: 26, height: 26)
                 Image(systemName: symbolName)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))  // fixed: glyph fills a 26 pt badge
                     .foregroundStyle(accent)
             }
 
             VStack(alignment: .leading, spacing: 1.5) {
                 Text(title)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(metrics.font(12.5, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.system(size: 11, weight: .regular, design: .monospaced))
+                        .font(metrics.font(11, weight: .regular, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.68))
                         .lineLimit(1)
                 }
@@ -149,7 +150,7 @@ struct ToastHUDView: View {
                     onAction()
                 } label: {
                     Text(actionTitle)
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(metrics.font(11.5, weight: .semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)

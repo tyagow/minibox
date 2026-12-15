@@ -127,6 +127,10 @@ struct DesignSystemShellGuardTests {
     static let colorPattern = #"\b(?:NS)?Color\((?:red|white|hue|calibratedRed|calibratedWhite|srgbRed|deviceRed|displayP3Red|hex):|\bColor\(\.sRGB,|\bSRGB\(r:"#
     static let radiusPattern = #"cornerRadius:\s*[0-9]"#
     static let springPattern = #"\.(?:spring|interpolatingSpring|bouncy|snappy)\b(?:\(|\s|,|\)|$)"#
+    /// A font with a fixed point size ignores the text size Tiago picks in Ajustes ("Vale para todo o Veto").
+    static let fontSizePattern = #"\.system\(size:"#
+    /// `MiniBoxScaleMetrics.font(_:)` and `iconFont(_:)` are where a point size becomes a font, so they may say it.
+    static let fontTokenFiles: Set<String> = tokenFiles.union(["Sources/MiniBoxSharedCore/MiniBoxDisplayScale.swift"])
 
     @Test("No file gains a raw color literal outside the token files")
     func colorLiterals() { Self.ratchet(Self.colorPattern, Self.colorLiterals, "color literal", use: "MiniBoxTheme.Obsidian, VetoGlass, GlassShell or PlaceAccent") }
@@ -137,21 +141,30 @@ struct DesignSystemShellGuardTests {
     @Test("No file gains a raw spring outside the token files")
     func springLiterals() { Self.ratchet(Self.springPattern, Self.springLiterals, "spring", use: "MiniBoxTheme.Motion") }
 
+    @Test("No file gains a fixed font size: text goes through metrics.font, glyphs through metrics.iconFont")
+    func fontSizeLiterals() {
+        Self.ratchet(Self.fontSizePattern, Self.fontSizeLiterals, "fixed font size",
+                     use: "metrics.font(_:weight:design:) or metrics.iconFont(_:weight:design:)", skipping: Self.fontTokenFiles)
+    }
+
     @Test("The guard sees literals when they are there")
     func guardSeesLiterals() {
         let sample = ["let a = Color(red: 1, green: 0, blue: 0)", "RoundedRectangle(cornerRadius: 9)",
-                      "withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {}", "// Color(red: 1, green: 1, blue: 1)"]
+                      "withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {}", "// Color(red: 1, green: 1, blue: 1)",
+                      "Text(a).font(.system(size: 11, weight: .semibold))", "// Text(b).font(.system(size: 12))"]
         let lines = Self.code(sample.joined(separator: "\n"))
         #expect(Self.count(Self.regex(Self.colorPattern), in: lines) == 1)
         #expect(Self.count(Self.regex(Self.radiusPattern), in: lines) == 1)
         #expect(Self.count(Self.regex(Self.springPattern), in: lines) == 1)
+        #expect(Self.count(Self.regex(Self.fontSizePattern), in: lines) == 1)
         #expect(Self.sources.count > 100, "the Sources walk found too few files")
     }
 
-    static func ratchet(_ pattern: String, _ allowed: [String: Int], _ what: String, use: String) {
+    static func ratchet(_ pattern: String, _ allowed: [String: Int], _ what: String, use: String,
+                        skipping skipped: Set<String> = tokenFiles) {
         let regex = Self.regex(pattern)
         var found: [String: Int] = [:]
-        for (file, lines) in sources where !tokenFiles.contains(file) {
+        for (file, lines) in sources where !skipped.contains(file) {
             let n = count(regex, in: lines)
             if n > 0 { found[file] = n }
         }
@@ -275,6 +288,27 @@ struct DesignSystemShellGuardTests {
         "Sources/PrismTool/ImageStudioSidebar.swift": 10,
         "Sources/PrismTool/ImageStudioTheme.swift": 4,
         "Sources/TickerTool/TickerSurfaceView.swift": 1,
+    ]
+
+    /// Fixed font sizes left on 2026-12-15. Outside the Estúdio and the Radar rail (they wait on their redesigns), each
+    /// one is a glyph that fills a control of fixed size, or a mark drawn on a screen picture, with its reason on the line.
+    static let fontSizeLiterals: [String: Int] = [
+        "Sources/MiniBoxCore/MiniBoxEntityShareMenu.swift": 1,
+        "Sources/MiniBoxCore/MiniBoxModelCatalog.swift": 1,
+        "Sources/MiniBoxCore/ToastHUD.swift": 1,
+        "Sources/PrismTool/AudioBriefPlayerHUD.swift": 3,
+        "Sources/PrismTool/ChatImageStudioView.swift": 16,
+        "Sources/PrismTool/ImageStudioCanvas.swift": 6,
+        "Sources/PrismTool/ImageStudioProViews.swift": 5,
+        "Sources/PrismTool/ImageStudioSidebar.swift": 7,
+        "Sources/PrismTool/ImageStudioTheme.swift": 6,
+        "Sources/SnapShotTool/FloatingToolbarView.swift": 2,
+        "Sources/SnapShotTool/PinnedImageWindow.swift": 1,
+        "Sources/SnapShotTool/ReplayTimeRibbonView.swift": 1,
+        "Sources/SnapShotTool/SnapshotStudioChatView.swift": 6,
+        "Sources/TickerTool/TickerHUDWindow.swift": 1,
+        "Sources/TickerTool/TickerSurfaceView.swift": 1,
+        "Sources/TickerTool/TickerVisualComponents.swift": 1,
     ]
 
     // MARK: Motion respects Reduce Motion (2026-12-15)

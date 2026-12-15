@@ -279,7 +279,7 @@ public struct MiniAppStageContainer<HeaderActions: View, Content: View, Footer: 
                                 .strokeBorder(accent.opacity(0.24), lineWidth: 0.75)
                         )
                     Image(systemName: symbolName)
-                        .font(.system(size: metrics.icon(density == .compact ? 13 : 15), weight: .semibold))
+                        .font(metrics.iconFont(density == .compact ? 13 : 15, weight: .semibold))
                         .foregroundStyle(accent)
                 }
                 .frame(width: metrics.icon(density == .compact ? 28 : 34), height: metrics.icon(density == .compact ? 28 : 34))
@@ -695,7 +695,7 @@ public struct MiniAppIconButton: View {
     public var body: some View {
         Button(action: action) {
             Image(systemName: symbolName)
-                .font(.system(size: metrics.icon(size * 0.43), weight: .medium))
+                .font(metrics.iconFont(size * 0.43, weight: .medium))
                 .foregroundStyle(isHovering ? tint : tint.opacity(0.78))
                 .frame(width: metrics.icon(size), height: metrics.icon(size))
                 .background(

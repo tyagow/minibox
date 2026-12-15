@@ -96,6 +96,7 @@ public final class CaptureToolbarState {
 }
 
 struct FloatingToolbarView: View {
+    @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var state: CaptureToolbarState
     let compact: Bool
@@ -239,7 +240,7 @@ struct FloatingToolbarView: View {
                     } label: {
                         let token = MiniBoxTheme.actionToken(for: .primary)
                         Label("Copiar", systemImage: "doc.on.doc.fill")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(metrics.font(11.5, weight: .semibold))
                             .foregroundStyle(token.foregroundColor)
                             .padding(.horizontal, 10)
                             .frame(height: 28)
@@ -299,7 +300,7 @@ struct FloatingToolbarView: View {
                     }
 
                     Text(state.isRelocateMode ? "Arraste Correção" : "\(state.activeTool.title) · \(state.strokeWidth.formatted()) pt")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(metrics.font(11, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(.white)
                         .frame(minWidth: 118, alignment: .trailing)
@@ -308,7 +309,7 @@ struct FloatingToolbarView: View {
                 if !compact {
                     Spacer(minLength: 6)
                     Text(state.metadata)
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .font(metrics.font(10.5, weight: .medium, design: .monospaced))
                         .foregroundStyle(MiniBoxTheme.Obsidian.faint)
                         .lineLimit(1)
                         .frame(maxWidth: 292, alignment: .trailing)
@@ -340,9 +341,9 @@ struct FloatingToolbarView: View {
             HStack(spacing: 4) {
                 Image(systemName: "sparkles.rectangle.stack")
                     .foregroundStyle(StudioPalette.violet)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(metrics.font(12, weight: .semibold))
                 Text("Estúdio IA")
-                    .font(.system(size: 11, weight: .bold))
+                    .font(metrics.font(11, weight: .bold))
             }
             .foregroundStyle(StudioPalette.secondaryToken.foregroundColor)
             .padding(.horizontal, 9)
@@ -394,7 +395,7 @@ private struct HUDToolButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 13, weight: isActive ? .semibold : .regular))
+                .font(.system(size: 13, weight: isActive ? .semibold : .regular))  // fixed: glyph fills a 28 pt tool button
                 .foregroundStyle(isActive ? .white : (isHovering ? StudioPalette.secondaryToken.foregroundColor : MiniBoxTheme.Obsidian.muted))
                 .frame(width: 28, height: 28)
                 .background(
@@ -433,7 +434,7 @@ private struct HUDActionButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 12.5, weight: .medium))
+                .font(.system(size: 12.5, weight: .medium))  // fixed: glyph fills a 28 pt button
                 .foregroundStyle(isHovering && symbol == "xmark" ? MiniBoxTheme.actionToken(for: .destructive).foregroundColor
                                  : (isHovering || isHighlighted ? StudioPalette.secondaryToken.foregroundColor : MiniBoxTheme.Obsidian.muted))
                 .frame(width: 28, height: 28)
@@ -539,6 +540,7 @@ private struct HUDStrokePresetButton: View {
 }
 
 private struct HUDFillToggleButton: View {
+    @Environment(\.miniboxScale) private var metrics
     let isFilled: Bool
     let tooltip: CaptureHoverTooltip
     let action: () -> Void
@@ -549,9 +551,9 @@ private struct HUDFillToggleButton: View {
         Button(action: action) {
             HStack(spacing: 4) {
                 Image(systemName: isFilled ? "square.fill" : "square")
-                    .font(.system(size: 11))
+                    .font(metrics.font(11))
                 Text("Preencher")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(metrics.font(11, weight: .medium))
             }
             .foregroundStyle(isFilled ? .white : .white.opacity(isHovering ? 0.92 : 0.72))
             .padding(.horizontal, 7)
@@ -586,6 +588,7 @@ private struct HUDFillToggleButton: View {
 // MARK: - Inline Radar Composer (renders directly inside .screenSaver overlay — never lost behind it)
 
 private struct InlineRadarComposerCard: View {
+    @Environment(\.miniboxScale) private var metrics
     let draft: SnapShotTickerDraft
     let onCancel: () -> Void
     @State private var text = ""
@@ -597,7 +600,7 @@ private struct InlineRadarComposerCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Label("Mandar ao Radar", systemImage: "dot.radiowaves.left.and.right")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(metrics.font(13, weight: .semibold))
                     .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                 Spacer()
                 if reading {
@@ -605,7 +608,7 @@ private struct InlineRadarComposerCard: View {
                 }
             }
             TextEditor(text: $text)
-                .font(.system(size: 12))
+                .font(metrics.font(12))
                 .scrollContentBackground(.hidden)
                 .foregroundStyle(.white)
                 .focused($editing)
@@ -623,13 +626,13 @@ private struct InlineRadarComposerCard: View {
             HStack {
                 if unavailable {
                     Text("O Radar está desligado. Ligue nos ajustes.")
-                        .font(.system(size: 11))
+                        .font(metrics.font(11))
                         .foregroundStyle(.orange)
                 }
                 Spacer()
                 Button("Cancelar") { onCancel() }
                     .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(metrics.font(12, weight: .medium))
                     .foregroundStyle(.white.opacity(0.76))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
@@ -642,7 +645,7 @@ private struct InlineRadarComposerCard: View {
                     draft.onSent()
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 12, weight: .semibold))
+                .font(metrics.font(12, weight: .semibold))
                 .foregroundStyle(StudioPalette.secondaryToken.foregroundColor)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)

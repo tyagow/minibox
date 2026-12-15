@@ -160,7 +160,7 @@ struct ChatGhostActionBar: View {
     @Namespace private var glide
 
     private var side: CGFloat { metrics.controlHeight(iconSize) }
-    private var symbolSize: CGFloat { metrics.icon(iconSize <= 24 ? 12 : 13) * min(1.15, metrics.text) }
+    private var symbolSize: CGFloat { (iconSize <= 24 ? 12 : 13) * min(1.15, metrics.text) }
 
     var body: some View {
         HStack(spacing: metrics.space(2)) {
@@ -194,7 +194,7 @@ struct ChatGhostActionBar: View {
 
         return Button(action: item.action) {
             Image(systemName: item.symbol)
-                .font(.system(size: symbolSize, weight: .medium))
+                .font(metrics.iconFont(symbolSize, weight: .medium))
                 .foregroundStyle(foreground)
                 .frame(width: side, height: side)
                 .background {
@@ -248,7 +248,7 @@ struct ComposerModelPillButton: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: metrics.icon(9.5), weight: .semibold))
+                    .font(metrics.iconFont(9.5, weight: .semibold))
                     .foregroundStyle(MiniBoxTheme.Obsidian.faint)
             }
             .font(metrics.font(.caption).weight(.medium))
@@ -327,7 +327,7 @@ struct ChatIconButton: View {
         let shape = RoundedRectangle(cornerRadius: side * 0.32, style: .continuous)
         Button(action: action) {
             HStack(spacing: metrics.space(4)) {
-                Image(systemName: symbol).font(.system(size: metrics.icon(13) * min(1.2, metrics.text), weight: .semibold))
+                Image(systemName: symbol).font(metrics.iconFont(13 * min(1.2, metrics.text), weight: .semibold))
                     .symbolEffect(.bounce, value: bounces)
                     .scaleEffect(isHovering && !reduceMotion ? 1.14 : 1)
                 if let title { Text(title).font(metrics.font(.callout).weight(.semibold)) }

@@ -156,7 +156,7 @@ struct TickerListAnswerBar: View {
     private func sent(_ evaluation: TickerDeliveryPhase.Evaluation) -> some View {
         let style = MiniBoxTheme.VetoGlass.deliveryToneStyle(for: evaluation.tone)
         return HStack(spacing: metrics.space(8)) {
-            Image(systemName: evaluation.symbolName).font(.system(size: metrics.icon(13), weight: .semibold))
+            Image(systemName: evaluation.symbolName).font(metrics.iconFont(13, weight: .semibold))
                 .foregroundStyle(style.badgeInkColor)
                 .frame(width: metrics.space(26), height: metrics.space(26))
                 .background(style.badgeFillColor, in: Circle())

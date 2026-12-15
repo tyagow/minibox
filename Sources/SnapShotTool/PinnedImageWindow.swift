@@ -63,7 +63,7 @@ public final class PinnedImageManager {
             }
         )
 
-        let host = NSHostingView(rootView: view)
+        let host = NSHostingView(rootView: MiniBoxScaledRoot(view))
         host.sizingOptions = []
         panel.contentView = host
         MiniBoxWindowPolicy.shared.install(panel, minimum: CGSize(width: 184, height: 144))
@@ -159,7 +159,7 @@ struct PinnedImageView: View {
 
     private func icon(_ symbol: String) -> some View {
         Image(systemName: symbol)
-            .font(.system(size: 11, weight: .semibold))
+            .font(.system(size: 11, weight: .semibold))  // fixed: glyph fills a 28 pt button
             .foregroundStyle(.white)
             .frame(width: 28, height: 28)
             .background(Circle().fill(symbol == "xmark" ? MiniBoxTheme.actionToken(for: .destructiveSolid).backgroundColor : Color.black.opacity(0.82)))
