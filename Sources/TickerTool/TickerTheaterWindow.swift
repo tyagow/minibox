@@ -262,7 +262,7 @@ struct TickerTheaterStageView: View {
         // Esc closes the Teatro only after the large viewer and this card's undo window (TickerEscapeOrder).
         .onExitCommand(perform: onClose)
         .tickerEscapeOrder(controller, onlyItemID: itemID)
-        // The Radar's keys: ↑ ↓ (J K) switch the item, E or ⌫ archives, ⌘Z undoes it, Return is OK on a report.
+        // The Radar's keys: ↑ ↓ (J K) switch the item, E or ⌫ archives, ⌘Z undoes the archive or the OK, Return is OK on a report.
         .tickerTheaterKeys { command in handle(command) }
         .background(GeometryReader { proxy in
             Color.clear
@@ -306,6 +306,13 @@ struct TickerTheaterStageView: View {
 
     private func acknowledgedAt(_ item: TickerItem) -> Date? { navigator?.acknowledged[item.id] ?? localOK }
 
+    /// "OK, li" waits while the AI's decision dock is on screen with unanswered decisions: only Arquivar shows.
+    private func showsOK(_ item: TickerItem) -> Bool {
+        let dockOnScreen = readsReport(item) && depth != .all && showsDecisionDock(item)
+        return TickerTheaterReportActions.showsOK(decisionsPending: dockOnScreen)
+    }
+
+    /// OK marks the item read and moves the stage to the next row; on the last row the stage stays and says so.
     private func ok(_ item: TickerItem) {
         if let navigator { controller.theaterOK(item, navigator: navigator) } else {
             if !item.isRead { controller.store.markRead(id: item.id) }
@@ -330,7 +337,7 @@ struct TickerTheaterStageView: View {
             guard let navigator else { return false }
             return navigator.step(command == .next ? 1 : -1, in: controller.theaterMap(current: itemID))
         case .ok:
-            guard let current, reportBarShown(current), acknowledgedAt(current) == nil else { return false }
+            guard let current, reportBarShown(current), showsOK(current), acknowledgedAt(current) == nil else { return false }
             ok(current)
             return true
         case .archive:
@@ -339,7 +346,7 @@ struct TickerTheaterStageView: View {
             return true
         case .undoArchive:
             guard let navigator else { return controller.undoArchive() }
-            return controller.theaterUndoArchive(navigator: navigator)
+            return controller.theaterUndo(navigator: navigator)
         }
     }
 
@@ -406,7 +413,8 @@ struct TickerTheaterStageView: View {
                     .theaterLayer(TheaterLayer.composer)
                     // A report asks nothing: OK and Arquivar sit where an answer would.
                     if reportBarShown(item) {
-                        TickerTheaterReportBar(acknowledgedAt: acknowledgedAt(item), onOK: { ok(item) }, onArchive: { archive(item) })
+                        TickerTheaterReportBar(acknowledgedAt: acknowledgedAt(item), showsOK: showsOK(item),
+                                               onOK: { ok(item) }, onArchive: { archive(item) })
                             .transition(.opacity)
                     }
                 }

@@ -17,7 +17,21 @@ Formato de cada entrada: `### O que mudou` com itens `- `, e `### Como testar` c
 
 ### O que mudou
 
+- Teatro: em janela baixa ou com texto grande (1,44×), nada fica mais escondido embaixo do palco. Quando a pergunta e os dois cartões de baixo não cabem, os cartões "Sua IA cortou" e "A seguir" viram uma linha só, presa embaixo do palco: "Sua IA cortou 2 de 5 trechos · Ver tudo" e o botão "A seguir: O que aconteceu?". A pergunta rola acima dela, com uma borda suave que mostra que tem mais. A sugestão "Perguntar ao agente" continua no palco, logo abaixo da pergunta.
+- Teatro: em janela baixa, as cinco perguntas no alto ficam numa linha só (número e nome lado a lado). O nome inteiro aparece ao passar o mouse.
+- Teatro: em tela grande (1440 × 900) com texto normal, o palco fica igual a antes.
+- Teatro: enquanto o "Precisa de você" tem decisões sem resposta, o canto de baixo mostra só "Arquivar". O "OK, li" volta quando as decisões forem respondidas. Return só vale OK quando o botão aparece.
+- Teatro: "OK, li" agora passa ao próximo item, como o Arquivar, mas sem arquivar: o item fica no Radar, marcado como lido. No último item da lista o Teatro fica nele e mostra "OK · marcado como lido".
+- Teatro: ⌘Z depois do OK desfaz: o item volta a não lido (se estava assim) e volta ao palco. ⌘Z depois do Arquivar continua trazendo o item de volta.
+
 ### Como testar
+
+1. Abra no Teatro (⌘⇧T) um relatório e deixe a janela em 1024 × 700, com texto em 1,44× (Ajustes). Os cartões de baixo viram uma linha só embaixo do palco. Clique "Ver tudo": abre o "Tudo". Volte e clique "A seguir": vai para a pergunta 2. Role a pergunta com o trackpad: tudo aparece.
+2. Na mesma janela, veja as cinco perguntas no alto numa linha; passe o mouse num nome cortado e leia o nome inteiro.
+3. Abra um relatório cuja IA encontrou decisões ("Precisa de você · 2" embaixo): no canto só há "Arquivar". Aperte Return: nada acontece. Responda e envie: o "OK, li" volta.
+4. Abra um relatório sem decisões que não seja o último da lista e clique "OK, li" (ou Return): o Teatro passa ao próximo item. Volte com ↑: o relatório está lá, lido.
+5. Logo depois de um OK, aperte ⌘Z: o relatório volta ao palco e fica não lido de novo.
+6. Vá ao último item da lista e clique "OK, li": o Teatro fica nele e mostra "OK · marcado como lido".
 
 ## Build 502 · 15/12/2026 12:27
 

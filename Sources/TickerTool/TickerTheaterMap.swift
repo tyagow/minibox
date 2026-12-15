@@ -105,6 +105,8 @@ final class TickerTheaterNavigator {
     private(set) var acknowledged: [UUID: Date] = [:]
     /// The item the last Arquivar of this Teatro removed, for ⌘Z.
     var lastArchived: UUID?
+    /// The item the last OK of this Teatro marked as read, and whether it was unread before, for ⌘Z.
+    var lastRead: (id: UUID, wasUnread: Bool)?
     @ObservationIgnored var onChange: (@MainActor (UUID) -> Void)?
 
     init(itemID: UUID) { self.itemID = itemID }
@@ -124,6 +126,7 @@ final class TickerTheaterNavigator {
     }
 
     func acknowledge(_ id: UUID, at date: Date = Date()) { acknowledged[id] = date }
+    func unacknowledge(_ id: UUID) { acknowledged[id] = nil }
 }
 
 extension TickerHUDController {
@@ -135,11 +138,33 @@ extension TickerHUDController {
                                         title: { engine.cleanLayer1Title(for: $0, followsThread: false) }, stage: stage)
     }
 
-    /// OK on a report: the Radar's "Marcar como lida", said in the Teatro.
-    func theaterOK(_ item: TickerItem, navigator: TickerTheaterNavigator) {
-        if store.items.first(where: { $0.id == item.id })?.isRead == false { store.markRead(id: item.id) }
+    /// OK on a report: the Radar's "Marcar como lida", then the next row takes the stage, as after Arquivar. The item
+    /// stays on the Radar, read. On the last row the stage stays and says "OK · marcado como lido". ⌘Z undoes it.
+    /// Returns the item the stage moved to, or nil when it stayed.
+    @discardableResult
+    func theaterOK(_ item: TickerItem, navigator: TickerTheaterNavigator) -> UUID? {
+        let next = TickerTheaterMap.neighbor(of: item.id, step: 1, in: theaterMap(current: item.id))
+        let wasUnread = store.items.first(where: { $0.id == item.id })?.isRead == false
+        if wasUnread { store.markRead(id: item.id) }
         reader.recordUsed(item)
         navigator.acknowledge(item.id)
+        navigator.lastRead = (item.id, wasUnread)
+        navigator.lastArchived = nil
+        if let next { navigator.select(next) }
+        return next
+    }
+
+    /// ⌘Z in the Teatro: undoes the last OK (the item is unread again, if it was, and takes the stage back),
+    /// else the Radar's undo of the last archive.
+    @discardableResult
+    func theaterUndo(navigator: TickerTheaterNavigator) -> Bool {
+        guard let read = navigator.lastRead else { return theaterUndoArchive(navigator: navigator) }
+        navigator.lastRead = nil
+        guard store.items.contains(where: { $0.id == read.id }) else { return theaterUndoArchive(navigator: navigator) }
+        if read.wasUnread { store.markRead(id: read.id, isRead: false) }
+        navigator.unacknowledge(read.id)
+        navigator.select(read.id)
+        return true
     }
 
     /// Arquivar in the Teatro: the Radar's own archive (⌘Z brings it back), then the next item takes the stage.
@@ -149,6 +174,7 @@ extension TickerHUDController {
         let next = TickerTheaterMap.successor(of: item.id, in: theaterMap(current: item.id))
         archiveItem(item)
         navigator.lastArchived = item.id
+        navigator.lastRead = nil
         if let next { navigator.select(next) }
         return next
     }
@@ -184,6 +210,10 @@ extension TickerHUDController {
     static func applies(to item: TickerItem, waiting: Bool) -> Bool {
         !item.isAnswerablePendingInteraction && !waiting
     }
+
+    /// "OK, li" shows only while the private AI's decision dock has nothing unanswered: two kinds of action side by
+    /// side read as one choice. Arquivar stays. Return is OK only while OK is on screen.
+    static func showsOK(decisionsPending: Bool) -> Bool { !decisionsPending }
 }
 
 // MARK: - Views
@@ -327,17 +357,20 @@ struct TickerTheaterMapDots: View {
 }
 
 /// OK and Arquivar for a report on the Teatro, where the reply box sits. Return is OK, E or ⌫ is Arquivar (the
-/// Radar's archive key), ⌘Z brings the archive back.
+/// Radar's archive key), ⌘Z undoes either. While the AI's decisions wait in the dock, only Arquivar shows.
 struct TickerTheaterReportBar: View {
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let acknowledgedAt: Date?
+    var showsOK = true
     let onOK: () -> Void
     let onArchive: () -> Void
 
     var body: some View {
         HStack(spacing: metrics.space(10)) {
-            if let acknowledgedAt {
+            if !showsOK {
+                EmptyView()
+            } else if let acknowledgedAt {
                 HStack(spacing: metrics.space(8)) {
                     Image(systemName: "checkmark.circle.fill").font(metrics.iconFont(16, weight: .semibold))
                         .foregroundStyle(RadarGlass.metric)
@@ -354,8 +387,8 @@ struct TickerTheaterReportBar: View {
                     // Secondary, not primary: the primary fill is vermilion, and red reads as danger
                     // for the most harmless action in the Teatro.
                     .buttonStyle(.miniBoxSecondary).controlSize(.large)
-                    .help("Marca como lido (Return)")
-                    .accessibilityHint("Marca o relatório como lido. Atalho Return.")
+                    .help("Marca como lido e passa ao próximo item (Return). ⌘Z desfaz.")
+                    .accessibilityHint("Marca o relatório como lido e passa ao próximo. Atalho Return. Comando Z desfaz.")
             }
             Button(action: onArchive) { Label("Arquivar", systemImage: "archivebox") }
                 .buttonStyle(.miniBoxSecondary).controlSize(.large)
@@ -364,13 +397,14 @@ struct TickerTheaterReportBar: View {
         }
         .fixedSize()
         .animation(reduceMotion ? nil : MiniBoxTheme.Motion.fade, value: acknowledgedAt)
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.fade, value: showsOK)
     }
 }
 
 // MARK: - Keys
 
 /// The Teatro's keys, the Radar's own: ↓ or J next item, ↑ or K previous, E / ⌫ / Delete archive, ⌘Z undo the
-/// archive, and Return = OK on a report. None of them fires while the user types.
+/// last archive or OK, and Return = OK on a report. None of them fires while the user types.
 enum TickerTheaterKeys {
     enum Command: Equatable { case next, previous, ok, archive, undoArchive }
 
