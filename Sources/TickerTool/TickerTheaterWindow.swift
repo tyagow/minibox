@@ -140,6 +140,7 @@ struct TickerTheaterStageView: View {
     @State private var depth: TheaterReadingDepth = .gist
     @State private var questionIndex = 0
     @State private var chosen: [Int: String] = [:]
+    @State private var theaterSend: TheaterSendState = .idle
     @State private var started = false
     /// The reply box rests as one slim line on the Diretor view; it opens on click, while a draft exists, or when a reply arrives.
     @State private var composerOpen = false
@@ -306,13 +307,13 @@ struct TickerTheaterStageView: View {
                     isDirecting: controller.reader.isDirecting(item),
                     conversation: isChatRailVisible(for: item) ? AnyView(conversationCard(item: item)) : nil,
                     onSeeAll: { depth = .all },
-                    onAskAgent: { text in reply(text, to: item, draft: draft) }
+                    onAskAgent: { text in send(text, about: item) },
+                    sendState: theaterSend
                 )
                 if !script.decisions.isEmpty, !answered {
                     TickerTheaterDecisionDock(decisions: script.decisions, sender: item.source, canSend: item.canReachSender,
-                                              chosen: $chosen) { picked in
-                        let lines = script.decisions.compactMap { d in picked[d.id].map { "\(d.id + 1). \(d.question) \($0)" } }
-                        reply(lines.joined(separator: "\n"), to: item, draft: draft)
+                                              chosen: $chosen, sendState: theaterSend) { text in
+                        if send(text, about: item) { chosen = [:] }
                     }
                     .padding(.horizontal, metrics.space(22))
                     .padding(.bottom, metrics.space(16))
@@ -354,6 +355,16 @@ struct TickerTheaterStageView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Abrir a caixa de resposta")
+    }
+
+    /// A stage button is the user's click: it sends now and the answer band takes over with the receipt.
+    @discardableResult
+    private func send(_ text: String, about item: TickerItem) -> Bool {
+        guard item.canReachSender, theaterSend != .sending else { return false }
+        theaterSend = .sending
+        let saved = controller.askSender(text, about: item)
+        theaterSend = saved ? .idle : .failed("Tente de novo.")
+        return saved
     }
 
     /// Puts words in the reply box addressed to the agent. Sending stays the user's click.
