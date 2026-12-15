@@ -398,7 +398,10 @@ public struct MiniBoxVisualMockReviewView: View {
     }
 
     public var body: some View {
+        // The note line of the option sits above the canvas inside the same height: give it its room on top.
+        let hasNote = comparison == nil && !(selected.notes?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         let height = Self.inlineCanvasHeight(width: containerWidth, viewport: viewport, glassCard: isGlass && !isStageMode)
+            + (hasNote ? scale.controlHeight(36) : 0)
         let showsSideRail = rail && containerWidth >= 660
         VStack(spacing: 0) {
             toolbar

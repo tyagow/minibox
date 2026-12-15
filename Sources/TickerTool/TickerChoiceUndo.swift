@@ -191,7 +191,8 @@ struct TickerUndoChoiceBar: View {
                 Label("Desfazer", systemImage: "arrow.uturn.backward")
             }
             .buttonStyle(.miniBoxPrimary)
-            .controlSize(large ? .large : .regular)
+            // 30 pt at 1.0×: a large target, never the 24 pt push button.
+            .controlSize(.large)
             .keyboardShortcut(.cancelAction)
             .help("Desfazer: nada é enviado (Esc)")
             .accessibilityHint("Cancela o envio. Atalho Esc.")
