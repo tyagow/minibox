@@ -22,6 +22,7 @@ Formato de cada entrada: `### O que mudou` com itens `- `, e `### Como testar` c
 - No visualizador do Chat: zoom com − % +, ⌘+ / ⌘− / ⌘0, arrastar a imagem, e as setas ← → passam para o próximo visual da conversa. Esc fecha o visualizador antes de qualquer outra coisa.
 - No Chat estreito, o botão de expandir da página não some mais da barra. Um clique duplo no visual também abre em tela cheia.
 - Respostas longas: o botão que antes também se chamava "Expandir" agora se chama "Ler em página grande".
+- Ajustes → Agentes: nova opção "Acordar só em algumas pastas". Você escolhe uma pasta e só as conversas do Claude Code abertas nela acordam com a sua resposta. Vem desligada; nada foi ligado neste Mac.
 
 ### Como testar
 
@@ -30,6 +31,7 @@ Formato de cada entrada: `### O que mudou` com itens `- `, e `### Como testar` c
 3. No visualizador, use ⌘+ e ⌘−, depois aperte Esc: ele fecha e o Chat volta como estava.
 4. Com dois visuais na mesma conversa, abra um e use as setas ← → para trocar.
 5. Estreite a janela do Chat: o botão de expandir continua visível.
+6. Abra Ajustes → Agentes. Em "Neste Mac" aparece "Acordar só em algumas pastas", com "Nenhuma pasta". Só confira; não precisa ligar.
 
 ## Build 473 · 15/12/2026 10:56
 
