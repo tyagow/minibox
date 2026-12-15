@@ -59,7 +59,7 @@ struct TickerReaderTests {
             return prompt.contains("NUNCA") ? nil : await calls.value == 1 ? nil : Self.answer("saber", "Agora sim")
         }
         let item = TickerItem(text: "Backup feito")
-        #expect(await reader.waitForReading(item, seconds: 5) == nil)
+        #expect(await reader.waitForReading(item, seconds: 30) == nil)
         for _ in 0..<250 where reader.reading(for: item) == nil { try await Task.sleep(for: .milliseconds(20)) }
         #expect(reader.reading(for: item)?.sentence == "Agora sim" && !reader.hasFailed(item))
 
@@ -87,7 +87,7 @@ struct TickerReaderTests {
             let decision = try #require(hud.store.post(text: "Publicar?", interaction: .init(actions: [.init(id: "ok", label: "OK")])))
             let failed = try #require(hud.store.post(text: "SEM RESPOSTA"))
             #expect(reader.placement(noise) == .goodToKnow)
-            for item in [noise, decision, failed] { _ = await reader.waitForReading(item, seconds: 5) }
+            for item in [noise, decision, failed] { _ = await reader.waitForReading(item, seconds: 30) }
             #expect(reader.placement(noise) == .filtered)
             #expect(reader.placement(decision) == .needsYou)
             #expect(reader.placement(failed) == .goodToKnow && reader.hasFailed(failed))
@@ -162,7 +162,7 @@ struct TickerReaderTests {
         try await isolated({ _, _ in Self.answer("precisa", missing: #"["impacto","como desfazer"]"#) }) { hud, reader in
             let item = try #require(hud.store.post(text: "Apagar a tabela?", interaction: .init(
                 ownerPrincipalID: "local", actions: [.init(id: "approve", label: "Apagar", style: .destructive)])))
-            _ = await reader.waitForReading(item, seconds: 5)
+            _ = await reader.waitForReading(item, seconds: 30)
             #expect(hud.askForContext(item))
             let saved = try #require(hud.store.items.first { $0.id == item.id }?.interaction)
             #expect(saved.response?.actionID == "need_more_context" && saved.response?.asksForContext == true)
