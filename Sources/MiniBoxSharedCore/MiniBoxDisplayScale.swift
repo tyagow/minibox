@@ -37,6 +37,18 @@ public struct MiniBoxScaleMetrics: Equatable, Sendable {
         self.density = density
     }
 
+    private init(unclampedText: CGFloat, density: MiniBoxVisualDensity) {
+        text = unclampedText
+        self.density = density
+    }
+
+    /// The same metrics with text (and everything sized by text) `factor` times larger. Not clamped to the reading
+    /// range: a drawing that fills a stage may draw its text past 2×. Spacing keeps the density.
+    public func scaledText(by factor: CGFloat) -> MiniBoxScaleMetrics {
+        guard factor.isFinite, factor > 0, factor != 1 else { return self }
+        return MiniBoxScaleMetrics(unclampedText: text * factor, density: density)
+    }
+
     public func font(_ style: Style) -> Font {
         font(style.rawValue, weight: style == .title || style == .headline ? .semibold : .regular,
              design: style == .mono ? .monospaced : .default)

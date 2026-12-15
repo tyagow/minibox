@@ -3,45 +3,62 @@ import SwiftUI
 
 /// Draws a diagram with native views. The same steps slide from one lens to the other, so the eye never loses them.
 public struct MiniBoxDiagramView: View {
-    @Environment(\.miniboxScale) private var metrics
+    /// The window's text size and spacing. The header and the walker use it as is; the drawing uses `metrics`.
+    @Environment(\.miniboxScale) private var chrome
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let diagram: MiniBoxDiagram
     private let source: String
     private let accent: Color
     private let onOpen: (() -> Void)?
     private let onAsk: ((String) -> Void)?
+    private let fillsSpace: Bool
     @State private var chosen: MiniBoxDiagramLens?
     @State private var focus: String?
     @State private var hovered: String?
     @State private var width: CGFloat = 0
+    /// On a stage: the room under the header, and how many times larger the drawing is drawn to fill it.
+    @State private var room = CGSize.zero
+    @State private var fill: CGFloat = 1
 
-    public init(_ diagram: MiniBoxDiagram, source: String, accent: Color, lens: MiniBoxDiagramLens? = nil, onOpen: (() -> Void)? = nil, onAsk: ((String) -> Void)? = nil) {
+    /// `fillsSpace` is for a stage: the drawing takes all the room under the header, centered, at the largest size
+    /// that fits (its text is laid out again at that size, so it stays sharp). Inline it keeps its reading size.
+    public init(_ diagram: MiniBoxDiagram, source: String, accent: Color, lens: MiniBoxDiagramLens? = nil, fillsSpace: Bool = false,
+                onOpen: (() -> Void)? = nil, onAsk: ((String) -> Void)? = nil) {
         self.diagram = diagram
         self.source = source
         self.accent = accent
+        self.fillsSpace = fillsSpace
         self.onOpen = onOpen
         self.onAsk = onAsk
         _chosen = State(initialValue: lens)
     }
+
+    /// The drawing's metrics: the window's, with the text `fill` times larger on a stage.
+    private var metrics: MiniBoxScaleMetrics { chrome.scaledText(by: fill) }
+    /// Text of a drawing that fills a stage grows to at most this many times the 1.0 size: past it a short flow reads
+    /// as posters, not as a diagram.
+    static let largestStageText: CGFloat = 2.2
 
     private var lenses: [MiniBoxDiagramLens] { MiniBoxDiagramLens.all(for: diagram) }
     private var lens: MiniBoxDiagramLens { chosen.flatMap { lenses.contains($0) ? $0 : nil } ?? lenses[0] }
     private var spring: Animation? { reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.84) }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: metrics.space(12)) {
-            HStack(spacing: metrics.space(8)) {
+        VStack(alignment: .leading, spacing: chrome.space(12)) {
+            HStack(spacing: chrome.space(8)) {
                 if let title = diagram.title {
-                    Text(title).font(metrics.font(.body).weight(.semibold)).foregroundStyle(.white.opacity(0.92)).lineLimit(2)
+                    Text(title).font(chrome.font(.body).weight(.semibold)).foregroundStyle(.white.opacity(0.92)).lineLimit(2)
                     Spacer(minLength: 0)
                 }
                 MiniBoxToolDock(groups: tools, hovered: $hovered, size: 28, isFramed: false, labelEdge: .bottom)
             }
             .zIndex(2)
-            if width > 0 {
+            if fillsSpace {
+                stage
+            } else if width > 0 {
                 let layout = layout(width)
                 if layout.size.width > width + 1 {
-                    ScrollView(.horizontal) { scene(layout).padding(.bottom, metrics.space(10)) }
+                    ScrollView(.horizontal) { scene(layout).padding(.bottom, chrome.space(10)) }
                 } else {
                     scene(layout).frame(maxWidth: .infinity)
                 }
@@ -49,7 +66,7 @@ public struct MiniBoxDiagramView: View {
             if let focus { walker(focus) }
         }
         // Without the minimum, the drawing sets its own width and the view never gets narrower again.
-        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: fillsSpace ? .infinity : nil, alignment: .topLeading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { width = $0 }
         .focusable().focusEffectDisabled()
         .onKeyPress(.rightArrow) { walk(1) }
@@ -82,10 +99,11 @@ public struct MiniBoxDiagramView: View {
 
     // MARK: Drawing
 
-    private func layout(_ width: CGFloat) -> MiniBoxDiagramLayout {
-        let label = NSFont.systemFont(ofSize: 12.5 * metrics.text, weight: .medium)
-        let note = NSFont.systemFont(ofSize: 11 * metrics.text)
-        return MiniBoxDiagramLayout(diagram, lens: lens, width: width, unit: metrics.text) { text, width, isNote in
+    private func layout(_ width: CGFloat, unit: CGFloat? = nil) -> MiniBoxDiagramLayout {
+        let unit = unit ?? metrics.text
+        let label = NSFont.systemFont(ofSize: 12.5 * unit, weight: .medium)
+        let note = NSFont.systemFont(ofSize: 11 * unit)
+        return MiniBoxDiagramLayout(diagram, lens: lens, width: width, unit: unit) { text, width, isNote in
             let box = CGSize(width: width - 1, height: .greatestFiniteMagnitude)
             let font = isNote ? note : label
             return ceil((text as NSString).boundingRect(with: box, options: [.usesLineFragmentOrigin, .usesFontLeading],
@@ -129,9 +147,7 @@ public struct MiniBoxDiagramView: View {
     private func edgeLabel(_ route: MiniBoxDiagramLayout.Route) -> some View {
         Group {
             if let index = route.edge, !diagram.edges[index].label.isEmpty, lens != .steps {
-                let points = route.points
-                let middle = route.isSideways && points.count > 2 ? CGPoint(x: (points[0].x + points[2].x) / 8 + (points[1].x + 8) * 0.75, y: points[1].y)
-                    : CGPoint(x: (points[0].x + points[1].x) / 2, y: (points[0].y + points[1].y) / 2)
+                let middle = MiniBoxDiagramLayout.labelCenter(of: route)
                 Text(diagram.edges[index].label).font(metrics.font(.caption).weight(.medium)).foregroundStyle(.white.opacity(0.86))
                     .lineLimit(1).fixedSize()
                     .padding(.horizontal, 6).padding(.vertical, 1.5)
@@ -222,17 +238,17 @@ public struct MiniBoxDiagramView: View {
         let order = diagram.order
         let index = order.firstIndex(of: id) ?? 0
         let label = diagram.nodes.first { $0.id == id }?.label ?? ""
-        return HStack(spacing: metrics.space(8)) {
+        return HStack(spacing: chrome.space(8)) {
             arrow("chevron.left", "Anterior", isDisabled: index == 0) { _ = walk(-1) }
-            Text("\(index + 1) de \(order.count)").font(metrics.font(.callout).weight(.semibold)).monospacedDigit()
+            Text("\(index + 1) de \(order.count)").font(chrome.font(.callout).weight(.semibold)).monospacedDigit()
             arrow("chevron.right", "Próximo", isDisabled: index == order.count - 1) { _ = walk(1) }
             Spacer(minLength: 0)
             if let onAsk {
                 Button { onAsk("Explique “\(label)” deste diagrama, em poucas frases.") } label: {
                     Label("Explicar este ponto", systemImage: "bubble.left.and.text.bubble.right")
-                        .padding(.horizontal, metrics.space(12)).frame(height: metrics.controlHeight(30))
+                        .padding(.horizontal, chrome.space(12)).frame(height: chrome.controlHeight(30))
                         .background(accent.opacity(0.2), in: Capsule()).contentShape(Capsule())
-                }.buttonStyle(.plain).font(metrics.font(.callout).weight(.medium))
+                }.buttonStyle(.plain).font(chrome.font(.callout).weight(.medium))
             }
         }
         .foregroundStyle(.white.opacity(0.88))
@@ -240,12 +256,72 @@ public struct MiniBoxDiagramView: View {
 
     private func arrow(_ symbol: String, _ title: String, isDisabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: metrics.icon(13), weight: .semibold))
-                .frame(width: metrics.controlHeight(34), height: metrics.controlHeight(30))
+            Image(systemName: symbol).font(.system(size: chrome.icon(13), weight: .semibold))
+                .frame(width: chrome.controlHeight(34), height: chrome.controlHeight(30))
                 .background(.white.opacity(0.08), in: Capsule()).contentShape(Capsule())
         }
         .buttonStyle(.plain).disabled(isDisabled).opacity(isDisabled ? 0.35 : 1)
             .miniBoxIconLabel(name: title, shortcut: symbol == "chevron.left" ? "←" : "→")
+    }
+
+    // MARK: Stage
+
+    /// The lists read best at a line length, not stretched over a wide stage.
+    private func stageWidth(_ unit: CGFloat) -> CGFloat {
+        lens == .steps || lens == .bars ? min(room.width, 720 * unit) : room.width
+    }
+
+    private var edgeLabels: [Int: String] {
+        guard lens != .steps else { return [:] }
+        return Dictionary(uniqueKeysWithValues: diagram.edges.enumerated().filter { !$0.element.label.isEmpty }.map { ($0.offset, $0.element.label) })
+    }
+
+    /// The drawing centered in the room under the header, as large as fits. If it does not fit even a little smaller
+    /// than the window's text size, the room scrolls.
+    private var stage: some View {
+        Color.clear
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay {
+                if room.width > 0, room.height > 0 {
+                    let unit = metrics.text
+                    let layout = layout(stageWidth(unit), unit: unit)
+                    let box = layout.contentBounds(unit: unit, edgeLabels: edgeLabels)
+                    let drawing = scene(layout)
+                        .offset(x: -box.minX, y: -box.minY)
+                        .frame(width: box.width, height: box.height, alignment: .topLeading)
+                    if box.width <= room.width + 1, box.height <= room.height + 1 {
+                        drawing
+                    } else {
+                        ScrollView([.horizontal, .vertical]) { drawing }
+                    }
+                }
+            }
+            .onGeometryChange(for: CGSize.self) { CGSize(width: $0.size.width.rounded(), height: $0.size.height.rounded()) } action: { room = $0 }
+            .onChange(of: StageKey(room: room, lens: lens, text: chrome.text), initial: true) { old, new in
+                let factor = fillFactor()
+                guard factor != fill else { return }
+                // The first measure places it; later changes (a resize, another lens) move it from where it is.
+                withAnimation(reduceMotion || old.room == .zero ? nil : MiniBoxTheme.Motion.settle) { fill = factor }
+            }
+    }
+
+    private struct StageKey: Equatable {
+        let room: CGSize
+        let lens: MiniBoxDiagramLens
+        let text: CGFloat
+    }
+
+    private func fillFactor() -> CGFloat {
+        let largest = max(1, Self.largestStageText / chrome.text)
+        let labels = edgeLabels
+        // The drawing keeps a margin inside the room, so its first and last cells never touch the stage's edge.
+        let margin = chrome.space(16)
+        let inner = CGSize(width: max(1, room.width - 2 * margin), height: max(1, room.height - 2 * margin))
+        return MiniBoxDiagramLayout.fillFactor(in: inner, range: 0.8...largest, edgeLabels: labels,
+                                              unit: { chrome.text * $0 }) { factor in
+            let unit = chrome.text * factor
+            return layout(stageWidth(unit), unit: unit)
+        }
     }
 
     private func copyImage() {
