@@ -43,6 +43,8 @@ struct TickerTheaterDirectorView: View {
     let isDirecting: Bool
     let onSeeAll: () -> Void
     let onAskAgent: (String) -> Void
+    /// What happened to the last answer sent from this stage. The card says it in words.
+    var sendState: TheaterSendState = .idle
     @State private var visited: Set<Int> = [0]
     @State private var dismissedFirstQuestion = false
     @FocusState private var focused: Bool
@@ -119,16 +121,14 @@ struct TickerTheaterDirectorView: View {
     }
 
     private var cutCard: some View {
-        DirectorCutCard(cut: script.cut, onSeeAll: onSeeAll,
+        DirectorCutCard(cut: script.cut, sendState: sendState, onSeeAll: onSeeAll,
                         onAsk: script.cut.firstQuestion.isEmpty ? nil : { onAskAgent(askText) },
                         onDismiss: { withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.fade) { dismissedFirstQuestion = true } })
     }
 
-    /// What goes to the agent when the user accepts the AI's first question.
+    /// What goes to the agent when the user presses the AI's first-question button: the button and the question he saw.
     private var askText: String {
-        let open = script.question(.risk)?.items.first(where: \.isOpen)?.text
-            ?? script.question(.proof)?.items.first(where: \.isOpen)?.text
-        return "Antes de eu aprovar, resolva isto: " + (open ?? script.cut.firstQuestion)
+        TheaterDecisionReply.firstQuestion(action: script.cut.firstQuestionAction, question: script.cut.firstQuestion)
     }
 }
 
@@ -332,10 +332,9 @@ private struct DirectorQuestionView: View {
                     .overlay(Capsule().strokeBorder((question.tagIsOpen ? RadarGlass.amber : RadarGlass.metric).opacity(0.45), lineWidth: 1))
             }
             Spacer(minLength: metrics.space(12))
-            DirectorButton(title: "Anterior", leading: "arrow.left", primary: false, action: onPrevious ?? {})
-                .disabled(onPrevious == nil).opacity(onPrevious == nil ? 0.45 : 1)
-            DirectorButton(title: "Próxima pergunta", trailing: "arrow.right", primary: true, action: onNext ?? {})
-                .disabled(onNext == nil).opacity(onNext == nil ? 0.45 : 1)
+            // A dimmed button reads as broken; on the first and last question the button is not drawn.
+            if let onPrevious { DirectorButton(title: "Anterior", leading: "arrow.left", primary: false, action: onPrevious) }
+            if let onNext { DirectorButton(title: "Próxima pergunta", trailing: "arrow.right", primary: true, action: onNext) }
         }
     }
 
@@ -451,8 +450,19 @@ private struct DirectorButton: View {
                 .strokeBorder(primary ? .clear : Color.white.opacity(0.14), lineWidth: 1))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TheaterPressStyle())
         .fixedSize()
+    }
+}
+
+/// Every press shows at once: the button sinks and dims while held.
+struct TheaterPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.95 : 1)
+            .brightness(configuration.isPressed ? -0.12 : 0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: configuration.isPressed)
     }
 }
 
@@ -819,6 +829,7 @@ private struct DirectorNext: View {
 private struct DirectorCutCard: View {
     @Environment(\.miniboxScale) private var metrics
     let cut: TheaterDirectorScript.Cut
+    let sendState: TheaterSendState
     let onSeeAll: () -> Void
     let onAsk: (() -> Void)?
     let onDismiss: () -> Void
@@ -840,9 +851,11 @@ private struct DirectorCutCard: View {
                 Text(cut.firstQuestion).font(metrics.font(18)).foregroundStyle(RadarGlass.primary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: metrics.space(10)) {
-                    DirectorButton(title: cut.firstQuestionAction, primary: true, action: onAsk)
+                    DirectorButton(title: sendState == .sending ? "Enviando…" : cut.firstQuestionAction, primary: true, action: onAsk)
+                        .disabled(sendState == .sending)
                     DirectorButton(title: "Não precisa", primary: false, action: onDismiss)
                 }
+                TheaterSendLine(state: sendState, idle: "Envia para o agente. “Não precisa” fecha sem enviar nada.")
             }
         }
         .padding(metrics.space(18))
@@ -864,7 +877,8 @@ struct TickerTheaterDecisionDock: View {
     let sender: String
     let canSend: Bool
     @Binding var chosen: [Int: String]
-    let onChoose: ([Int: String]) -> Void
+    var sendState: TheaterSendState = .idle
+    let onSend: (String) -> Void
 
     var body: some View {
         let coral = MiniBoxTheme.PlaceAccent.radar.color
@@ -876,10 +890,12 @@ struct TickerTheaterDecisionDock: View {
                     row(decision).fixedSize()
                 }
                 Spacer(minLength: 0)
+                sendButton
             }
             VStack(alignment: .leading, spacing: metrics.space(12)) {
                 title
                 ForEach(decisions) { decision in row(decision) }
+                sendButton
             }
         }
         .padding(.horizontal, metrics.space(20))
@@ -901,14 +917,25 @@ struct TickerTheaterDecisionDock: View {
         VStack(alignment: .leading, spacing: metrics.space(3)) {
             Text("Precisa de você · \(decisions.count)")
                 .font(metrics.font(16, weight: .semibold)).foregroundStyle(MiniBoxTheme.PlaceAccent.radar.color)
-            Text(caption).font(metrics.font(13)).foregroundStyle(RadarGlass.secondary)
+            TheaterSendLine(state: sendState, idle: caption)
         }
     }
 
     private var caption: String {
-        if !canSend { return "\(sender) não recebe respostas pelo Radar" }
-        if chosen.isEmpty { return "fica aqui até você responder" }
-        return chosen.count == decisions.count ? "pronto: tecle Enviar no campo abaixo" : "\(chosen.count) de \(decisions.count) no campo abaixo"
+        TheaterDecisionReply.caption(count: decisions.count, chosen: chosen.count, canSend: canSend, sender: sender)
+    }
+
+    /// The send lives in the dock itself, next to the choices. Nothing waits in a hidden field.
+    @ViewBuilder private var sendButton: some View {
+        if canSend {
+            let sending = sendState == .sending
+            DecisionOption(title: sending ? "Enviando…" : "Enviar a \(sender)", primary: !chosen.isEmpty,
+                           picked: false, dimmed: chosen.isEmpty) {
+                onSend(TheaterDecisionReply.text(decisions: decisions, chosen: chosen))
+            }
+            .disabled(chosen.isEmpty || sending)
+            .accessibilityLabel("Enviar as escolhas a \(sender)")
+        }
     }
 
     private func row(_ decision: TheaterDirectorScript.Decision) -> some View {
@@ -926,7 +953,6 @@ struct TickerTheaterDecisionDock: View {
                     var next = chosen
                     next[decision.id] = picked ? nil : option
                     chosen = next
-                    onChoose(next)
                 }
                 .disabled(!canSend)
             }
@@ -960,7 +986,7 @@ private struct DecisionOption: View {
             .opacity(dimmed ? 0.55 : 1)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TheaterPressStyle())
         .fixedSize()
         .accessibilityAddTraits(picked ? .isSelected : [])
     }
@@ -969,4 +995,52 @@ private struct DecisionOption: View {
 /// How much coral tints the decision dock, over its solid band. The contrast tests read it.
 enum TheaterDockTint {
     static let coral = 0.14
+}
+
+
+// MARK: - Sending from the stage
+
+/// What happened to the last answer the user sent from the Theater stage.
+enum TheaterSendState: Equatable {
+    case idle, sending
+    case failed(String)
+}
+
+/// The words a stage button sends, and what the dock says before anything is sent.
+enum TheaterDecisionReply {
+    static func text(decisions: [TheaterDirectorScript.Decision], chosen: [Int: String]) -> String {
+        decisions.compactMap { d in chosen[d.id].map { "\(d.id + 1). \(d.question) \($0)" } }.joined(separator: "\n")
+    }
+
+    static func firstQuestion(action: String, question: String) -> String {
+        let label = action.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (label.isEmpty ? "" : label + ": ") + question
+    }
+
+    static func caption(count: Int, chosen: Int, canSend: Bool, sender: String) -> String {
+        if !canSend { return "\(sender) não recebe respostas pelo Radar" }
+        if chosen == 0 { return "escolha e toque Enviar a \(sender)" }
+        return chosen == count ? "pronto para enviar a \(sender)" : "\(chosen) de \(count) escolhidas"
+    }
+}
+
+/// One line under stage buttons: the hint, "Enviando…", or a failure in red with what to do.
+struct TheaterSendLine: View {
+    @Environment(\.miniboxScale) private var metrics
+    let state: TheaterSendState
+    let idle: String
+
+    var body: some View {
+        switch state {
+        case .idle:
+            Text(idle).font(metrics.font(13)).foregroundStyle(RadarGlass.secondary)
+        case .sending:
+            Label("Enviando…", systemImage: "paperplane.fill")
+                .font(metrics.font(13, weight: .semibold)).foregroundStyle(RadarGlass.amber)
+        case .failed(let reason):
+            Label("Não foi salvo. " + reason, systemImage: "exclamationmark.triangle.fill")
+                .font(metrics.font(13, weight: .semibold)).foregroundStyle(TickerTheme.breaking)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
 }
