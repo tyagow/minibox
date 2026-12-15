@@ -45,8 +45,10 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     var focusOrder: TickerFocusOrder {
         TickerFocusOrder(displayItems, selection: focusPreviewID, placement: reader.placement)
     }
-    /// The item the user answered last. The bar shows its receipt for two minutes.
+    /// The item the user answered last. The bar shows its receipt for two minutes (longer if overdue without receipt).
     var answeredID: UUID?
+    /// Overdue response revisions explicitly dismissed by the user from the persistent bar attention row.
+    var dismissedOverdueResponseIDs: Set<UUID> = []
     /// The card that just sent the user's words. It says so for a moment, then leaves.
     var sentID: UUID?
     @ObservationIgnored private var leaveTask: Task<Void, Never>?
@@ -514,15 +516,94 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         presentFloating(frame(for: .bar))
     }
 
-    /// Keeps the receipt of the last answer in the bar, then gives the desktop back.
+    /// Active answered items that escalated without an agent receipt and have not been dismissed by the user.
+    func overdueAnsweredItems(now: Date = Date(), escalateAfter: TimeInterval = 60) -> [TickerItem] {
+        store.activeItems.filter { item in
+            guard let interaction = item.interaction,
+                  let response = interaction.response,
+                  !dismissedOverdueResponseIDs.contains(response.id) else { return false }
+            let evaluation = TickerDeliveryPhase.evaluate(
+                state: interaction,
+                sender: item.source,
+                hasLiveListener: false,
+                now: now,
+                escalateAfter: escalateAfter
+            )
+            return evaluation.needsEscalation
+        }
+        .sorted {
+            ($0.interaction?.response?.respondedAt ?? .distantPast)
+                < ($1.interaction?.response?.respondedAt ?? .distantPast)
+        }
+    }
+
+    /// True while any active answered card still ticks elapsed time or approaches the 60 s escalation deadline.
+    var hasPendingDeliveryTicks: Bool {
+        store.activeItems.contains { item in
+            guard let interaction = item.interaction, interaction.response != nil else { return false }
+            return TickerDeliveryPhase.needsPeriodicRefresh(for: interaction)
+        }
+    }
+
+    /// Single-evaluator delivery state for bar receipts and overdue attention rows.
+    func barDeliveryEvaluation(
+        for item: TickerItem,
+        now: Date = Date(),
+        escalateAfter: TimeInterval = 60
+    ) -> TickerDeliveryPhase.Evaluation? {
+        guard let interaction = item.interaction else { return nil }
+        return TickerDeliveryPhase.evaluate(
+            state: interaction,
+            sender: item.source,
+            hasLiveListener: false,
+            now: now,
+            escalateAfter: escalateAfter
+        )
+    }
+
+    /// Dismisses the persistent overdue attention row for this exact response revision.
+    func dismissOverdueAttention(for item: TickerItem) {
+        if let responseID = item.interaction?.response?.id {
+            dismissedOverdueResponseIDs.insert(responseID)
+        }
+        if answeredID == item.id {
+            answeredID = nil
+        }
+    }
+
+    /// Returns false when the answered item is overdue without a receipt so it persists past 120 s.
+    func shouldClearAnsweredReceipt(
+        for id: UUID,
+        now: Date = Date(),
+        escalateAfter: TimeInterval = 60
+    ) -> Bool {
+        guard let item = store.activeItems.first(where: { $0.id == id }),
+              let interaction = item.interaction,
+              let response = interaction.response,
+              !dismissedOverdueResponseIDs.contains(response.id) else {
+            return true
+        }
+        let evaluation = TickerDeliveryPhase.evaluate(
+            state: interaction,
+            sender: item.source,
+            hasLiveListener: false,
+            now: now,
+            escalateAfter: escalateAfter
+        )
+        return !evaluation.needsEscalation
+    }
+
+    /// Keeps the receipt of the last answer in the bar, then gives the desktop back unless overdue without receipt.
     func showReceipt(of id: UUID) {
         answeredID = id
         answeredTask?.cancel()
         answeredTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(120))
             guard !Task.isCancelled, let self else { return }
-            answeredID = nil
+            guard shouldClearAnsweredReceipt(for: id) else { return }
+            if answeredID == id { answeredID = nil }
             if wokeItself, presentation == .bar, !commandOpen, state.selectedItemID == nil,
+               overdueAnsweredItems().isEmpty,
                !visibleItems.contains(where: { reader.placement($0) == .needsYou }) { hideHUD() }
         }
     }

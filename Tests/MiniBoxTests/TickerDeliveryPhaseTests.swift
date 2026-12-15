@@ -5,7 +5,7 @@ import SwiftUI
 import Testing
 @testable import TickerTool
 
-@Suite("Veto 2-Way Generation 5: TickerDeliveryPhase & Delivery Track")
+@Suite("Veto 2-Way Generation 5.1: TickerDeliveryPhase & Honest Delivery UI")
 struct TickerDeliveryPhaseTests {
     private static let utc = TimeZone(identifier: "UTC")!
     /// Fixed reference timestamp: 2026-12-14 21:48:46 UTC.
@@ -65,7 +65,7 @@ struct TickerDeliveryPhaseTests {
         #expect(cancelled.text == "Codex encerrou esta pergunta")
     }
 
-    @Test("Stored answer transitions cleanly through sent -> queued -> waking -> unclaimed")
+    @Test("Stored answer transitions cleanly through sent -> queued -> unclaimed with nextRecoveryAt")
     func undeliveredStoredTransitions() {
         let base = TickerDeliveryFacts(
             sender: "Codex",
@@ -79,6 +79,7 @@ struct TickerDeliveryPhaseTests {
         #expect(at0.phase == .sent)
         #expect(at0.tone == .info)
         #expect(at0.text == "Enviado · 21:48:46")
+        #expect(at0.shortLabel == "Enviado")
         #expect(at0.showsTrack)
         #expect(!at0.needsEscalation)
         #expect(at0.needsPeriodicRefresh)
@@ -86,16 +87,18 @@ struct TickerDeliveryPhaseTests {
         #expect(at0.steps[0].state == .current)
         #expect(at0.steps[0].formattedTime == "21:48:46")
         #expect(at0.steps[1].state == .upcoming)
+        #expect(at0.steps[1].formattedTime == nil)
 
         let at2_9 = TickerDeliveryPhase.evaluate(base, now: Self.t0.addingTimeInterval(2.9), timeZone: Self.utc)
         #expect(at2_9.phase == .sent)
         #expect(!at2_9.needsEscalation)
 
-        // 3s..59.9s: queued (calm blue, never red, no recovery buttons)
+        // 3s..59.9s: queued (calm blue, never red, honest wording: never "a IA ainda não leu")
         let at12 = TickerDeliveryPhase.evaluate(base, now: Self.t0.addingTimeInterval(12), timeZone: Self.utc)
         #expect(at12.phase == .queued)
         #expect(at12.tone == .queued)
-        #expect(at12.text == "Na fila · guardada, a IA ainda não leu · há 12 s")
+        #expect(at12.text == "Na fila · guardada, leitura ainda não confirmada · há 12 s")
+        #expect(!at12.text.localizedCaseInsensitiveContains("a IA ainda não leu"))
         #expect(!at12.needsEscalation)
         #expect(at12.needsPeriodicRefresh)
         #expect(at12.steps[0].state == .reached)
@@ -106,26 +109,14 @@ struct TickerDeliveryPhaseTests {
         #expect(at59.phase == .queued)
         #expect(!at59.needsEscalation)
 
-        // Waking before deadline
-        var wakingFacts = base
-        wakingFacts.wakeRequestedAt = Self.t0.addingTimeInterval(1)
-        let wakingStart = TickerDeliveryPhase.evaluate(wakingFacts, now: Self.t0.addingTimeInterval(1), timeZone: Self.utc)
-        #expect(wakingStart.phase == .waking)
-        #expect(wakingStart.tone == .queued)
-        #expect(wakingStart.text == "Chamando a IA no T3")
-        #expect(!wakingStart.needsEscalation)
-
-        let waking4s = TickerDeliveryPhase.evaluate(wakingFacts, now: Self.t0.addingTimeInterval(5), timeZone: Self.utc)
-        #expect(waking4s.phase == .waking)
-        #expect(waking4s.tone == .queued)
-        #expect(waking4s.text == "Chamando a IA no T3 · há 4 s")
-        #expect(!waking4s.needsEscalation)
-
-        // Escalation happens strictly at >= 60s
-        let at60 = TickerDeliveryPhase.evaluate(base, now: Self.t0.addingTimeInterval(60), timeZone: Self.utc)
+        // Escalation happens strictly at >= 60s and formats nextRecoveryAt as "nova tentativa às HH:mm:ss"
+        var withRetry = base
+        withRetry.nextRecoveryAt = Self.t0.addingTimeInterval(300) // 21:53:46
+        let at60 = TickerDeliveryPhase.evaluate(withRetry, now: Self.t0.addingTimeInterval(60), timeZone: Self.utc)
         #expect(at60.phase == .unclaimed)
         #expect(at60.tone == .attention)
-        #expect(at60.text == "Ninguém buscou há 1 min · sua resposta está guardada")
+        #expect(at60.text == "Ninguém buscou há 1 min · sua resposta está guardada · nova tentativa às 21:53:46")
+        #expect(at60.nextRecoveryAt == Self.t0.addingTimeInterval(300))
         #expect(at60.needsEscalation)
         #expect(at60.needsPeriodicRefresh)
 
@@ -134,21 +125,6 @@ struct TickerDeliveryPhaseTests {
         #expect(at120.tone == .attention)
         #expect(at120.text == "Ninguém buscou há 2 min · sua resposta está guardada")
         #expect(at120.needsEscalation)
-
-        // An early wake that still produced no delivery by 60s escalates to unclaimed.
-        let wakeTimedOut = TickerDeliveryPhase.evaluate(wakingFacts, now: Self.t0.addingTimeInterval(60), timeZone: Self.utc)
-        #expect(wakeTimedOut.phase == .unclaimed)
-        #expect(wakeTimedOut.needsEscalation)
-
-        // A post-deadline manual wake shows waking briefly, then returns to unclaimed if still undelivered.
-        var manualWake = base
-        manualWake.wakeRequestedAt = Self.t0.addingTimeInterval(65)
-        let manualWakeNow = TickerDeliveryPhase.evaluate(manualWake, now: Self.t0.addingTimeInterval(69), timeZone: Self.utc)
-        #expect(manualWakeNow.phase == .waking)
-        #expect(manualWakeNow.text == "Chamando a IA no T3 · há 4 s")
-        let manualWakeExpired = TickerDeliveryPhase.evaluate(manualWake, now: Self.t0.addingTimeInterval(85), timeZone: Self.utc)
-        #expect(manualWakeExpired.phase == .unclaimed)
-        #expect(manualWakeExpired.needsEscalation)
 
         // Custom escalateAfter threshold
         let customBefore = TickerDeliveryPhase.evaluate(base, now: Self.t0.addingTimeInterval(29), escalateAfter: 30, timeZone: Self.utc)
@@ -159,13 +135,152 @@ struct TickerDeliveryPhaseTests {
         #expect(customAt.needsEscalation)
     }
 
-    @Test("Delivered, explicit received, completed, and failed phases preserve exact step timestamps")
-    func deliveredAndReceiptTransitions() {
+    @Test("Wake step shows honestly: started, queued, refused_pending_request, failed, and nil never says Chamando")
+    func wakeResultWordingAndSteps() {
+        let wakeAt = Self.t0.addingTimeInterval(1) // 21:48:47
+
+        // wakeRequestedAt without wakeResult must NOT falsely claim "Chamando"
+        let wakeUnconfirmed = TickerDeliveryPhase.evaluate(
+            TickerDeliveryFacts(
+                sender: "Codex",
+                status: .responded,
+                respondedAt: Self.t0,
+                wakeRequestedAt: wakeAt,
+                wakeResult: nil
+            ),
+            now: Self.t0.addingTimeInterval(5),
+            timeZone: Self.utc
+        )
+        #expect(wakeUnconfirmed.phase == .queued)
+        #expect(!wakeUnconfirmed.text.localizedCaseInsensitiveContains("Chamando"))
+        let hasUpcomingWakeStep = wakeUnconfirmed.steps.contains { $0.id == .waking && $0.state == .upcoming }
+        #expect(hasUpcomingWakeStep)
+
+        // wakeResult == "started" -> "Chamando no T3", calm queued tone, waking step current with exact time
+        let wakeStarted = TickerDeliveryPhase.evaluate(
+            TickerDeliveryFacts(
+                sender: "Codex",
+                status: .responded,
+                respondedAt: Self.t0,
+                wakeRequestedAt: wakeAt,
+                wakeResult: "started",
+                wakeAttempts: 1,
+                nextRecoveryAt: Self.t0.addingTimeInterval(60)
+            ),
+            now: Self.t0.addingTimeInterval(5),
+            timeZone: Self.utc
+        )
+        #expect(wakeStarted.phase == .waking)
+        #expect(wakeStarted.tone == .queued)
+        #expect(wakeStarted.text == "Chamando no T3 · há 4 s · nova tentativa às 21:49:46")
+        #expect(!wakeStarted.needsEscalation)
+        #expect(wakeStarted.steps.count == 6)
+        #expect(wakeStarted.steps[2].id == .waking)
+        #expect(wakeStarted.steps[2].label == "Chamando")
+        #expect(wakeStarted.steps[2].state == .current)
+        #expect(wakeStarted.steps[2].formattedTime == "21:48:47")
+
+        // wakeResult == "queued" -> "IA ocupada · aviso na fila do T3", NEVER "Chamando"
+        let wakeQueued = TickerDeliveryPhase.evaluate(
+            TickerDeliveryFacts(
+                sender: "Codex",
+                status: .responded,
+                respondedAt: Self.t0,
+                wakeRequestedAt: wakeAt,
+                wakeResult: "queued",
+                wakeAttempts: 1
+            ),
+            now: Self.t0.addingTimeInterval(5),
+            timeZone: Self.utc
+        )
+        #expect(wakeQueued.phase == .waking)
+        #expect(wakeQueued.tone == .queued)
+        #expect(wakeQueued.text == "IA ocupada · aviso na fila do T3 · há 4 s")
+        #expect(!wakeQueued.text.localizedCaseInsensitiveContains("Chamando"))
+        #expect(!wakeQueued.needsEscalation)
+        #expect(wakeQueued.steps[2].id == .waking && wakeQueued.steps[2].label == "Fila T3")
+
+        // wakeResult == "refused_pending_request" -> plain wording, attention tone, needsEscalation, NEVER "Chamando"
+        let wakeRefused = TickerDeliveryPhase.evaluate(
+            TickerDeliveryFacts(
+                sender: "Codex",
+                status: .responded,
+                respondedAt: Self.t0,
+                wakeRequestedAt: wakeAt,
+                wakeResult: "refused_pending_request",
+                wakeAttempts: 1
+            ),
+            now: Self.t0.addingTimeInterval(5),
+            timeZone: Self.utc
+        )
+        #expect(wakeRefused.phase == .waking)
+        #expect(wakeRefused.tone == .attention)
+        #expect(wakeRefused.needsEscalation)
+        #expect(wakeRefused.text == "Aviso recusado no T3 · há pedido pendente na conversa · resposta guardada")
+        #expect(!wakeRefused.text.localizedCaseInsensitiveContains("Chamando"))
+        #expect(wakeRefused.steps[2].id == .waking && wakeRefused.steps[2].label == "Recusado")
+
+        // wakeResult == "failed" -> plain wording, attention tone, needsEscalation, NEVER "Chamando"
+        let wakeFailed = TickerDeliveryPhase.evaluate(
+            TickerDeliveryFacts(
+                sender: "Codex",
+                status: .responded,
+                respondedAt: Self.t0,
+                wakeRequestedAt: wakeAt,
+                wakeResult: "failed",
+                wakeAttempts: 2,
+                nextRecoveryAt: Self.t0.addingTimeInterval(60)
+            ),
+            now: Self.t0.addingTimeInterval(5),
+            timeZone: Self.utc
+        )
+        #expect(wakeFailed.phase == .waking)
+        #expect(wakeFailed.tone == .attention)
+        #expect(wakeFailed.needsEscalation)
+        #expect(wakeFailed.text == "Falha ao chamar no T3 · resposta guardada · nova tentativa às 21:49:46")
+        #expect(!wakeFailed.text.localizedCaseInsensitiveContains("Chamando"))
+        #expect(wakeFailed.steps[2].id == .waking && wakeFailed.steps[2].label == "Falha T3")
+
+        // An early wake that still produced no receipt by 60s escalates to unclaimed.
+        let wakeTimedOut = TickerDeliveryPhase.evaluate(
+            TickerDeliveryFacts(
+                sender: "Codex",
+                status: .responded,
+                respondedAt: Self.t0,
+                wakeRequestedAt: wakeAt,
+                wakeResult: "started"
+            ),
+            now: Self.t0.addingTimeInterval(60),
+            timeZone: Self.utc
+        )
+        #expect(wakeTimedOut.phase == .unclaimed)
+        #expect(wakeTimedOut.tone == .attention)
+        #expect(wakeTimedOut.needsEscalation)
+
+        // Post-deadline manual wake with wakeResult == "started" shows waking briefly, then returns to unclaimed.
+        let manualWakeFacts = TickerDeliveryFacts(
+            sender: "Codex",
+            status: .responded,
+            respondedAt: Self.t0,
+            wakeRequestedAt: Self.t0.addingTimeInterval(65),
+            wakeResult: "started",
+            wakeAttempts: 2
+        )
+        let manualWakeNow = TickerDeliveryPhase.evaluate(manualWakeFacts, now: Self.t0.addingTimeInterval(69), timeZone: Self.utc)
+        #expect(manualWakeNow.phase == .waking)
+        #expect(manualWakeNow.text == "Chamando no T3 · há 4 s · tentativa 2")
+        let manualWakeExpired = TickerDeliveryPhase.evaluate(manualWakeFacts, now: Self.t0.addingTimeInterval(85), timeZone: Self.utc)
+        #expect(manualWakeExpired.phase == .unclaimed)
+        #expect(manualWakeExpired.needsEscalation)
+    }
+
+    @Test("Entregue ao ouvinte is calm queued (NEVER green), escalates at 60 s after hand-off, and only declaredByAgent receipt turns green")
+    func deliveredToListenerEscalationAndExplicitReceipt() {
         let deliveredAt = Self.t0.addingTimeInterval(1)   // 21:48:47
         let receivedAt = Self.t0.addingTimeInterval(3)    // 21:48:49
         let completedAt = Self.t0.addingTimeInterval(19)  // 21:49:05
 
-        // Delivered via T3, inbox, stream, webhook, nil
+        // Delivered to listener before 60 s: ALWAYS calm .queued (NEVER .live green) across every transport
         for (rawVia, expectedSuffix) in [
             ("t3", " · via T3"),
             ("mcp_inbox", " · via inbox"),
@@ -182,22 +297,63 @@ struct TickerDeliveryPhaseTests {
                     deliveredAt: deliveredAt,
                     deliveredVia: rawVia
                 ),
-                now: Self.t0.addingTimeInterval(120),
+                now: Self.t0.addingTimeInterval(10),
                 timeZone: Self.utc
             )
             #expect(eval.phase == .delivered)
-            #expect(eval.tone == .live)
-            #expect(eval.text == "Entregue a Codex · 21:48:47\(expectedSuffix)")
+            #expect(eval.tone == .queued, "Entregue ao ouvinte must be calm queued, never green")
+            #expect(eval.tone != .live)
+            #expect(eval.text == "Entregue ao ouvinte · leitura pendente há 9 s\(expectedSuffix)")
             #expect(!eval.needsEscalation)
-            #expect(!eval.needsPeriodicRefresh)
+            #expect(eval.needsPeriodicRefresh)
             #expect(eval.steps[0].formattedTime == "21:48:46")
             #expect(eval.steps[2].state == .current)
             #expect(eval.steps[2].formattedTime == "21:48:47")
             #expect(eval.steps[3].state == .upcoming)
         }
 
-        // Transport auto-receipt (declaredByAgent == false) must NOT advance to `.received`
-        let undeclared = TickerDeliveryPhase.evaluate(
+        // Redelivery count and nextRecoveryAt show on hand-off while receipt is pending
+        let redelivered = TickerDeliveryPhase.evaluate(
+            TickerDeliveryFacts(
+                sender: "Codex",
+                status: .responded,
+                respondedAt: Self.t0,
+                deliveredAt: deliveredAt,
+                deliveredVia: "inbox_wait",
+                nextRecoveryAt: Self.t0.addingTimeInterval(60),
+                redeliveryCount: 2
+            ),
+            now: Self.t0.addingTimeInterval(35),
+            timeZone: Self.utc
+        )
+        #expect(redelivered.phase == .delivered)
+        #expect(redelivered.tone == .queued)
+        #expect(redelivered.text == "Entregue ao ouvinte · leitura pendente há 34 s · via inbox · 2 reenvios · nova tentativa às 21:49:46")
+
+        // Escalation at >= 60 s WITHOUT a receipt, INCLUDING after hand-off!
+        let escalatedAfterHandOff = TickerDeliveryPhase.evaluate(
+            TickerDeliveryFacts(
+                sender: "Codex",
+                status: .responded,
+                respondedAt: Self.t0,
+                deliveredAt: deliveredAt,
+                deliveredVia: "inbox_wait",
+                nextRecoveryAt: Self.t0.addingTimeInterval(300),
+                redeliveryCount: 1
+            ),
+            now: Self.t0.addingTimeInterval(65),
+            timeZone: Self.utc
+        )
+        #expect(escalatedAfterHandOff.phase == .unclaimed)
+        #expect(escalatedAfterHandOff.tone == .attention)
+        #expect(escalatedAfterHandOff.needsEscalation)
+        #expect(escalatedAfterHandOff.text == "Entregue ao ouvinte · leitura não confirmada há 1 min · via inbox · 1 reenvio · nova tentativa às 21:53:46")
+        #expect(escalatedAfterHandOff.steps[2].id == .delivered && escalatedAfterHandOff.steps[2].state == .current)
+        #expect(escalatedAfterHandOff.steps[2].formattedTime == "21:48:47")
+        #expect(escalatedAfterHandOff.steps[3].state == .upcoming)
+
+        // Transport auto-receipt (declaredByAgent == false) must NEVER turn green or stop 60 s escalation
+        let undeclaredEarly = TickerDeliveryPhase.evaluate(
             TickerDeliveryFacts(
                 sender: "Codex",
                 status: .responded,
@@ -211,9 +367,28 @@ struct TickerDeliveryPhaseTests {
             now: completedAt,
             timeZone: Self.utc
         )
-        #expect(undeclared.phase == .delivered)
+        #expect(undeclaredEarly.phase == .delivered)
+        #expect(undeclaredEarly.tone == .queued)
 
-        // Explicit agent receipt: received
+        let undeclaredLate = TickerDeliveryPhase.evaluate(
+            TickerDeliveryFacts(
+                sender: "Codex",
+                status: .responded,
+                respondedAt: Self.t0,
+                deliveredAt: deliveredAt,
+                deliveredVia: "mcp_inbox",
+                receiptPhase: .received,
+                receiptAt: receivedAt,
+                declaredByAgent: false
+            ),
+            now: Self.t0.addingTimeInterval(75),
+            timeZone: Self.utc
+        )
+        #expect(undeclaredLate.phase == .unclaimed)
+        #expect(undeclaredLate.tone == .attention)
+        #expect(undeclaredLate.needsEscalation)
+
+        // Explicit agent receipt (declaredByAgent == true): ONLY case where an answer turns green (.live)
         let received = TickerDeliveryPhase.evaluate(
             TickerDeliveryFacts(
                 sender: "Codex",
@@ -225,7 +400,7 @@ struct TickerDeliveryPhaseTests {
                 receiptAt: receivedAt,
                 declaredByAgent: true
             ),
-            now: completedAt,
+            now: Self.t0.addingTimeInterval(120),
             timeZone: Self.utc
         )
         #expect(received.phase == .received)
@@ -260,7 +435,7 @@ struct TickerDeliveryPhaseTests {
         #expect(done.text == "Feito · Variante A aplicada")
         #expect(!done.needsEscalation)
         #expect(!done.needsPeriodicRefresh)
-        let allDoneStepsReached = done.steps.allSatisfy { $0.isReached }
+        let allDoneStepsReached = done.steps.allSatisfy(\.isReached)
         #expect(allDoneStepsReached)
         #expect(done.steps[4].label == "Feito")
         #expect(done.steps[4].state == .current)
@@ -291,6 +466,105 @@ struct TickerDeliveryPhaseTests {
         #expect(failed.steps[4].formattedTime == "21:49:05")
     }
 
+    @Test("Unknown timestamps render as \"—\" and are never reconstructed from later receipts or now")
+    func unknownTimestampsShowEmDashNeverReconstructed() {
+        let receivedAt = Self.t0.addingTimeInterval(3)    // 21:48:49
+        let completedAt = Self.t0.addingTimeInterval(19)  // 21:49:05
+
+        // Completed receipt with deliveredAt known: receivedAt is NOT known and must NOT copy completedAt!
+        let done = TickerDeliveryPhase.evaluate(
+            TickerDeliveryFacts(
+                sender: "Codex",
+                status: .responded,
+                respondedAt: Self.t0,
+                deliveredAt: Self.t0.addingTimeInterval(1),
+                receiptPhase: .completed,
+                receiptAt: completedAt,
+                declaredByAgent: true
+            ),
+            now: completedAt.addingTimeInterval(10),
+            timeZone: Self.utc
+        )
+        #expect(done.timestamps.receivedAt == nil)
+        #expect(done.steps[3].id == .received)
+        #expect(done.steps[3].timestamp == nil)
+        #expect(done.steps[3].formattedTime == "—")
+        #expect(done.steps[4].formattedTime == "21:49:05")
+
+        // Received receipt without deliveredAt: delivered step shows "—", never copied from receivedAt!
+        let receivedNoDelivery = TickerDeliveryPhase.evaluate(
+            TickerDeliveryFacts(
+                sender: "Codex",
+                status: .responded,
+                respondedAt: Self.t0,
+                deliveredAt: nil,
+                receiptPhase: .received,
+                receiptAt: receivedAt,
+                declaredByAgent: true
+            ),
+            now: completedAt,
+            timeZone: Self.utc
+        )
+        #expect(receivedNoDelivery.timestamps.deliveredAt == nil)
+        #expect(receivedNoDelivery.steps[2].id == .delivered)
+        #expect(receivedNoDelivery.steps[2].timestamp == nil)
+        #expect(receivedNoDelivery.steps[2].formattedTime == "—")
+        #expect(receivedNoDelivery.steps[3].formattedTime == "21:48:49")
+
+        // Received receipt with nil receiptAt: text and step show "—", never invented from respondedAt or now!
+        let receivedNoTime = TickerDeliveryPhase.evaluate(
+            TickerDeliveryFacts(
+                sender: "Codex",
+                status: .responded,
+                respondedAt: Self.t0,
+                deliveredAt: nil,
+                receiptPhase: .received,
+                receiptAt: nil,
+                declaredByAgent: true
+            ),
+            now: completedAt,
+            timeZone: Self.utc
+        )
+        #expect(receivedNoTime.text == "Codex confirmou leitura · —")
+        #expect(receivedNoTime.steps[3].formattedTime == "—")
+
+        // Completed with all timestamps missing: every reached step shows "—", text says "Feito · —"
+        let allUnknownDone = TickerDeliveryPhase.evaluate(
+            TickerDeliveryFacts(
+                sender: "Codex",
+                status: .responded,
+                respondedAt: nil,
+                deliveredAt: nil,
+                receiptPhase: .completed,
+                receiptAt: nil,
+                declaredByAgent: true
+            ),
+            now: completedAt,
+            timeZone: Self.utc
+        )
+        #expect(allUnknownDone.text == "Feito · —")
+        let allUnknownDoneDashed = allUnknownDone.steps.allSatisfy { $0.timestamp == nil && $0.formattedTime == "—" }
+        #expect(allUnknownDoneDashed)
+
+        // Failed with missing timestamps: text says "Falhou · —"
+        let allUnknownFailed = TickerDeliveryPhase.evaluate(
+            TickerDeliveryFacts(
+                sender: "Codex",
+                status: .responded,
+                respondedAt: nil,
+                deliveredAt: nil,
+                receiptPhase: .failed,
+                receiptAt: nil,
+                declaredByAgent: true
+            ),
+            now: completedAt,
+            timeZone: Self.utc
+        )
+        #expect(allUnknownFailed.text == "Falhou · —")
+        let allUnknownFailedDashed = allUnknownFailed.steps.allSatisfy { $0.timestamp == nil && $0.formattedTime == "—" }
+        #expect(allUnknownFailedDashed)
+    }
+
     @Test("\"Não entregue\" never appears for any stored answer; only on persistence failure")
     func naoEntregueOnlyOnPersistenceFailure() {
         let storedScenarios: [(TickerDeliveryFacts, Date)] = [
@@ -299,7 +573,11 @@ struct TickerDeliveryPhaseTests {
             (TickerDeliveryFacts(sender: "Local Agent", status: .responded, respondedAt: Self.t0, hasLiveListener: false), Self.t0.addingTimeInterval(59)),
             (TickerDeliveryFacts(sender: "Local Agent", status: .responded, respondedAt: Self.t0, hasLiveListener: false), Self.t0.addingTimeInterval(60)),
             (TickerDeliveryFacts(sender: "Local Agent", status: .responded, respondedAt: Self.t0, hasLiveListener: false), Self.t0.addingTimeInterval(960)),
-            (TickerDeliveryFacts(sender: "Local Agent", status: .responded, respondedAt: Self.t0, wakeRequestedAt: Self.t0, hasLiveListener: false), Self.t0.addingTimeInterval(4)),
+            (TickerDeliveryFacts(sender: "Local Agent", status: .responded, respondedAt: Self.t0, wakeRequestedAt: Self.t0, wakeResult: "started", hasLiveListener: false), Self.t0.addingTimeInterval(4)),
+            (TickerDeliveryFacts(sender: "Local Agent", status: .responded, respondedAt: Self.t0, wakeRequestedAt: Self.t0, wakeResult: "queued", hasLiveListener: false), Self.t0.addingTimeInterval(4)),
+            (TickerDeliveryFacts(sender: "Local Agent", status: .responded, respondedAt: Self.t0, wakeRequestedAt: Self.t0, wakeResult: "refused_pending_request", hasLiveListener: false), Self.t0.addingTimeInterval(4)),
+            (TickerDeliveryFacts(sender: "Local Agent", status: .responded, respondedAt: Self.t0, wakeRequestedAt: Self.t0, wakeResult: "failed", hasLiveListener: false), Self.t0.addingTimeInterval(4)),
+            (TickerDeliveryFacts(sender: "Local Agent", status: .responded, respondedAt: Self.t0, deliveredAt: Self.t0.addingTimeInterval(1), deliveredVia: "inbox_wait"), Self.t0.addingTimeInterval(90)),
             (TickerDeliveryFacts(sender: "Local Agent", status: .responded, respondedAt: Self.t0, hasLiveListener: false, deliveryError: "Webhook 502"), Self.t0.addingTimeInterval(15)),
             (TickerDeliveryFacts(sender: "Local Agent", status: .responded, respondedAt: Self.t0, hasLiveListener: false, deliveryError: "Webhook 502"), Self.t0.addingTimeInterval(120)),
             (TickerDeliveryFacts(sender: "Local Agent", status: .responded, respondedAt: Self.t0, deliveredAt: Self.t0.addingTimeInterval(1), deliveredVia: "t3"), Self.t0.addingTimeInterval(5)),
@@ -330,11 +608,13 @@ struct TickerDeliveryPhaseTests {
         #expect(persistFailure.text == "Não entregue · Disco sem espaço")
     }
 
-    @Test("TickerDeliveryFacts(state:hasLiveListener:) maps existing interaction fields and leaves wakeRequestedAt nil")
+    @Test("TickerDeliveryFacts(state:hasLiveListener:) maps all generation 5.1 interaction fields")
     func stateAdapterMapsExistingFields() {
+        let wakeAt = Self.t0.addingTimeInterval(1)
         let delivered = Self.t0.addingTimeInterval(2)
         let received = Self.t0.addingTimeInterval(5)
-        let state = TickerInteractionState(
+        let nextRetry = Self.t0.addingTimeInterval(60)
+        var state = TickerInteractionState(
             interactionID: "int_demo_1",
             status: .responded,
             provenance: "Opus Driver",
@@ -344,6 +624,12 @@ struct TickerDeliveryPhaseTests {
             deliveredVia: "mcp_inbox",
             deliveryError: "Transient timeout"
         )
+        state.wakeRequestedAt = wakeAt
+        state.wakeResult = "queued"
+        state.wakeAttempts = 2
+        state.nextRecoveryAt = nextRetry
+        state.redeliveryCount = 3
+
         let facts = TickerDeliveryFacts(state: state, hasLiveListener: true)
         #expect(facts.sender == "Opus Driver")
         #expect(facts.respondedAt == Self.t0)
@@ -353,10 +639,225 @@ struct TickerDeliveryPhaseTests {
         #expect(facts.receiptAt == received)
         #expect(facts.receiptDetail == "Lendo")
         #expect(facts.declaredByAgent)
-        #expect(facts.wakeRequestedAt == nil)
+        #expect(facts.wakeRequestedAt == wakeAt)
+        #expect(facts.wakeResult == "queued")
+        #expect(facts.wakeAttempts == 2)
+        #expect(facts.nextRecoveryAt == nextRetry)
+        #expect(facts.redeliveryCount == 3)
         #expect(facts.hasLiveListener)
         #expect(facts.deliveryError == "Transient timeout")
         #expect(facts.persistenceError == nil)
+    }
+
+    @MainActor
+    @Test("Bar, Theater, receipt line and AI-layer strings all come from the same TickerDeliveryPhase evaluator")
+    func singleEvaluatorAcrossAllSurfaces() throws {
+        let suite = "minibox.test.single-eval.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let storage = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".json")
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: storage)
+        }
+        let store = TickerStore(storageURL: storage)
+        let hud = TickerHUDController(store: store, config: .init(defaults: defaults), defaults: defaults)
+
+        func makeState(
+            deliveredAt: Date? = nil,
+            deliveredVia: String? = nil,
+            wakeAt: Date? = nil,
+            wakeResult: String? = nil,
+            nextRecoveryAt: Date? = nil,
+            receipt: TickerAgentReceipt? = nil
+        ) -> TickerInteractionState {
+            var state = TickerInteractionState(
+                status: .responded,
+                provenance: "Agente Unificado",
+                actions: [TickerCardAction(id: "ok", label: "Aprovar", style: .primary)],
+                response: TickerUserResponse(actionID: "ok", actionLabel: "Aprovar", respondedAt: Self.t0),
+                agentReceipt: receipt,
+                deliveredToAgentAt: deliveredAt,
+                deliveredVia: deliveredVia
+            )
+            state.wakeRequestedAt = wakeAt
+            state.wakeResult = wakeResult
+            state.nextRecoveryAt = nextRecoveryAt
+            return state
+        }
+
+        let scenarios: [(String, TickerInteractionState, Date)] = [
+            ("sent", makeState(), Self.t0.addingTimeInterval(1)),
+            ("queued", makeState(), Self.t0.addingTimeInterval(12)),
+            ("wake-started", makeState(wakeAt: Self.t0.addingTimeInterval(1), wakeResult: "started"), Self.t0.addingTimeInterval(5)),
+            ("wake-queued", makeState(wakeAt: Self.t0.addingTimeInterval(1), wakeResult: "queued"), Self.t0.addingTimeInterval(5)),
+            ("wake-refused", makeState(wakeAt: Self.t0.addingTimeInterval(1), wakeResult: "refused_pending_request"), Self.t0.addingTimeInterval(5)),
+            ("wake-failed", makeState(wakeAt: Self.t0.addingTimeInterval(1), wakeResult: "failed"), Self.t0.addingTimeInterval(5)),
+            ("delivered-pending", makeState(deliveredAt: Self.t0.addingTimeInterval(1), deliveredVia: "inbox_wait"), Self.t0.addingTimeInterval(10)),
+            ("overdue-undelivered", makeState(nextRecoveryAt: Self.t0.addingTimeInterval(300)), Self.t0.addingTimeInterval(70)),
+            ("overdue-after-handoff", makeState(deliveredAt: Self.t0.addingTimeInterval(1), deliveredVia: "inbox_wait"), Self.t0.addingTimeInterval(70)),
+            ("received", makeState(deliveredAt: Self.t0.addingTimeInterval(1), receipt: .init(phase: .received, declaredByAgent: true, updatedAt: Self.t0.addingTimeInterval(3))), Self.t0.addingTimeInterval(20)),
+            ("completed", makeState(deliveredAt: Self.t0.addingTimeInterval(1), receipt: .init(phase: .completed, declaredByAgent: true, detail: "Aplicado", updatedAt: Self.t0.addingTimeInterval(8))), Self.t0.addingTimeInterval(20)),
+            ("failed", makeState(deliveredAt: Self.t0.addingTimeInterval(1), receipt: .init(phase: .failed, declaredByAgent: true, detail: "Erro", updatedAt: Self.t0.addingTimeInterval(8))), Self.t0.addingTimeInterval(20)),
+        ]
+
+        for (label, interaction, now) in scenarios {
+            let item = TickerItem(text: "Cenário \(label)", source: "Agente Unificado", interaction: interaction)
+            let direct = TickerDeliveryPhase.evaluate(state: interaction, sender: item.source, hasLiveListener: false, now: now)
+            let aiLabel = TickerAILayerEngine.statusLabel(for: item, now: now)
+            let barEval = try #require(hud.barDeliveryEvaluation(for: item, now: now))
+            let theater = try #require(TickerTheaterAnswerState.evaluate(interaction, sender: item.source, now: now))
+            let receiptLine = try #require(TickerReceiptLine.evaluate(for: interaction, sender: item.source, isListening: false, now: now))
+
+            #expect(aiLabel == direct.shortLabel, "AI layer label diverged on \(label)")
+            #expect(barEval == direct, "Bar evaluator diverged on \(label)")
+            #expect(barEval.shortLabel == aiLabel, "Bar shortLabel diverged from AI layer on \(label)")
+            #expect(theater.evaluation == direct, "Theater evaluator diverged on \(label)")
+            #expect(theater.title == direct.text, "Theater title diverged on \(label)")
+            #expect(theater.shortLabel == direct.shortLabel, "Theater shortLabel diverged on \(label)")
+            #expect(receiptLine.text == direct.text, "ReceiptLine text diverged on \(label)")
+        }
+    }
+
+    @MainActor
+    @Test("Overdue answers stay visible in the bar past 120 s until receipt arrives or Tiago dismisses them")
+    func overdueAttentionRowPersistsPast120sUntilReceiptOrDismiss() throws {
+        let suite = "minibox.test.overdue-bar.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let storage = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".json")
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: storage)
+        }
+        let store = TickerStore(storageURL: storage)
+        let hud = TickerHUDController(store: store, config: .init(defaults: defaults), defaults: defaults)
+
+        let responseA = TickerUserResponse(actionID: "ok", actionLabel: "Aprovar", respondedAt: Self.t0)
+        var stateA = TickerInteractionState(
+            interactionID: "int_overdue_handoff",
+            status: .responded,
+            provenance: "Agente A",
+            actions: [TickerCardAction(id: "ok", label: "Aprovar", style: .primary)],
+            response: responseA,
+            deliveredToAgentAt: Self.t0.addingTimeInterval(2),
+            deliveredVia: "inbox_wait"
+        )
+        stateA.nextRecoveryAt = Self.t0.addingTimeInterval(300)
+        let itemA = try #require(store.post(text: "Publicar build?", source: "Agente A", interaction: stateA))
+
+        let responseB = TickerUserResponse(actionID: "ok", actionLabel: "Seguir", respondedAt: Self.t0.addingTimeInterval(1))
+        let stateB = TickerInteractionState(
+            interactionID: "int_overdue_queued",
+            status: .responded,
+            provenance: "Agente B",
+            actions: [TickerCardAction(id: "ok", label: "Seguir", style: .primary)],
+            response: responseB
+        )
+        let itemB = try #require(store.post(text: "Rodar migração?", source: "Agente B", interaction: stateB))
+
+        hud.open(itemA)
+        hud.didRespond(to: itemA.id)
+        hud.leave(itemA.id) // Detail closed after 850 ms
+        #expect(hud.state.selectedItemID == nil)
+
+        // Before 60 s: not overdue yet
+        #expect(hud.overdueAnsweredItems(now: Self.t0.addingTimeInterval(30)).isEmpty)
+        #expect(hud.shouldClearAnsweredReceipt(for: itemA.id, now: Self.t0.addingTimeInterval(30)))
+
+        // At 65 s and past 120 s (180 s): BOTH overdue answers stay visible in the bar (including after hand-off)
+        let at65 = hud.overdueAnsweredItems(now: Self.t0.addingTimeInterval(65))
+        #expect(at65.map(\.id) == [itemA.id, itemB.id])
+        let at180 = hud.overdueAnsweredItems(now: Self.t0.addingTimeInterval(180))
+        #expect(at180.map(\.id) == [itemA.id, itemB.id])
+        #expect(!hud.shouldClearAnsweredReceipt(for: itemA.id, now: Self.t0.addingTimeInterval(180)))
+
+        // When an explicit agent receipt arrives for itemB, it leaves the overdue list automatically
+        store.updateInteraction(interactionID: stateB.interactionID) {
+            $0.agentReceipt = TickerAgentReceipt(phase: .received, declaredByAgent: true, updatedAt: Self.t0.addingTimeInterval(185))
+        }
+        let afterReceiptB = hud.overdueAnsweredItems(now: Self.t0.addingTimeInterval(190))
+        #expect(afterReceiptB.map(\.id) == [itemA.id])
+
+        // When Tiago dismisses itemA's attention row, it clears immediately and allows receipt clearing
+        hud.dismissOverdueAttention(for: itemA)
+        #expect(hud.overdueAnsweredItems(now: Self.t0.addingTimeInterval(195)).isEmpty)
+        #expect(hud.answeredID == nil)
+        #expect(hud.shouldClearAnsweredReceipt(for: itemA.id, now: Self.t0.addingTimeInterval(195)))
+    }
+
+    @MainActor
+    @Test("Reroute lists active sessions, hides when empty, and reports false return honestly")
+    func rerouteSessionsFilteringAndHonestFeedback() throws {
+        let now = Self.t0
+        let rawSessions: [(principalID: String, lastSeen: Date)] = [
+            ("local:owner-1", now),
+            ("local:codex-review", now.addingTimeInterval(-5)),
+            ("   ", now),
+            ("remote-agent", now.addingTimeInterval(-20)),
+        ]
+        let filtered = TickerDeliveryPhase.rerouteTargets(from: rawSessions, excludingOwner: "local:owner-1")
+        #expect(filtered.map(\.principalID) == ["local:codex-review", "remote-agent"])
+        #expect(filtered[0].displayName == "codex-review")
+        #expect(filtered[1].displayName == "remote-agent")
+
+        let emptyWhenOnlyOwner = TickerDeliveryPhase.rerouteTargets(
+            from: [("local:owner-1", now)],
+            excludingOwner: "local:owner-1"
+        )
+        #expect(emptyWhenOnlyOwner.isEmpty)
+
+        // Honest result feedback: false -> "Não consegui reenviar"
+        let suite = "minibox.test.reroute.\(UUID())"
+        let storage = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".json")
+        defer { try? FileManager.default.removeItem(at: storage) }
+        let store = TickerStore(storageURL: storage)
+        let brokerResult = TickerResponseBroker.shared.reroute(
+            responseID: UUID(),
+            toPrincipalID: "local:codex-review",
+            store: store
+        )
+        let failFeedback = TickerRerouteFeedback.evaluate(succeeded: brokerResult, targetPrincipalID: "local:codex-review")
+        #expect(!failFeedback.succeeded)
+        #expect(failFeedback.message == "Não consegui reenviar")
+
+        let okFeedback = TickerRerouteFeedback.evaluate(succeeded: true, targetPrincipalID: "local:codex-review")
+        #expect(okFeedback.succeeded)
+        #expect(okFeedback.message == "Reenviado para codex-review")
+
+        // View hides reroute menu when rerouteSessions is empty, and shows feedback when provided
+        let unclaimed = TickerDeliveryPhase.evaluate(
+            TickerDeliveryFacts(sender: "Agente Demo", status: .responded, respondedAt: Self.t0),
+            now: Self.t0.addingTimeInterval(120),
+            timeZone: Self.utc
+        )
+        func renderHeight(_ view: some View) throws -> CGFloat {
+            let renderer = ImageRenderer(
+                content: view
+                    .frame(width: 280)
+                    .environment(\.miniboxScale, MiniBoxScaleMetrics(text: 1.0, density: .balanced))
+                    .environment(\.colorScheme, .dark)
+            )
+            renderer.scale = 2
+            let image = try #require(renderer.cgImage)
+            return CGFloat(image.height) / 2
+        }
+        let withoutReroute = try renderHeight(
+            TickerDeliveryTrack(evaluation: unclaimed, rerouteSessions: [], onWake: {}, onRerouteToSession: { _ in }, onCopy: {})
+        )
+        let withReroute = try renderHeight(
+            TickerDeliveryTrack(evaluation: unclaimed, rerouteSessions: filtered, onWake: {}, onRerouteToSession: { _ in }, onCopy: {})
+        )
+        let withFeedback = try renderHeight(
+            TickerDeliveryTrack(
+                evaluation: unclaimed,
+                rerouteSessions: filtered,
+                rerouteFeedback: failFeedback,
+                onWake: {},
+                onRerouteToSession: { _ in },
+                onCopy: {}
+            )
+        )
+        #expect(withReroute > withoutReroute + 16, "Reroute menu should render when active sessions exist and hide when empty")
+        #expect(withFeedback > withReroute + 10, "Reroute failure feedback should render below recovery buttons")
     }
 
     @Test("Copiar com contexto includes headline, question, answer, interaction_id and response_id")
@@ -559,11 +1060,15 @@ struct TickerDeliveryPhaseTests {
             written.append(url.path)
         }
 
-        // 1. Before / After comparison board (old grey "Não entregue..." vs new queued & unclaimed across 280/420/640 pt)
+        // 1. Before / After comparison board (old grey "Não entregue..." vs new 5.1 phases + reroute + persistent bar row)
         let queuedEval = try #require(samples.first { $0.id == "queued" }).evaluation
+        let wakingQueuedEval = try #require(samples.first { $0.id == "waking-queued" }).evaluation
+        let deliveredEval = try #require(samples.first { $0.id == "delivered" }).evaluation
         let unclaimedEval = try #require(samples.first { $0.id == "unclaimed" }).evaluation
+        let demoSessions = [TickerRerouteSession(principalID: "local:codex-demo", lastSeen: Self.t0)]
+
         let beforeAfterBoard = VStack(alignment: .leading, spacing: 18) {
-            Text("Veto 2-Way Gen 5 · Antes vs Depois (Vidro · 280 / 420 / 640 pt)")
+            Text("Veto 2-Way Gen 5.1 · Antes vs Depois (Vidro · 280 / 420 / 640 pt)")
                 .font(.system(size: 14, weight: .bold))
                 .foregroundStyle(MiniBoxTheme.VetoGlass.primary)
             ForEach(widths, id: \.self) { width in
@@ -576,13 +1081,41 @@ struct TickerDeliveryPhaseTests {
                             Self.legacyBeforeLine()
                                 .frame(width: width, alignment: .leading)
                         }
-                        Self.labeledSection("DEPOIS · Na fila (12 s · sem erro)") {
+                        Self.labeledSection("DEPOIS · Na fila (12 s · leitura ainda não confirmada)") {
                             TickerDeliveryTrack(evaluation: queuedEval, onWake: {}, onCopy: {})
                                 .frame(width: width, alignment: .leading)
                         }
-                        Self.labeledSection("DEPOIS · Ninguém buscou (2 min · escalonamento)") {
-                            TickerDeliveryTrack(evaluation: unclaimedEval, onWake: {}, onCopy: {})
+                        Self.labeledSection("DEPOIS · IA ocupada (aviso na fila do T3)") {
+                            TickerDeliveryTrack(evaluation: wakingQueuedEval, onWake: {}, onCopy: {})
                                 .frame(width: width, alignment: .leading)
+                        }
+                        Self.labeledSection("DEPOIS · Entregue ao ouvinte (azul calmo, nunca verde)") {
+                            TickerDeliveryTrack(evaluation: deliveredEval, onWake: {}, onCopy: {})
+                                .frame(width: width, alignment: .leading)
+                        }
+                        Self.labeledSection("DEPOIS · Ninguém buscou (2 min · com reenvio para sessão ativa)") {
+                            TickerDeliveryTrack(
+                                evaluation: unclaimedEval,
+                                rerouteSessions: demoSessions,
+                                onWake: {},
+                                onRerouteToSession: { _ in },
+                                onCopy: {}
+                            )
+                            .frame(width: width, alignment: .leading)
+                        }
+                        Self.labeledSection("DEPOIS · Linha persistente de atenção na barra (pós-120 s)") {
+                            TickerOverdueAttentionRow(
+                                source: "Agente Demo",
+                                evaluation: unclaimedEval,
+                                extraCount: 1,
+                                compact: false,
+                                onOpen: {},
+                                onDismiss: {}
+                            )
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(MiniBoxTheme.VetoGlass.row, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card, style: .continuous))
+                            .frame(width: width, alignment: .leading)
                         }
                     }
                 }
@@ -592,33 +1125,27 @@ struct TickerDeliveryPhaseTests {
         .background { Self.glassStage(step: .glass) }
         try writePNG(beforeAfterBoard, to: outputDir.appendingPathComponent("before-after-compare.png"))
 
-        // 2. Full 8-phase + legacy sheets at 280, 420 and 640 pt (Vidro)
+        // 2. Full generation-5.1 + legacy sheets at 280, 420 and 640 pt across Vidro, Fosco and Sólido
+        for step in MiniBoxTransparency.allCases {
+            for width in widths {
+                let sheet = Self.allPhasesSheet(
+                    title: "Gen 5.1 · Todas as fases · \(Int(width)) pt · \(step.title)",
+                    samples: samples,
+                    rerouteSessions: demoSessions,
+                    width: width,
+                    step: step
+                )
+                try writePNG(sheet, to: outputDir.appendingPathComponent("all-phases-\(Int(width))pt-\(step.rawValue).png"))
+            }
+        }
+
+        // 3. Side-by-side Vidro vs Fosco vs Sólido comparison across key 5.1 phases at 280, 420 and 640 pt
+        let keySamples = samples.filter {
+            ["waking-queued", "delivered", "unclaimed", "received", "failed"].contains($0.id)
+        }
         for width in widths {
-            let sheet = Self.allPhasesSheet(
-                title: "Todas as fases · \(Int(width)) pt · Vidro",
-                samples: samples,
-                width: width,
-                step: .glass
-            )
-            try writePNG(sheet, to: outputDir.appendingPathComponent("all-phases-\(Int(width))pt-vidro.png"))
-        }
-
-        // 3. Full 8-phase sheets at 420 pt in Fosco and Sólido
-        for step in [MiniBoxTransparency.frosted, .solid] {
-            let sheet = Self.allPhasesSheet(
-                title: "Todas as fases · 420 pt · \(step.title)",
-                samples: samples,
-                width: 420,
-                step: step
-            )
-            try writePNG(sheet, to: outputDir.appendingPathComponent("all-phases-420pt-\(step.rawValue).png"))
-        }
-
-        // 4. Side-by-side Vidro vs Fosco vs Sólido comparison across key phases at 280 and 640 pt
-        let keySamples = samples.filter { ["queued", "unclaimed", "received", "failed"].contains($0.id) }
-        for width in [CGFloat(280), CGFloat(640)] {
             let glassCompare = VStack(alignment: .leading, spacing: 16) {
-                Text("Vidro vs Fosco vs Sólido · \(Int(width)) pt")
+                Text("Gen 5.1 · Vidro vs Fosco vs Sólido · \(Int(width)) pt")
                     .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(MiniBoxTheme.VetoGlass.primary)
                 HStack(alignment: .top, spacing: 14) {
@@ -630,8 +1157,10 @@ struct TickerDeliveryPhaseTests {
                             ForEach(keySamples, id: \.id) { sample in
                                 TickerDeliveryTrack(
                                     evaluation: sample.evaluation,
-                                    onWake: sample.id == "unclaimed" ? {} : nil,
-                                    onCopy: sample.id == "unclaimed" ? {} : nil
+                                    rerouteSessions: sample.evaluation.needsEscalation ? demoSessions : [],
+                                    onWake: sample.evaluation.needsEscalation ? {} : nil,
+                                    onRerouteToSession: sample.evaluation.needsEscalation ? { _ in } : nil,
+                                    onCopy: sample.evaluation.needsEscalation ? {} : nil
                                 )
                                 .frame(width: width, alignment: .leading)
                             }
@@ -647,32 +1176,44 @@ struct TickerDeliveryPhaseTests {
             try writePNG(glassCompare, to: outputDir.appendingPathComponent("glass-modes-\(Int(width))pt.png"))
         }
 
-        // 5. Narrow width (< 260 pt) wrap check: 220 pt vs 280 pt
+        // 4. Narrow width (< 260 pt) wrap check: 220 pt vs 280 pt
         let narrowWrap = HStack(alignment: .top, spacing: 18) {
             VStack(alignment: .leading, spacing: 10) {
                 Text("220 pt (< 260 pt · só frase)")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundStyle(MiniBoxTheme.VetoGlass.tertiary)
-                TickerDeliveryTrack(evaluation: queuedEval)
+                TickerDeliveryTrack(evaluation: deliveredEval)
                     .frame(width: 220, alignment: .leading)
-                TickerDeliveryTrack(evaluation: unclaimedEval, onWake: {}, onCopy: {})
-                    .frame(width: 220, alignment: .leading)
+                TickerDeliveryTrack(
+                    evaluation: unclaimedEval,
+                    rerouteSessions: demoSessions,
+                    onWake: {},
+                    onRerouteToSession: { _ in },
+                    onCopy: {}
+                )
+                .frame(width: 220, alignment: .leading)
             }
             VStack(alignment: .leading, spacing: 10) {
-                Text("280 pt (>= 260 pt · trilha 5 etapas)")
+                Text("280 pt (>= 260 pt · trilha com horários)")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundStyle(MiniBoxTheme.VetoGlass.tertiary)
-                TickerDeliveryTrack(evaluation: queuedEval)
+                TickerDeliveryTrack(evaluation: deliveredEval)
                     .frame(width: 280, alignment: .leading)
-                TickerDeliveryTrack(evaluation: unclaimedEval, onWake: {}, onCopy: {})
-                    .frame(width: 280, alignment: .leading)
+                TickerDeliveryTrack(
+                    evaluation: unclaimedEval,
+                    rerouteSessions: demoSessions,
+                    onWake: {},
+                    onRerouteToSession: { _ in },
+                    onCopy: {}
+                )
+                .frame(width: 280, alignment: .leading)
             }
         }
         .padding(18)
         .background { Self.glassStage(step: .glass) }
         try writePNG(narrowWrap, to: outputDir.appendingPathComponent("narrow-wrap-220-vs-280pt.png"))
 
-        // 6. Individual PNG per phase × 3 widths (plus legacy old line at 3 widths)
+        // 5. Individual PNG per phase × 3 widths (plus legacy old line & overdue bar row at 3 widths)
         for width in widths {
             let legacyCard = Self.legacyBeforeLine()
                 .frame(width: width, alignment: .leading)
@@ -680,11 +1221,33 @@ struct TickerDeliveryPhaseTests {
                 .background { Self.glassStage(step: .glass) }
             try writePNG(legacyCard, to: phasesDir.appendingPathComponent("old-nao-entregue-\(Int(width))pt.png"))
 
+            let overdueRowCard = TickerOverdueAttentionRow(
+                source: "Agente Demo",
+                evaluation: unclaimedEval,
+                extraCount: 0,
+                compact: false,
+                onOpen: {},
+                onDismiss: {}
+            )
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(MiniBoxTheme.VetoGlass.row, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card, style: .continuous))
+            .frame(width: width, alignment: .leading)
+            .padding(12)
+            .background { Self.glassStage(step: .glass) }
+            try writePNG(overdueRowCard, to: phasesDir.appendingPathComponent("overdue-bar-row-\(Int(width))pt.png"))
+
             for sample in samples {
+                let isEscalated = sample.evaluation.needsEscalation
                 let card = TickerDeliveryTrack(
                     evaluation: sample.evaluation,
-                    onWake: sample.id == "unclaimed" ? {} : nil,
-                    onCopy: sample.id == "unclaimed" ? {} : nil
+                    rerouteSessions: isEscalated ? demoSessions : [],
+                    rerouteFeedback: sample.id == "unclaimed-after-handoff"
+                        ? TickerRerouteFeedback.evaluate(succeeded: false, targetPrincipalID: "local:codex-demo")
+                        : nil,
+                    onWake: isEscalated ? {} : nil,
+                    onRerouteToSession: isEscalated ? { _ in } : nil,
+                    onCopy: isEscalated ? {} : nil
                 )
                 .frame(width: width, alignment: .leading)
                 .padding(12)
@@ -710,9 +1273,11 @@ struct TickerDeliveryPhaseTests {
 
     private static func inventedPhaseEvaluations() -> [PhaseSample] {
         let sender = "Agente Demo"
+        let wakeAt = t0.addingTimeInterval(1)
         let deliveredAt = t0.addingTimeInterval(1)
         let receivedAt = t0.addingTimeInterval(3)
         let doneAt = t0.addingTimeInterval(19)
+        let nextRetry = t0.addingTimeInterval(300)
 
         return [
             PhaseSample(
@@ -726,7 +1291,7 @@ struct TickerDeliveryPhaseTests {
             ),
             PhaseSample(
                 id: "queued",
-                title: "Na fila",
+                title: "Na fila (leitura ainda não confirmada)",
                 evaluation: TickerDeliveryPhase.evaluate(
                     TickerDeliveryFacts(sender: sender, status: .responded, respondedAt: t0),
                     now: t0.addingTimeInterval(12),
@@ -734,35 +1299,120 @@ struct TickerDeliveryPhaseTests {
                 )
             ),
             PhaseSample(
-                id: "waking",
-                title: "Chamando",
+                id: "waking-started",
+                title: "Chamando no T3 (started)",
                 evaluation: TickerDeliveryPhase.evaluate(
-                    TickerDeliveryFacts(sender: sender, status: .responded, respondedAt: t0, wakeRequestedAt: t0.addingTimeInterval(1)),
+                    TickerDeliveryFacts(
+                        sender: sender,
+                        status: .responded,
+                        respondedAt: t0,
+                        wakeRequestedAt: wakeAt,
+                        wakeResult: "started",
+                        wakeAttempts: 1,
+                        nextRecoveryAt: t0.addingTimeInterval(60)
+                    ),
                     now: t0.addingTimeInterval(5),
                     timeZone: utc
                 )
             ),
             PhaseSample(
-                id: "unclaimed",
-                title: "Ninguém buscou",
+                id: "waking-queued",
+                title: "IA ocupada (aviso na fila do T3)",
                 evaluation: TickerDeliveryPhase.evaluate(
-                    TickerDeliveryFacts(sender: sender, status: .responded, respondedAt: t0),
-                    now: t0.addingTimeInterval(120),
+                    TickerDeliveryFacts(
+                        sender: sender,
+                        status: .responded,
+                        respondedAt: t0,
+                        wakeRequestedAt: wakeAt,
+                        wakeResult: "queued",
+                        wakeAttempts: 1
+                    ),
+                    now: t0.addingTimeInterval(5),
+                    timeZone: utc
+                )
+            ),
+            PhaseSample(
+                id: "waking-refused",
+                title: "Aviso recusado no T3 (pedido pendente)",
+                evaluation: TickerDeliveryPhase.evaluate(
+                    TickerDeliveryFacts(
+                        sender: sender,
+                        status: .responded,
+                        respondedAt: t0,
+                        wakeRequestedAt: wakeAt,
+                        wakeResult: "refused_pending_request",
+                        wakeAttempts: 1
+                    ),
+                    now: t0.addingTimeInterval(5),
+                    timeZone: utc
+                )
+            ),
+            PhaseSample(
+                id: "waking-failed",
+                title: "Falha ao chamar no T3",
+                evaluation: TickerDeliveryPhase.evaluate(
+                    TickerDeliveryFacts(
+                        sender: sender,
+                        status: .responded,
+                        respondedAt: t0,
+                        wakeRequestedAt: wakeAt,
+                        wakeResult: "failed",
+                        wakeAttempts: 1,
+                        nextRecoveryAt: t0.addingTimeInterval(60)
+                    ),
+                    now: t0.addingTimeInterval(5),
                     timeZone: utc
                 )
             ),
             PhaseSample(
                 id: "delivered",
-                title: "Entregue",
+                title: "Entregue ao ouvinte · leitura pendente (azul calmo)",
                 evaluation: TickerDeliveryPhase.evaluate(
-                    TickerDeliveryFacts(sender: sender, status: .responded, respondedAt: t0, deliveredAt: deliveredAt, deliveredVia: "t3"),
+                    TickerDeliveryFacts(
+                        sender: sender,
+                        status: .responded,
+                        respondedAt: t0,
+                        deliveredAt: deliveredAt,
+                        deliveredVia: "inbox_wait"
+                    ),
                     now: t0.addingTimeInterval(10),
                     timeZone: utc
                 )
             ),
             PhaseSample(
+                id: "unclaimed",
+                title: "Ninguém buscou (com reenvio)",
+                evaluation: TickerDeliveryPhase.evaluate(
+                    TickerDeliveryFacts(
+                        sender: sender,
+                        status: .responded,
+                        respondedAt: t0,
+                        nextRecoveryAt: nextRetry
+                    ),
+                    now: t0.addingTimeInterval(120),
+                    timeZone: utc
+                )
+            ),
+            PhaseSample(
+                id: "unclaimed-after-handoff",
+                title: "Escalonado após entrega ao ouvinte (sem recibo)",
+                evaluation: TickerDeliveryPhase.evaluate(
+                    TickerDeliveryFacts(
+                        sender: sender,
+                        status: .responded,
+                        respondedAt: t0,
+                        deliveredAt: deliveredAt,
+                        deliveredVia: "inbox_wait",
+                        nextRecoveryAt: nextRetry,
+                        redeliveryCount: 1
+                    ),
+                    now: t0.addingTimeInterval(75),
+                    timeZone: utc
+                )
+            ),
+            PhaseSample(
                 id: "received",
-                title: "Recebido",
+                title: "Recebido (verde · confirmado pelo agente)",
                 evaluation: TickerDeliveryPhase.evaluate(
                     TickerDeliveryFacts(
                         sender: sender,
@@ -780,7 +1430,7 @@ struct TickerDeliveryPhaseTests {
             ),
             PhaseSample(
                 id: "completed",
-                title: "Feito",
+                title: "Feito (horário desconhecido como —)",
                 evaluation: TickerDeliveryPhase.evaluate(
                     TickerDeliveryFacts(
                         sender: sender,
@@ -879,6 +1529,7 @@ struct TickerDeliveryPhaseTests {
     private static func allPhasesSheet(
         title: String,
         samples: [PhaseSample],
+        rerouteSessions: [TickerRerouteSession],
         width: CGFloat,
         step: MiniBoxTransparency
     ) -> some View {
@@ -893,11 +1544,17 @@ struct TickerDeliveryPhaseTests {
             }
 
             ForEach(samples, id: \.id) { sample in
+                let isEscalated = sample.evaluation.needsEscalation
                 labeledSection(sample.title) {
                     TickerDeliveryTrack(
                         evaluation: sample.evaluation,
-                        onWake: sample.id == "unclaimed" ? {} : nil,
-                        onCopy: sample.id == "unclaimed" ? {} : nil
+                        rerouteSessions: isEscalated ? rerouteSessions : [],
+                        rerouteFeedback: sample.id == "unclaimed-after-handoff"
+                            ? TickerRerouteFeedback.evaluate(succeeded: false, targetPrincipalID: "local:codex-demo")
+                            : nil,
+                        onWake: isEscalated ? {} : nil,
+                        onRerouteToSession: isEscalated ? { _ in } : nil,
+                        onCopy: isEscalated ? {} : nil
                     )
                     .frame(width: width, alignment: .leading)
                 }

@@ -807,12 +807,13 @@ struct TickerDraftFocus: ViewModifier {
 /// Compatibility wrapper around `TickerDeliveryPhase` for callers expecting a single tone + line.
 struct TickerReceiptLine: Equatable {
     enum Tone {
-        case live, waiting, done, failed, quiet
+        case live, waiting, attention, done, failed, quiet
         var color: Color {
             switch self {
             case .live: MiniBoxTheme.VetoGlass.deliveryToneStyle(for: .live).inkColor
             case .done: MiniBoxTheme.VetoGlass.deliveryToneStyle(for: .done).inkColor
             case .waiting: MiniBoxTheme.VetoGlass.deliveryToneStyle(for: .queued).inkColor
+            case .attention: MiniBoxTheme.VetoGlass.deliveryToneStyle(for: .attention).inkColor
             case .failed: MiniBoxTheme.VetoGlass.deliveryToneStyle(for: .failed).inkColor
             case .quiet: MiniBoxTheme.VetoGlass.deliveryToneStyle(for: .info).inkColor
             }
@@ -826,7 +827,7 @@ struct TickerReceiptLine: Equatable {
         TickerDeliveryPhase.needsPeriodicRefresh(for: state)
     }
 
-    /// Evaluates the truthful generation-5 delivery state via `TickerDeliveryPhase`.
+    /// Evaluates the truthful generation-5.1 delivery state via `TickerDeliveryPhase`.
     static func evaluate(for state: TickerInteractionState?, sender: String, isListening: Bool, now: Date = Date()) -> Self? {
         guard let state else { return nil }
         let eval = TickerDeliveryPhase.evaluate(
@@ -837,7 +838,8 @@ struct TickerReceiptLine: Equatable {
         case .live: .live
         case .done: .done
         case .failed: .failed
-        case .queued, .attention: .waiting
+        case .queued: .waiting
+        case .attention: .attention
         case .info: .quiet
         }
         return .init(tone: mappedTone, text: eval.text)
@@ -849,7 +851,7 @@ struct TickerDeliveryStatus: View {
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.tickerDeliveryReroute) private var rerouteHandler
     @State private var copied = false
-    @State private var manualWakeRequestedAt: [UUID: Date] = [:]
+    @State private var rerouteFeedback: [UUID: TickerRerouteFeedback] = [:]
     let store: TickerStore
     let palette: TickerHUDPalette
     let item: TickerItem
@@ -892,14 +894,34 @@ struct TickerDeliveryStatus: View {
             if let state {
                 let evaluation = TickerDeliveryPhase.evaluate(facts(for: state), now: now)
                 let response = state.response
-                let canWake = item.streamID == nil && live.wakeKey != nil && state.deliveredToAgentAt == nil && response != nil
+                let hasAgentReceipt = evaluation.phase == .received
+                    || evaluation.phase == .completed
+                    || evaluation.phase == .failed
+                let canWake = item.streamID == nil && live.wakeKey != nil && !hasAgentReceipt && response != nil
                 let onWake: (() -> Void)? = canWake ? {
                     guard let response else { return }
-                    manualWakeRequestedAt[response.id] = Date()
                     let target = live
                     Task { await store.wake.forward(target, responseID: response.id, store: store) }
                 } : nil
-                let onReroute: (() -> Void)? = (item.streamID == nil && rerouteHandler != nil && response != nil) ? {
+                let rerouteSessions = item.streamID == nil
+                    ? TickerDeliveryPhase.rerouteTargets(
+                        from: TickerResponseBroker.shared.liveSessions(),
+                        excludingOwner: state.ownerPrincipalID
+                    )
+                    : []
+                let onRerouteToSession: ((String) -> Void)? = (item.streamID == nil && !rerouteSessions.isEmpty && response != nil) ? { targetPrincipalID in
+                    guard let response else { return }
+                    let ok = TickerResponseBroker.shared.reroute(
+                        responseID: response.id,
+                        toPrincipalID: targetPrincipalID,
+                        store: store
+                    )
+                    rerouteFeedback[response.id] = TickerRerouteFeedback.evaluate(
+                        succeeded: ok,
+                        targetPrincipalID: targetPrincipalID
+                    )
+                } : nil
+                let onReroute: (() -> Void)? = (item.streamID == nil && rerouteSessions.isEmpty && rerouteHandler != nil && response != nil) ? {
                     guard let handler = rerouteHandler, let response else { return }
                     handler(live, response)
                 } : nil
@@ -912,8 +934,11 @@ struct TickerDeliveryStatus: View {
                     evaluation: evaluation,
                     isWaking: response.map { store.wake.sending.contains($0.id) } ?? false,
                     isCopied: copied,
+                    rerouteSessions: rerouteSessions,
+                    rerouteFeedback: response.flatMap { rerouteFeedback[$0.id] },
                     onWake: onWake,
                     onReroute: onReroute,
+                    onRerouteToSession: onRerouteToSession,
                     onCopy: onCopy
                 )
             }
@@ -921,15 +946,11 @@ struct TickerDeliveryStatus: View {
     }
 
     private func facts(for state: TickerInteractionState) -> TickerDeliveryFacts {
-        var result = TickerDeliveryFacts(
+        TickerDeliveryFacts(
             state: state,
             hasLiveListener: isListening(state),
             sender: item.source
         )
-        if let responseID = state.response?.id, let localWake = manualWakeRequestedAt[responseID] {
-            result.wakeRequestedAt = result.wakeRequestedAt ?? localWake
-        }
-        return result
     }
 
     private func isListening(_ state: TickerInteractionState?) -> Bool {

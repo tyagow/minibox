@@ -25,27 +25,37 @@ public struct TickerDeliveryTrack: View {
 
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showReroutePicker = false
 
     public let evaluation: TickerDeliveryPhase.Evaluation
     public var isWaking: Bool
     public var isCopied: Bool
+    public var rerouteSessions: [TickerRerouteSession]
+    public var rerouteFeedback: TickerRerouteFeedback?
     public var onWake: (() -> Void)?
     public var onReroute: (() -> Void)?
+    public var onRerouteToSession: ((String) -> Void)?
     public var onCopy: (() -> Void)?
 
     public init(
         evaluation: TickerDeliveryPhase.Evaluation,
         isWaking: Bool = false,
         isCopied: Bool = false,
+        rerouteSessions: [TickerRerouteSession] = [],
+        rerouteFeedback: TickerRerouteFeedback? = nil,
         onWake: (() -> Void)? = nil,
         onReroute: (() -> Void)? = nil,
+        onRerouteToSession: ((String) -> Void)? = nil,
         onCopy: (() -> Void)? = nil
     ) {
         self.evaluation = evaluation
         self.isWaking = isWaking
         self.isCopied = isCopied
+        self.rerouteSessions = rerouteSessions
+        self.rerouteFeedback = rerouteFeedback
         self.onWake = onWake
         self.onReroute = onReroute
+        self.onRerouteToSession = onRerouteToSession
         self.onCopy = onCopy
     }
 
@@ -61,8 +71,12 @@ public struct TickerDeliveryTrack: View {
         max(0, Self.trackMinimumWidth - horizontalPadding * 2) * max(1, metrics.text)
     }
 
+    private var hasRerouteAction: Bool {
+        (!rerouteSessions.isEmpty && onRerouteToSession != nil) || onReroute != nil
+    }
+
     private var hasRecoveryActions: Bool {
-        evaluation.needsEscalation && (onWake != nil || onReroute != nil || onCopy != nil)
+        evaluation.needsEscalation && (onWake != nil || hasRerouteAction || onCopy != nil)
     }
 
     public var body: some View {
@@ -106,6 +120,14 @@ public struct TickerDeliveryTrack: View {
             if hasRecoveryActions {
                 escalationActions
                     .padding(.top, metrics.space(10))
+                if showReroutePicker, !rerouteSessions.isEmpty, let onRerouteToSession {
+                    rerouteSessionList(sessions: rerouteSessions, action: onRerouteToSession)
+                        .padding(.top, metrics.space(6))
+                }
+                if let feedback = rerouteFeedback {
+                    rerouteFeedbackLine(feedback)
+                        .padding(.top, metrics.space(6))
+                }
             }
         }
         .padding(.horizontal, horizontalPadding)
@@ -202,8 +224,8 @@ public struct TickerDeliveryTrack: View {
                 .font(metrics.font(.micro).weight(step.state == .current ? .semibold : .regular))
                 .foregroundStyle(stepLabelColor(step))
                 .lineLimit(1)
-                .minimumScaleFactor(0.78)
-                .padding(.horizontal, 2)
+                .minimumScaleFactor(0.62)
+                .padding(.horizontal, 1)
 
             if let time = step.formattedTime {
                 Text(time)
@@ -211,13 +233,13 @@ public struct TickerDeliveryTrack: View {
                     .monospacedDigit()
                     .foregroundStyle(step.state == .current ? style.inkColor : MiniBoxTheme.VetoGlass.tertiary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.76)
-                    .padding(.horizontal, 2)
+                    .minimumScaleFactor(0.62)
+                    .padding(.horizontal, 1)
             } else {
                 Text("00:00:00")
                     .font(metrics.font(9, weight: .medium, design: .monospaced))
                     .monospacedDigit()
-                    .padding(.horizontal, 2)
+                    .padding(.horizontal, 1)
                     .hidden()
                     .accessibilityHidden(true)
             }
@@ -240,14 +262,18 @@ public struct TickerDeliveryTrack: View {
     }
 
     private var markerSymbolName: String {
+        if evaluation.tone == .attention {
+            return "exclamationmark.triangle.fill"
+        }
         switch evaluation.phase {
-        case .sent, .waking: "paperplane.fill"
-        case .queued: "clock"
-        case .unclaimed: "exclamationmark.triangle.fill"
-        case .delivered: "arrow.down"
-        case .received, .completed: "checkmark"
-        case .failed: "xmark"
-        case .pending, .expired, .cancelled: evaluation.symbolName
+        case .sent: return "paperplane.fill"
+        case .waking: return evaluation.symbolName == MiniBoxTheme.DeliveryTone.queued.symbolName ? "clock" : "paperplane.fill"
+        case .queued: return "clock"
+        case .unclaimed: return "exclamationmark.triangle.fill"
+        case .delivered: return "arrow.down"
+        case .received, .completed: return "checkmark"
+        case .failed: return "xmark"
+        case .pending, .expired, .cancelled: return evaluation.symbolName
         }
     }
 
@@ -289,7 +315,7 @@ public struct TickerDeliveryTrack: View {
 
     private var trackAccessibilitySummary: String {
         evaluation.steps.filter(\.isReached).map { step in
-            if let time = step.formattedTime {
+            if step.timestamp != nil, let time = step.formattedTime {
                 return "\(step.label) às \(time)"
             }
             return step.label
@@ -309,7 +335,17 @@ public struct TickerDeliveryTrack: View {
                     action: onWake
                 )
             }
-            if let onReroute {
+            if !rerouteSessions.isEmpty, onRerouteToSession != nil {
+                recoveryButton(
+                    title: "Enviar a outra sessão ativa",
+                    symbol: "arrow.triangle.branch",
+                    role: .secondary
+                ) {
+                    withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.fade) {
+                        showReroutePicker.toggle()
+                    }
+                }
+            } else if let onReroute {
                 recoveryButton(
                     title: "Enviar a outra sessão ativa",
                     symbol: "arrow.triangle.branch",
@@ -355,5 +391,190 @@ public struct TickerDeliveryTrack: View {
         .buttonStyle(.plain)
         .disabled(disabled)
         .opacity(disabled ? 0.65 : 1)
+    }
+
+    private func rerouteSessionList(
+        sessions: [TickerRerouteSession],
+        action: @escaping (String) -> Void
+    ) -> some View {
+        let token = MiniBoxTheme.actionToken(for: .secondary)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
+        return VStack(alignment: .leading, spacing: metrics.space(4)) {
+            Text("Sessões ativas")
+                .font(metrics.font(.micro).weight(.semibold))
+                .foregroundStyle(MiniBoxTheme.VetoGlass.tertiary)
+            TickerCardActionFlowLayout(spacing: metrics.space(6), lineSpacing: metrics.space(6)) {
+                ForEach(sessions) { session in
+                    Button {
+                        showReroutePicker = false
+                        action(session.principalID)
+                    } label: {
+                        HStack(spacing: metrics.space(5)) {
+                            Image(systemName: "arrow.triangle.branch")
+                                .font(.system(size: metrics.icon(10), weight: .semibold))
+                            Text(sessionMenuLabel(session))
+                                .font(metrics.font(.caption).weight(.medium))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(token.foregroundColor)
+                        .padding(.horizontal, metrics.space(8))
+                        .frame(minHeight: metrics.controlHeight(26))
+                        .background(token.backgroundColor, in: shape)
+                        .overlay(shape.strokeBorder(token.borderColor, lineWidth: 0.75))
+                        .contentShape(shape)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func sessionMenuLabel(_ session: TickerRerouteSession) -> String {
+        guard session.lastSeen > .distantPast else { return session.displayName }
+        let age = TickerDeliveryPhase.relativeAgo(since: session.lastSeen, now: Date())
+        return "\(session.displayName) · ativa \(age)"
+    }
+
+    private func rerouteFeedbackLine(_ feedback: TickerRerouteFeedback) -> some View {
+        let feedbackStyle = MiniBoxTheme.VetoGlass.deliveryToneStyle(for: feedback.succeeded ? .queued : .attention)
+        return HStack(alignment: .firstTextBaseline, spacing: metrics.space(6)) {
+            Image(systemName: feedback.succeeded ? "arrow.triangle.branch" : feedbackStyle.symbolName)
+                .font(.system(size: metrics.icon(11), weight: .semibold))
+                .foregroundStyle(feedbackStyle.inkColor)
+                .accessibilityHidden(true)
+            Text(feedback.message)
+                .font(metrics.font(.caption).weight(.medium))
+                .foregroundStyle(feedbackStyle.inkColor)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Persistent bar/Radar attention row for an escalated, unreceipted answer.
+/// Pairs Obsidian dark ink (`#071013`) with amber fill (R18) and stays visible until a receipt arrives or Tiago dismisses it.
+public struct TickerOverdueAttentionRow: View {
+    @Environment(\.miniboxScale) private var metrics
+
+    public let source: String
+    public let evaluation: TickerDeliveryPhase.Evaluation
+    public let extraCount: Int
+    public var compact: Bool
+    public let onOpen: () -> Void
+    public let onDismiss: () -> Void
+
+    public init(
+        source: String,
+        evaluation: TickerDeliveryPhase.Evaluation,
+        extraCount: Int = 0,
+        compact: Bool = false,
+        onOpen: @escaping () -> Void,
+        onDismiss: @escaping () -> Void
+    ) {
+        self.source = source
+        self.evaluation = evaluation
+        self.extraCount = max(0, extraCount)
+        self.compact = compact
+        self.onOpen = onOpen
+        self.onDismiss = onDismiss
+    }
+
+    private var style: MiniBoxTheme.DeliveryToneStyle {
+        MiniBoxTheme.VetoGlass.deliveryToneStyle(for: .attention)
+    }
+
+    public var body: some View {
+        if compact {
+            compactRow
+        } else {
+            fullRow
+        }
+    }
+
+    private var fullRow: some View {
+        HStack(spacing: metrics.space(8)) {
+            Button(action: onOpen) {
+                HStack(spacing: metrics.space(7)) {
+                    HStack(spacing: metrics.space(4)) {
+                        Image(systemName: style.symbolName)
+                            .font(.system(size: metrics.icon(10), weight: .bold))
+                        Text("Atenção")
+                            .font(metrics.font(.micro).weight(.bold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(style.badgeInkColor)
+                    .padding(.horizontal, metrics.space(7))
+                    .padding(.vertical, metrics.space(2))
+                    .background(style.badgeFillColor, in: Capsule())
+                    .fixedSize()
+
+                    Text(source)
+                        .font(metrics.font(.callout).weight(.semibold))
+                        .foregroundStyle(MiniBoxTheme.VetoGlass.primary)
+                        .lineLimit(1)
+                        .fixedSize()
+
+                    Text(evaluation.text)
+                        .font(metrics.font(.callout).weight(.medium))
+                        .foregroundStyle(style.inkColor)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    if extraCount > 0 {
+                        Text("+\(extraCount)")
+                            .font(metrics.font(.micro).weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(style.inkColor)
+                            .fixedSize()
+                    }
+                }
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("\(source): \(evaluation.text)")
+            .accessibilityLabel("Atenção: \(source), \(evaluation.text)")
+
+            dismissButton(size: 24, iconSize: 10)
+        }
+    }
+
+    private var compactRow: some View {
+        HStack(spacing: metrics.space(4)) {
+            Button(action: onOpen) {
+                HStack(spacing: metrics.space(5)) {
+                    Image(systemName: style.symbolName)
+                        .font(.system(size: metrics.icon(10), weight: .bold))
+                    Text(extraCount > 0 ? "\(source) · \(evaluation.shortLabel) +\(extraCount)" : "\(source) · \(evaluation.shortLabel)")
+                        .font(metrics.font(.micro).weight(.bold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .foregroundStyle(style.badgeInkColor)
+                .padding(.horizontal, metrics.space(8))
+                .frame(height: metrics.controlHeight(24))
+                .background(style.badgeFillColor, in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("Resposta sem confirmação: \(source) — \(evaluation.text)")
+            .accessibilityLabel("Atenção: \(source), \(evaluation.text)")
+
+            dismissButton(size: 22, iconSize: 9.5)
+        }
+    }
+
+    private func dismissButton(size: CGFloat, iconSize: CGFloat) -> some View {
+        Button(action: onDismiss) {
+            Image(systemName: "xmark")
+                .font(.system(size: metrics.icon(iconSize), weight: .bold))
+                .foregroundStyle(style.inkColor)
+                .frame(width: metrics.controlHeight(size), height: metrics.controlHeight(size))
+                .background(MiniBoxTheme.VetoGlass.row, in: Circle())
+                .overlay(Circle().strokeBorder(style.borderColor, lineWidth: 0.75))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .miniBoxIconLabel(name: "Dispensar aviso de entrega")
     }
 }
