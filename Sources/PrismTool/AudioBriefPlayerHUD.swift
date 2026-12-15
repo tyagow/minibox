@@ -528,7 +528,7 @@ struct AudioBriefPlayerHUDView: View {
                     playbackProgressSection
                 } else {
                     Label("Outra narração em andamento", systemImage: "waveform")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(metrics.font(10)).foregroundStyle(.secondary)
                 }
                 voiceRow
                 transportRow
@@ -752,15 +752,22 @@ struct AudioBriefPlayerHUDView: View {
     private var voiceRow: some View {
         let language = state.record?.languageCode ?? state.detectedLanguageCode
         return HStack(spacing: 6) {
-            Picker("Provedor", selection: Binding(get: { config.voiceProvider }, set: { provider in
-                guard config.voiceProvider != provider else { return }
-                config.voiceProvider = provider
-                onRestart()
-            })) {
-                ForEach(AudioBriefVoiceProvider.allCases) { Text($0.shortBadge).tag($0) }
+            Menu {
+                Picker("Provedor", selection: Binding(get: { config.voiceProvider }, set: { provider in
+                    guard config.voiceProvider != provider else { return }
+                    config.voiceProvider = provider
+                    onRestart()
+                })) {
+                    ForEach(AudioBriefVoiceProvider.allCases) { Text($0.shortBadge).tag($0) }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            } label: {
+                AudioBriefMenuLabel(title: config.voiceProvider.shortBadge)
             }
-            .labelsHidden()
-            .frame(width: 102)
+            .audioBriefMenuStyle()
+            .accessibilityLabel("Provedor")
+            .frame(width: 102 * metrics.text)
             Text(language.lowercased().hasPrefix("pt") ? "PT-BR" : "EN-US")
                 .font(metrics.font(10, weight: .medium, design: .monospaced))
                 .foregroundStyle(AudioBriefTheme.accent)
@@ -892,8 +899,10 @@ struct AudioBriefPlayerHUDView: View {
                     .foregroundStyle(.white.opacity(0.88))
                     .padding(.horizontal, 8.5)
                     .padding(.vertical, 5)
-                    .background(Capsule().fill(Color.white.opacity(0.10)))
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7))
+                    // Circular ends: the default continuous capsule flattens its ends and the hairline drew there as
+                    // two 1-px vertical lines beside the pill.
+                    .background(Capsule(style: .circular).fill(Color.white.opacity(0.10)))
+                    .overlay(Capsule(style: .circular).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7))
             }
             .buttonStyle(.plain)
             .disabled(!canPlay)
