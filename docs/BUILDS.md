@@ -19,6 +19,29 @@ Formato de cada entrada: `### O que mudou` com itens `- `, e `### Como testar` c
 
 ### Como testar
 
+## Build 563 · 15/12/2026 18:11
+
+### O que mudou
+- Estúdio: a conversa virou uma coluna própria à direita. Ela empurra a foto para o lado e nunca fica por cima dela. A borda esquerda da coluna muda a largura (clique duplo volta ao padrão) e a largura fica salva.
+- Janela estreita (menos de 900 pt): a conversa vira uma barra fina na direita. Um clique abre a coluna; fazer uma pergunta sobre a imagem também abre.
+- ⌃⌘C abre e fecha a conversa. O botão de recolher no topo da conversa deixa só a barra fina.
+- O painel (Seleção, IA, Ajustes, Camadas) nunca mais flutua sobre a foto. Sem espaço, a biblioteca vira a tira fina e a conversa recolhe para a barra; se ainda faltar espaço, o botão do painel avisa que a janela está estreita.
+- Zoom de verdade: a foto usa todo o espaço livre do Estúdio. Ao aumentar, ela cresce além da moldura até ocupar a área toda e depois rola.
+- Pinça no trackpad e ⌘ + rolagem aumentam no ponto do cursor. Rolagem com dois dedos, espaço + arrastar ou arrastar com a ferramenta Mover (V) andam pela foto.
+- Clique duplo na foto alterna entre "Ajustar" e o tamanho real. ⌘= ⌘− ⌘0 continuam iguais.
+- Progresso, erros e as opções do pincel aparecem no topo, no lugar do título, e não mais sobre a foto. Com o painel aberto, o tamanho do pincel fica só no painel.
+- ⌃⌘S (lista de conversas) não abre mais a lista por cima do Estúdio.
+
+### Como testar
+1. Abra o Estúdio com uma foto, numa janela larga (1280 pt ou mais). Clique no botão da conversa (ou ⌃⌘C): a conversa abre numa coluna à direita e a foto encolhe ao lado, sem nada por cima.
+2. Arraste a borda esquerda da conversa para alargar e estreitar. Feche e abra de novo: a largura volta igual.
+3. Estreite a janela para uns 960 pt com o painel aberto: o painel fica numa coluna, a conversa vira a barra fina, e a foto continua livre.
+4. Clique na barra fina: a conversa abre como coluna e a foto vai para o lado.
+5. Faça uma pinça sobre um ponto da foto: o zoom cresce naquele ponto e a foto passa a ocupar a área toda. Role com dois dedos para andar pela foto.
+6. Dê clique duplo na foto: vai para o tamanho real no ponto clicado. Clique duplo de novo: volta a "Ajustar". ⌘0 também volta.
+7. Escolha o pincel (B) com o painel fechado: o tamanho e "Limpar" aparecem no topo. Abra o painel: somem do topo e ficam no painel.
+8. Ligue "Antes e depois" e aumente o zoom: a alça da cortina continua visível no meio da parte que aparece.
+
 ## Build 557 · 15/12/2026 17:59
 
 ### O que mudou
