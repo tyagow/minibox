@@ -164,9 +164,16 @@ struct MiniBoxAppearanceTests {
             let color = try #require(rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)?.usingColorSpace(.sRGB))
             return Self.magenta((color.redComponent, color.greenComponent, color.blueComponent))
         }
-        let glass = try await magenta()
+        // Poll instead of a fixed wait: under a loaded Mac the SwiftUI update can land after 120 ms.
+        func settle(until done: (Double) -> Bool) async throws -> Double {
+            var value = try await magenta()
+            let deadline = Date().addingTimeInterval(10)
+            while !done(value), Date() < deadline { value = try await magenta() }
+            return value
+        }
+        let glass = try await settle { $0 > 0.05 }
         store.preset = .solid
-        let solid = try await magenta()
+        let solid = try await settle { $0 < 0.01 }
         #expect(glass > 0.05 && solid < 0.01, "glass \(glass), solid \(solid)")
     }
 }
