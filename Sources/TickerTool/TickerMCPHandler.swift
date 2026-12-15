@@ -9,6 +9,14 @@ public struct TickerHTTPRequest: Sendable {
     public let isLoopback: Bool
     public let remotePeerIP: String?
 
+    // Only the in-process Radar can create this request. No HTTP header or JSON field sets the flag.
+    fileprivate private(set) var fromRadar = false
+    public static func radarResetKey(sessionID: String) -> Self {
+        var request = Self(method: "POST", path: "/api/sessions/\(sessionID)/reset-key")
+        request.fromRadar = true
+        return request
+    }
+
     // The transport constructs the request on its receive queue. Decode once
     // there for both session lookup and dispatch. JSONSerialization without
     // mutable options returns an immutable graph, never caller-provided Any.
@@ -152,7 +160,7 @@ public struct TickerHTTPResponse: Sendable {
         )
     }
 
-    public func withTransportDelivered(_ callback: (@MainActor @Sendable () -> Void)?) -> TickerHTTPResponse {
+    public func withTransportDelivered(_ callback: (@MainActor @Sendable () -> Void)?, failed: (@MainActor @Sendable () -> Void)? = nil) -> TickerHTTPResponse {
         guard let callback else { return self }
         return TickerHTTPResponse(
             statusCode: statusCode,
@@ -162,7 +170,7 @@ public struct TickerHTTPResponse: Sendable {
             extraHeaders: extraHeaders,
             sseStream: sseStream,
             onTransportDelivered: callback,
-            onTransportFailed: onTransportFailed,
+            onTransportFailed: failed ?? onTransportFailed,
             onSSEFrameDelivered: onSSEFrameDelivered
         )
     }
@@ -225,6 +233,7 @@ public final class TickerMCPHandler {
     var reader = TickerReader.shared
     private let templateStore: TickerTemplateStore
     private let principalStore: TickerPrincipalStore
+    private var pendingWrites: [String: Int] = [:]
     private let urgencyStore: TickerUrgencyStore
     private let isHUDProtected: @MainActor () -> Bool
     private let onSetHUDVisible: (@MainActor (Bool) -> Void)?
@@ -251,6 +260,10 @@ public final class TickerMCPHandler {
         self.broker = broker
         self.templateStore = templateStore
         self.principalStore = principalStore
+        broker.onSessionKeyReset = { [weak principalStore, weak config] id in
+            principalStore?.clearSessionKeyAndOrigins(id)
+            config?.recordMCPActivity(toolName: "session_reset", summary: "Radar reset key and origins for \(id)")
+        }
         self.urgencyStore = urgencyStore
         self.isHUDProtected = isHUDProtected
         self.onSetHUDVisible = onSetHUDVisible
@@ -291,7 +304,7 @@ public final class TickerMCPHandler {
             } else {
                 response = routeRESTSync(request, cleanPath: cleanPath, principal: principal)
             }
-            return response
+            return trackWrite(response, for: principal.id)
                 .withExtraHeaders(corsHeaders)
                 .withExtraHeaders(protocolHeaders())
         }
@@ -318,7 +331,7 @@ public final class TickerMCPHandler {
             } else {
                 response = await routeRESTAsync(request, cleanPath: cleanPath, principal: principal)
             }
-            return response
+            return trackWrite(response, for: principal.id)
                 .withExtraHeaders(corsHeaders)
                 .withExtraHeaders(protocolHeaders())
         }
@@ -631,7 +644,7 @@ public final class TickerMCPHandler {
         if let rawHost = request.headers["host"] {
             guard Self.isAllowedHostHeader(rawHost) else {
                 return .early(.json(
-                    ["error": "Forbidden: Host header is not allowed."],
+                    ["error": "Forbidden: Host header is not allowed. Connect using the configured MiniBox host."],
                     statusCode: 403,
                     statusText: "Forbidden"
                 ))
@@ -645,7 +658,7 @@ public final class TickerMCPHandler {
             if !trimmedOrigin.isEmpty {
                 guard Self.isAllowedOrigin(trimmedOrigin) else {
                     return .early(.json(
-                        ["error": "Forbidden: browser Origin '\(trimmedOrigin)' is not allowed."],
+                        ["error": "Forbidden: browser Origin '\(trimmedOrigin)' is not allowed. Use a permitted local browser origin."],
                         statusCode: 403,
                         statusText: "Forbidden"
                     ))
@@ -666,6 +679,19 @@ public final class TickerMCPHandler {
 
         let cleanPath = Self.cleanPath(from: request.path)
 
+        if request.method == "POST", cleanPath.hasPrefix("/api/sessions/"), cleanPath.hasSuffix("/reset-key") {
+            guard request.fromRadar, !Self.hasRemoteIngress(request) else {
+                return .early(.json(["error": "Only Radar can reset a session. Ask Tiago to reset the session in the Radar."],
+                                    statusCode: 403, statusText: "Forbidden"))
+            }
+            let id = cleanPath.dropFirst("/api/sessions/".count).dropLast("/reset-key".count)
+            guard id.wholeMatch(of: /[A-Za-z0-9._-]{1,128}/) != nil else {
+                return .early(.json(["error": "Invalid local session ID."], statusCode: 400, statusText: "Bad Request"))
+            }
+            broker.resetSessionKey(principalID: "local:" + id)
+            return .early(.json(["ok": true]))
+        }
+
         // The only unauthenticated write is an in-memory challenge exchange through Tailscale Serve.
         if cleanPath == "/api/v1/pair/mac" {
             let headers = ["Cache-Control": "no-store"]
@@ -676,7 +702,7 @@ public final class TickerMCPHandler {
                   let host = Self.parseHostHeader(authority), Self.isTailscaleHostHeader(host),
                   request.body.count <= 256, let code = request.json?["code"] as? String,
                   let token = principalStore.redeem(code: code, host: host) else {
-                return .early(.json(["error": "Pairing unavailable"], statusCode: 403, statusText: "Forbidden", extraHeaders: headers))
+                return .early(.json(["error": "Pairing unavailable. Start pairing again in MiniBox and use the current code through Tailscale Serve."], statusCode: 403, statusText: "Forbidden", extraHeaders: headers))
             }
             return .early(.json(["token": token], extraHeaders: headers))
         }
@@ -766,8 +792,10 @@ public final class TickerMCPHandler {
             }
             localID += ":" + token
         }
-        if !sessionAuthorized(localID, request: request) {
-            return .early(.json(["error": "Provide X-MiniBox-Session-Key or session_key for this session."],
+        if !sessionAuthorized(localID, request: request) &&
+            !(requestsKey(request) && canRecoverKey(localID)) {
+            let reason = "This session requires its key. Send X-MiniBox-Session-Key or session_key. If lost, omit the key and call ticker_heartbeat with the same session_id and request_session_key=true when no waiter, claim or unreceipted hand-off remains, or ask Tiago to reset the session in the Radar."
+            return .early(.json(["error": reason],
                                 statusCode: 403, statusText: "Forbidden", extraHeaders: corsHeaders))
         }
         let localPrincipal = TickerAuthenticatedPrincipal(
@@ -788,12 +816,59 @@ public final class TickerMCPHandler {
         return TickerPrincipalStore.constantTimeEquals(digest, MiniBoxContextVault.sha256Hex(key))
     }
 
-    private func issueKey(for principal: TickerAuthenticatedPrincipal) -> String? {
+    private static let keyTools = ["ticker_post", "ticker_post_interactive", "ticker_ask", "ticker_heartbeat"]
+
+    private func requestsKey(_ request: TickerHTTPRequest) -> Bool {
+        let path = Self.cleanPath(from: request.path)
+        let body = request.json
+        let params = body?["params"] as? [String: Any]
+        let args = params?["arguments"] as? [String: Any]
+        // A wrong key is never a recovery request, and an authenticated caller never rotates by accident.
+        guard request.headers["x-minibox-session-key"] == nil, body?["session_key"] == nil,
+              args?["session_key"] == nil else { return false }
+        switch (request.method, path) {
+        case ("GET", "/api/inbox/wait"):
+            return Self.parseQueryParameters(from: request.path)["request_session_key"] == "1"
+        case ("POST", "/mcp"):
+            return body?["method"] as? String == "tools/call" &&
+                Self.keyTools.contains(params?["name"] as? String ?? "") && args?["request_session_key"] as? Bool == true
+        case ("POST", "/api/items"), ("POST", "/api/interactions"):
+            return body?["request_session_key"] as? Bool == true
+        default: return false
+        }
+    }
+
+    private func canRecoverKey(_ id: String) -> Bool {
+        guard !broker.hasSessionWaiter(id), pendingWrites[id] == nil,
+              let rows = try? TickerResponseInboxStore(board: store).entries(owner: id) else { return false }
+        return !rows.contains { $0.pending && ($0.deliveredAt != nil || broker.inboxClaims.contains($0.responseID)) }
+    }
+
+    private func issueKey(for principal: TickerAuthenticatedPrincipal, request: TickerHTTPRequest) -> String? {
+        guard principal.id.hasPrefix("local:"), requestsKey(request) else { return nil }
+        let recovering = principalStore.sessionDigest(principal.id) != nil
         guard let key = principalStore.issueSessionKey(principal.id) else { return nil }
-        // No waiter or stream opened under compatibility access can inherit the new identity.
+        if recovering {
+            config.recordMCPActivity(toolName: "session_recovery", summary: "Session key reissued for \(principal.id)")
+        }
         broker.closeSSEStreams(forPrincipalID: principal.id)
         broker.noteHeartbeat(principalID: principal.id)
         return key
+    }
+
+    // A poll can be between claiming an answer and the transport confirming or failing the write.
+    private func trackWrite(_ response: TickerHTTPResponse, for id: String) -> TickerHTTPResponse {
+        guard let delivered = response.onTransportDelivered, id.hasPrefix("local:"),
+              principalStore.sessionDigest(id) != nil else { return response }
+        pendingWrites[id, default: 0] += 1
+        let release: @MainActor @Sendable () -> Void = { [weak self] in
+            guard let self, let n = pendingWrites[id] else { return }
+            pendingWrites[id] = n > 1 ? n - 1 : nil
+        }
+        return response.withTransportDelivered({ release(); delivered() }, failed: {
+            release()
+            response.onTransportFailed?()
+        })
     }
 
     private func extractBearerToken(from authHeader: String?) -> String? {
@@ -924,7 +999,7 @@ public final class TickerMCPHandler {
                     return .json(["error": "POST required"], statusCode: 405, statusText: "Method Not Allowed")
                 }
                 guard let state = store.item(interactionID: id)?.interaction, principal.canAccessInteraction(state) else {
-                    return .json(["error": "Only the owner may reroute"], statusCode: 403, statusText: "Forbidden")
+                    return .json(["error": "Only the owner may reroute. Retry with the posting session_id and its key if enabled."], statusCode: 403, statusText: "Forbidden")
                 }
                 guard let rawID = request.json?["response_id"] as? String, let responseID = UUID(uuidString: rawID),
                       let target = request.json?["to_session_id"] as? String, state.response?.id == responseID,
@@ -1042,7 +1117,7 @@ public final class TickerMCPHandler {
         }
         guard let item = store.item(interactionID: id), item.streamID == nil,
               let recipient = item.interaction?.toSessionID, principal.id == "local:" + recipient else {
-            return failure("Only the addressed session can answer.", 403, "Forbidden")
+            return failure("Only the addressed session can answer. Use the recipient session_id and its key if enabled.", 403, "Forbidden")
         }
         guard let revision = args["question_revision"] as? String,
               UUID(uuidString: revision) == item.interaction?.questionRevision else {
@@ -1099,6 +1174,7 @@ public final class TickerMCPHandler {
 
     private func waitForInbox(_ args: [String: Any], principal: TickerAuthenticatedPrincipal,
                               request: TickerHTTPRequest, rpcID: Any? = nil) async -> TickerHTTPResponse {
+        let issuedKey = issueKey(for: principal, request: request)
         let waitMs = min(55_000, max(1, intValue(args["wait_ms"]) ?? 55_000))
         let inbox = TickerResponseInboxStore(board: store)
         let limit = Date().addingTimeInterval(Double(waitMs) / 1000)
@@ -1111,14 +1187,14 @@ public final class TickerMCPHandler {
             if let rpcID { return .json(jsonRPCResult(id: rpcID, result: mcpToolJSONResponse(payload))) }
             return .json(payload)
         }
-        guard isPrincipalStillActive(principal, request: request) else {
+        guard isPrincipalStillActive(principal, request: request, issuedKey: issuedKey) else {
             return .json(["error": "Unauthorized"], statusCode: 401, statusText: "Unauthorized")
         }
-        return inboxResponse([:], principal: principal, request: request, rpcID: rpcID, waiting: true)
+        return inboxResponse([:], principal: principal, request: request, rpcID: rpcID, waiting: true, issuedKey: issuedKey)
     }
 
     private func inboxResponse(_ args: [String: Any], principal: TickerAuthenticatedPrincipal,
-                               request: TickerHTTPRequest, rpcID: Any? = nil, waiting: Bool = false) -> TickerHTTPResponse {
+                               request: TickerHTTPRequest, rpcID: Any? = nil, waiting: Bool = false, issuedKey: String? = nil) -> TickerHTTPResponse {
         func failure(_ message: String, code: Int) -> TickerHTTPResponse {
             if let rpcID { return .json(jsonRPCResult(id: rpcID, result: mcpFailure(message))) }
             return .json(["error": message, "next": NSNull(), "guidance": message],
@@ -1152,6 +1228,7 @@ public final class TickerMCPHandler {
         }
         var result: [String: Any] = ["responses": rows, "count": page.count, "has_more": matches.count > limit,
                                      "next": NSNull(), "guidance": "No pending replies on this page."]
+        result["session_key"] = issuedKey
         if principal.id.hasPrefix("local") { result["session_key_required"] = principalStore.sessionDigest(principal.id) != nil }
         result["next_cursor"] = page.last?.responseID.uuidString
         if let first = rows.first(where: { $0["terminal_phase"] == nil }) {
@@ -1253,7 +1330,7 @@ public final class TickerMCPHandler {
         if (cleanPath == "/api/v1/protocol-health" && request.method == "GET")
             || (cleanPath == "/api/v1/verify-2way" && request.method == "POST") {
             guard !Self.hasRemoteIngress(request) else {
-                return .json(["error": "Local diagnostics only."], statusCode: 403, statusText: "Forbidden")
+                return .json(["error": "Local diagnostics only. Connect from this Mac using loopback."], statusCode: 403, statusText: "Forbidden")
             }
             let authenticated = !principal.isLegacyToken || principal.id == "legacy"
             if request.method == "POST" && !authenticated {
@@ -1375,7 +1452,7 @@ public final class TickerMCPHandler {
                 if let existing = store.items.first(where: { $0.id == uuid }),
                    !canRemove(existing, principal: principal, includePinned: include) {
                     return .json(
-                        ["error": "Forbidden: item is pinned or belongs to another principal."],
+                        ["error": "Forbidden: item is pinned or belongs to another principal. Retry as its owner with include_pinned=true."],
                         statusCode: 403,
                         statusText: "Forbidden"
                     )
@@ -1697,7 +1774,7 @@ public final class TickerMCPHandler {
                 return AsyncNativeToolOutcome(result: resp)
 
             case .success(let created):
-                let issuedKey = issueKey(for: principal)
+                let issuedKey = issueKey(for: principal, request: request)
                 let waitMs = Self.clampedWaitMs(intValue(arguments["wait_ms"]) ?? 15_000)
                 let outcome = await broker.waitForResponse(
                     interactionID: created.interactionID,
@@ -1811,7 +1888,7 @@ public final class TickerMCPHandler {
                     "active_count": store.activeItems.count,
                     "hud_visible": config.isHUDVisible
                 ]
-                payload["session_key"] = issueKey(for: principal)
+                payload["session_key"] = issueKey(for: principal, request: request)
                 if posted.rewrittenRemoteLocalhostURLs > 0 {
                     payload["rewritten_remote_localhost_urls"] = posted.rewrittenRemoteLocalhostURLs
                 }
@@ -1848,7 +1925,7 @@ public final class TickerMCPHandler {
                 config.recordMCPActivity(toolName: name, summary: err.summary, isError: true)
                 return mcpToolJSONResponse(postError(err, arguments, principal), isError: true)
             case .success(let created):
-                response = mcpToolJSONResponse(createdPayload(created, arguments, principal: principal))
+                response = mcpToolJSONResponse(createdPayload(created, arguments, principal: principal, request: request))
                 let verb = created.idempotentReplay ? "Replayed" : "Posted interactive"
                 activitySummary = "\(verb) \(created.interactionID): \(truncatedSummary(created.headline))"
             }
@@ -1871,7 +1948,7 @@ public final class TickerMCPHandler {
             }
             if outcome.forbidden {
                 var payload = waitPayload(outcome)
-                payload["error"] = "Forbidden: interaction '\(interactionID)' belongs to another principal."
+                payload["error"] = "Forbidden: interaction '\(interactionID)' belongs to another principal. Retry with the posting session_id and its key if enabled."
                 config.recordMCPActivity(toolName: name, summary: "Forbidden cancel", isError: true)
                 return mcpToolJSONResponse(payload, isError: true)
             }
@@ -1964,7 +2041,7 @@ public final class TickerMCPHandler {
             if let sessionID {
                 payload["session_id"] = sessionID
             }
-            payload["session_key"] = issueKey(for: principal)
+            payload["session_key"] = issueKey(for: principal, request: request)
             payload.merge(postAdvisories([:], principal: principal)) { _, new in new }
             response = mcpToolJSONResponse(payload)
             activitySummary = "Heartbeat (\(principal.displayName), \(pendingCount) pending)"
@@ -2023,7 +2100,7 @@ public final class TickerMCPHandler {
                 if let existing = store.items.first(where: { $0.id == uuid }),
                    !canRemove(existing, principal: principal, includePinned: include) {
                     response = mcpToolResponse(
-                        text: "Forbidden: item is pinned or belongs to another principal.",
+                        text: "Forbidden: item belongs to another principal. Retry with the posting session_id and its key if enabled.",
                         isError: true
                     )
                     config.recordMCPActivity(toolName: name, summary: "Forbidden dismiss", isError: true)
@@ -2045,7 +2122,7 @@ public final class TickerMCPHandler {
                 let matching = store.items.filter { $0.dedupeKey == key }
                 if matching.contains(where: { !canRemove($0, principal: principal, includePinned: include) }) {
                     response = mcpToolResponse(
-                        text: "Forbidden: item with dedupe_key '\(key)' belongs to an interaction owned by another principal.",
+                        text: "Forbidden: item with dedupe_key '\(key)' belongs to an interaction owned by another principal. Reuse the original session or choose a different dedupe_key.",
                         isError: true
                     )
                     config.recordMCPActivity(toolName: name, summary: "Forbidden dismiss", isError: true)
@@ -2370,10 +2447,10 @@ public final class TickerMCPHandler {
         payload["next"] = next
     }
 
-    private func createdPayload(_ created: CreatedInteractionResult, _ arguments: [String: Any], principal: TickerAuthenticatedPrincipal) -> [String: Any] {
+    private func createdPayload(_ created: CreatedInteractionResult, _ arguments: [String: Any], principal: TickerAuthenticatedPrincipal, request: TickerHTTPRequest) -> [String: Any] {
         let item = store.item(interactionID: created.interactionID)
         let advisories = postAdvisories(arguments, principal: principal, item: item, replay: created.idempotentReplay)
-        let key = issueKey(for: principal)
+        let key = issueKey(for: principal, request: request)
         var result = guided(created.toDictionary().merging(advisories) { _, new in new }, item: item)
         result["session_key"] = key
         addListener(to: &result, principal: principal)
@@ -2540,6 +2617,21 @@ public final class TickerMCPHandler {
         let rewrittenRemoteLocalhostURLs: Int
     }
 
+    private func originConflict(_ origin: TickerReplyOrigin?, principalID: String) -> CardCreationError? {
+        guard let origin, origin.app == "t3code", let owner = principalStore.originOwner(origin),
+              owner != principalID else { return nil }
+        // A rename may take over a finished local thread. Never transfer pending work to a new identity.
+        if owner.hasPrefix("local:"), principalID.hasPrefix("local:"),
+           !broker.hasSessionWaiter(owner), pendingWrites[owner] == nil,
+           !store.items.contains(where: { item in
+               guard let state = item.interaction, state.effectiveStatus.isOpen else { return false }
+               return state.ownerPrincipalID == owner || state.toSessionID.map { "local:" + $0 } == owner
+           }), let rows = try? TickerResponseInboxStore(board: store).entries(owner: owner),
+           !rows.contains(where: { $0.pending }) { return nil }
+        return CardCreationError(message: "This T3 thread is bound to another session. Reuse its session_id, finish pending work and stop its listener before renaming, or ask Tiago to reset the session in the Radar.",
+                                 summary: "Origin conflict", httpStatusCode: 403, httpStatusText: "Forbidden")
+    }
+
     private func executeTickerPost(
         mcpTool: String? = nil,
         arguments: [String: Any],
@@ -2548,10 +2640,7 @@ public final class TickerMCPHandler {
         remoteTailscalePeerIP: String? = nil
     ) -> Result<PostedItemResult, CardCreationError> {
         let origin = TickerReplyOrigin(arguments["origin"])
-        if let origin, origin.app == "t3code", let owner = principalStore.originOwner(origin), owner != principal.id {
-            return .failure(CardCreationError(message: "This T3 origin belongs to another session.",
-                                              summary: "Origin conflict", httpStatusCode: 403, httpStatusText: "Forbidden"))
-        }
+        if let error = originConflict(origin, principalID: principal.id) { return .failure(error) }
         if arguments["origin"] != nil && origin == nil {
             return .failure(CardCreationError(message: "Invalid origin. Provide T3 environment_id and thread_id, or a plain HTTPS link.",
                                               summary: "Invalid origin", httpStatusCode: 400, httpStatusText: "Bad Request"))
@@ -2766,7 +2855,7 @@ public final class TickerMCPHandler {
                let existingInteraction = existingItem.interaction {
                 if !Self.canPrincipal(principal, accessInteraction: existingInteraction) {
                     return .failure(CardCreationError(
-                        message: "Forbidden: dedupe_key '\(dedupeKey)' belongs to an interaction owned by another principal.",
+                        message: "Forbidden: dedupe_key '\(dedupeKey)' belongs to an interaction owned by another principal. Reuse the original session or choose a different dedupe_key.",
                         summary: "Forbidden dedupe_key upsert",
                         httpStatusCode: 403,
                         httpStatusText: "Forbidden"
@@ -2812,7 +2901,7 @@ public final class TickerMCPHandler {
                let existingInteraction = existingItem.interaction {
                 guard Self.canPrincipal(principal, accessInteraction: existingInteraction) else {
                     return .failure(CardCreationError(
-                        message: "Forbidden: dedupe_key '\(dedupeKey)' belongs to an interaction owned by another principal.",
+                        message: "Forbidden: dedupe_key '\(dedupeKey)' belongs to an interaction owned by another principal. Reuse the original session or choose a different dedupe_key.",
                         summary: "Forbidden dedupe_key upsert",
                         httpStatusCode: 403,
                         httpStatusText: "Forbidden"
@@ -2856,7 +2945,7 @@ public final class TickerMCPHandler {
             ))
         }
 
-        if let origin, origin.app == "t3code" { _ = principalStore.originOwner(origin, bindIfNew: principal.id) }
+        if let origin, origin.app == "t3code" { _ = principalStore.originOwner(origin, bindTo: principal.id) }
         onIncomingItem?(outcome.item)
         return .success(PostedItemResult(
             item: outcome.item,
@@ -2878,11 +2967,11 @@ public final class TickerMCPHandler {
         let recipient = Self.nonEmptyString(arguments["to_session_id"])
         let target = TickerReplyOrigin(arguments["to_origin"])
         if arguments["to_origin"] != nil {
-            guard let recipient, let target, target.app == "t3code",
-                  principalStore.originOwner(target).map({ $0 == "local:" + recipient }) ?? true else {
+            guard let recipient, let target, target.app == "t3code" else {
                 return .failure(CardCreationError(message: "Supply the recipient's T3 origin with to_session_id.",
                                                   summary: "Invalid to_origin", httpStatusCode: 400, httpStatusText: "Bad Request"))
             }
+            if let error = originConflict(target, principalID: "local:" + recipient) { return .failure(error) }
         }
         if arguments["to_session_id"] != nil {
             guard let recipient, recipient.wholeMatch(of: /[A-Za-z0-9._-]{1,128}/) != nil,
@@ -2892,10 +2981,7 @@ public final class TickerMCPHandler {
             }
         }
         let origin = TickerReplyOrigin(arguments["origin"])
-        if let origin, origin.app == "t3code", let owner = principalStore.originOwner(origin), owner != principal.id {
-            return .failure(CardCreationError(message: "This T3 origin belongs to another session.",
-                                              summary: "Origin conflict", httpStatusCode: 403, httpStatusText: "Forbidden"))
-        }
+        if let error = originConflict(origin, principalID: principal.id) { return .failure(error) }
         if arguments["origin"] != nil && origin == nil {
             return .failure(CardCreationError(message: "Invalid origin. Provide T3 environment_id and thread_id, or a plain HTTPS link.",
                                               summary: "Invalid origin", httpStatusCode: 400, httpStatusText: "Bad Request"))
@@ -3153,7 +3239,7 @@ public final class TickerMCPHandler {
            let existingInteraction = existingItem.interaction {
             if !Self.canPrincipal(principal, accessInteraction: existingInteraction) {
                 return .failure(CardCreationError(
-                    message: "Forbidden: dedupe_key '\(dedupeKey)' belongs to an interaction owned by another principal.",
+                    message: "Forbidden: dedupe_key '\(dedupeKey)' belongs to an interaction owned by another principal. Reuse the original session or choose a different dedupe_key.",
                     summary: "Forbidden dedupe_key upsert",
                     httpStatusCode: 403,
                     httpStatusText: "Forbidden"
@@ -3223,7 +3309,7 @@ public final class TickerMCPHandler {
         }
 
         if recipient != nil { broker.routeQuestion(outcome.item, store: store) }
-        if let origin, origin.app == "t3code" { _ = principalStore.originOwner(origin, bindIfNew: principal.id) }
+        if let origin, origin.app == "t3code" { _ = principalStore.originOwner(origin, bindTo: principal.id) }
         onIncomingItem?(outcome.item)
 
         let storedInteraction = outcome.item.interaction ?? interaction
@@ -3311,7 +3397,7 @@ public final class TickerMCPHandler {
                 "item": posted.item.toDictionary(),
                 "active_count": store.activeItems.count
             ]
-            payload["session_key"] = issueKey(for: principal)
+            payload["session_key"] = issueKey(for: principal, request: request)
             if posted.rewrittenRemoteLocalhostURLs > 0 {
                 payload["rewritten_remote_localhost_urls"] = posted.rewrittenRemoteLocalhostURLs
             }
@@ -3364,7 +3450,7 @@ public final class TickerMCPHandler {
             )
             let statusCode = created.idempotentReplay ? 200 : 201
             let statusText = created.idempotentReplay ? "OK" : "Created"
-            return .json(createdPayload(created, json, principal: principal), statusCode: statusCode, statusText: statusText)
+            return .json(createdPayload(created, json, principal: principal, request: request), statusCode: statusCode, statusText: statusText)
         }
     }
 
@@ -3389,7 +3475,7 @@ public final class TickerMCPHandler {
         if !Self.canPrincipal(principal, accessInteraction: interaction) {
             return ProtocolResult.json(
                 [
-                    "error": "Forbidden: interaction '\(interactionID)' belongs to another principal.",
+                    "error": "Forbidden: interaction '\(interactionID)' belongs to another principal. Retry with the posting session_id and its key if enabled.",
                     "interaction_id": interactionID,
                     "forbidden": true
                 ],
@@ -3501,7 +3587,7 @@ public final class TickerMCPHandler {
             return .json(["error": outcome.errorMessage ?? "Not found", "not_found": true], statusCode: 404, statusText: "Not Found")
         }
         if outcome.forbidden {
-            return .json(["error": outcome.errorMessage ?? "Forbidden", "forbidden": true], statusCode: 403, statusText: "Forbidden")
+            return .json(["error": (outcome.errorMessage ?? "Forbidden") + " Reply as the original posting session.", "forbidden": true], statusCode: 403, statusText: "Forbidden")
         }
         if outcome.conflict {
             return .json(["error": outcome.errorMessage ?? "Conflict", "conflict": true, "status": outcome.status.rawValue], statusCode: 409, statusText: "Conflict")
@@ -3678,7 +3764,7 @@ public final class TickerMCPHandler {
            let interaction = existing.interaction,
            !Self.canPrincipal(principal, accessInteraction: interaction) {
             return .json(
-                ["error": "Forbidden: item is pinned or belongs to another principal."],
+                ["error": "Forbidden: item belongs to another principal. Retry with the posting session_id and its key if enabled."],
                 statusCode: 403,
                 statusText: "Forbidden"
             )
@@ -3702,7 +3788,7 @@ public final class TickerMCPHandler {
         let expectedResponseID = Self.nonEmptyString(json["response_id"])
 
         if let owner = existing?.authenticatedPrincipalID, owner != principal.id {
-            return .json(["error": "Item belongs to another principal."], statusCode: 403, statusText: "Forbidden")
+            return .json(["error": "Item belongs to another principal. Retry with the posting session_id and its key if enabled."], statusCode: 403, statusText: "Forbidden")
         }
         if let phase = parsedReceiptPhase, let responseID = expectedResponseID.flatMap(UUID.init(uuidString:)),
            existing == nil || (existing?.interaction?.response?.id != responseID
@@ -3872,7 +3958,7 @@ public final class TickerMCPHandler {
         }
         if outcome.forbidden {
             var payload = waitPayload(outcome)
-            payload["error"] = "Forbidden: interaction '\(outcome.interactionID)' belongs to another principal."
+            payload["error"] = "Forbidden: interaction '\(outcome.interactionID)' belongs to another principal. Retry with the posting session_id and its key if enabled."
             return .json(payload, statusCode: 403, statusText: "Forbidden")
         }
         return .json(waitPayload(outcome), statusCode: 200, statusText: "OK")
@@ -3885,7 +3971,7 @@ public final class TickerMCPHandler {
             return mcpToolJSONResponse(payload, isError: true)
         }
         if outcome.forbidden {
-            payload["error"] = "Forbidden: interaction '\(outcome.interactionID)' belongs to another principal."
+            payload["error"] = "Forbidden: interaction '\(outcome.interactionID)' belongs to another principal. Retry with the posting session_id and its key if enabled."
             return mcpToolJSONResponse(payload, isError: true)
         }
         return mcpToolJSONResponse(payload, isError: false)
@@ -4255,7 +4341,11 @@ public final class TickerMCPHandler {
                        "description": "Optional local session. Reuse on every call, including polls and receipts."]
         properties["session_id"] = session
         properties["agent_id"] = session
-        properties["session_key"] = ["type": "string", "description": "Local session key issued once by the first post, ask or heartbeat."]
+        properties["session_key"] = ["type": "string", "description": "Supply only for a local session that opted into keys."]
+        if let name = definition["name"] as? String, keyTools.contains(name) {
+            properties["request_session_key"] = ["type": "boolean", "default": false,
+                "description": "Opt into a one-time key or recover a lost key while idle. Omit if you cannot persist keys."] as [String: Any]
+        }
         if let name = definition["name"] as? String, ["ticker_post_interactive", "ticker_ask"].contains(name) {
             properties["to_session_id"] = ["type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$",
                 "description": "Address another local agent session instead of asking the human."]

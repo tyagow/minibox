@@ -112,7 +112,7 @@ struct Veto2WayDeliveryE2ETests {
     }
 
     private func listenerRound(_ f: Fixture) async throws -> (Double, Double) {
-        let card = try await f.post(["text": "Review \(UUID().uuidString)?"])
+        let card = try await f.post(["text": "Review \(UUID().uuidString)?", "request_session_key": true])
         let id = try #require(card["interaction_id"] as? String)
         #expect((card["next"] as? JSON)?["listen"] as? String == FileManager.default.homeDirectoryForCurrentUser.path + "/.minibox/bin/minibox-listen --session-id asker")
         let url = try #require(URL(string: f.base + "/api/inbox/wait?session_id=asker&wait_ms=55000"))
@@ -164,12 +164,14 @@ struct Veto2WayDeliveryE2ETests {
         let f = try Fixture()
         defer { f.cleanup() }
         try await f.start()
-        let card = try await f.post(["wait_ms": 1], tool: "ticker_ask")
+        let card = try await f.post(["wait_ms": 1, "request_session_key": true], tool: "ticker_ask")
         #expect((card["next"] as? JSON)?["listen"] as? String == FileManager.default.homeDirectoryForCurrentUser.path + "/.minibox/bin/minibox-listen --session-id asker")
         let id = try #require(card["interaction_id"] as? String)
         let answer = try f.commit(id)
         let pending = await f.handler.handleAsync(.init(method: "GET", path: "/api/inbox/wait?session_id=asker&wait_ms=1", headers: ["X-MiniBox-Session-Key": f.keys["asker"] ?? ""]))
         #expect(pending.onTransportDelivered != nil)
+        let registration = "/api/inbox/wait?session_id=asker&request_session_key=1&wait_ms=1"
+        _ = try await f.http(registration, status: 403, authenticated: false)
         pending.onTransportFailed?()
         #expect(f.board.item(interactionID: id)?.interaction?.deliveredToAgentAt == nil)
         let retry = try await f.mcp("ticker_wait", ["agent_id": "asker", "wait_ms": 100])
@@ -242,7 +244,7 @@ struct Veto2WayDeliveryE2ETests {
         defer { f.cleanup() }
         try await f.start()
         let origin = ["app": "t3code", "environment_id": "test", "thread_id": "mock"]
-        let card = try await f.post(["origin": origin])
+        let card = try await f.post(["origin": origin, "request_session_key": true])
         let id = try #require(card["interaction_id"] as? String)
         // Pause after the actual HTTP hand-off. Kill only this fixture's consumer before it can acknowledge.
         let consumer = Process(), headers = Pipe()
@@ -336,12 +338,95 @@ struct Veto2WayDeliveryE2ETests {
         #expect(restarted.item(interactionID: id)?.interaction?.agentReceipt == nil)
     }
 
+    @Test func compatibilityAcrossTurnsWithoutKeys() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        try await f.start()
+        for index in 1...3 {
+            let card = try await f.post(["text": "Turn \(index)?"])
+            #expect(card["session_key"] == nil)
+            f.keys.removeAll()
+            let id = try #require(card["interaction_id"] as? String)
+            let item = try #require(card["item_id"] as? String)
+            let response = try f.commit(id).id.uuidString
+            let inbox = try await f.mcp("ticker_inbox", ["agent_id": "asker"])
+            #expect((inbox["responses"] as? [JSON])?.first?["response_id"] as? String == response)
+            _ = try await f.mcp("ticker_update", ["session_id": "asker", "id": item,
+                "response_id": response, "agent_receipt_phase": "received"])
+            if index == 3 {
+                _ = try await f.mcp("ticker_reply", ["agent_id": "asker", "interaction_id": id,
+                    "response_id": response, "mode": "inform", "message": "Finished checking"])
+            }
+        }
+    }
+
+    @Test func recoverKeyOnlyWhenIdle() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        try await f.start()
+        let path = "/api/inbox/wait?session_id=asker&request_session_key=1&wait_ms=1"
+        let registration = try await f.http(path)
+        let first = try #require(registration["session_key"] as? String)
+        let beat: JSON = ["session_id": "asker", "request_session_key": true]
+        let recovered = try await f.mcp("ticker_heartbeat", beat)
+        let key = try #require(recovered["session_key"] as? String)
+        #expect(key != first)
+        #expect(f.config.recentMCPActivity.contains { $0.summary.contains("local:asker") && $0.summary.contains("reissued") })
+        f.keys["asker"] = first
+        _ = try await f.mcp("ticker_heartbeat", beat, status: 403)
+        f.keys["asker"] = key
+        let card = try await f.post()
+        let id = try #require(card["interaction_id"] as? String)
+        let waiting = Task { @MainActor in try await f.http("/api/inbox/wait?session_id=asker&wait_ms=5000")["count"] as? Int }
+        defer { waiting.cancel() }
+        try await f.until { f.broker.activeWaiterCount == 1 }
+        f.keys.removeAll()
+        let blocked = try await f.mcp("ticker_heartbeat", beat, status: 403)
+        #expect((blocked["error"] as? String)?.contains("Radar") == true)
+        _ = try f.commit(id)
+        #expect(try await waiting.value == 1)
+        try await f.until { f.board.items.first?.interaction?.deliveredToAgentAt != nil }
+        _ = try await f.http(path, status: 403)
+        _ = try await f.http("/api/inbox?session_id=asker", status: 403)
+        _ = try await f.http("/api/sessions/asker/reset-key", "POST", ["human_confirmed": true], status: 403)
+        _ = try await f.mcp("ticker_heartbeat", beat, status: 403)
+        #expect(f.handler.handle(.radarResetKey(sessionID: "asker")).statusCode == 200)
+        let inbox = try await f.mcp("ticker_inbox", ["session_id": "asker"])
+        #expect((inbox["responses"] as? [JSON])?.first?["interaction_id"] as? String == id)
+        let optedIn = try await f.mcp("ticker_heartbeat", beat)
+        #expect(optedIn["session_key"] != nil)
+    }
+
+    @Test func originCanRebindAfterRestartAndRename() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        try await f.start()
+        let origin = ["app": "t3code", "environment_id": "fixture", "thread_id": "rebind"]
+        let card = try await f.post(["origin": origin])
+        let id = try #require(card["interaction_id"] as? String)
+        let restarted = TickerStore(storageURL: f.board.storageURL)
+        let broker = TickerResponseBroker()
+        let handler = TickerMCPHandler(store: restarted, config: f.config, broker: broker,
+            principalStore: .init(defaults: f.defaults, secretStore: TickerInMemoryPrincipalSecretStore(), responseBroker: broker))
+        func post(_ name: String) throws -> TickerHTTPResponse {
+            let args: JSON = ["text": "Reconnected", "full_content": radarPostContext, "session_id": name, "origin": origin]
+            return handler.handle(.init(method: "POST", path: "/api/items", body: try JSONSerialization.data(withJSONObject: args)))
+        }
+        let blocked = try post("renamed")
+        #expect(blocked.statusCode == 403 && String(decoding: blocked.body, as: UTF8.self).contains("Radar"))
+        _ = broker.cancelInteraction(interactionID: id, principalID: "local:asker", store: restarted)
+        #expect(try post("renamed").statusCode == 201)
+        broker.resetSessionKey(principalID: "local:renamed")
+        #expect(try post("after-reset").statusCode == 201)
+    }
+
     @Test func gate3SpoofRefused() async throws {
         let f = try Fixture()
         defer { f.cleanup() }
         try await f.start()
+        f.board.wake = TickerReplyWake(defaults: f.defaults) { _, _ in Data() }
         let origin = ["app": "t3code", "environment_id": "sample", "thread_id": "owner"]
-        let card = try await f.post(["origin": origin])
+        let card = try await f.post(["origin": origin, "request_session_key": true])
         let id = try #require(card["interaction_id"] as? String)
         let item = try #require(card["item_id"] as? String)
         let answer = try f.commit(id)
@@ -351,7 +436,7 @@ struct Veto2WayDeliveryE2ETests {
         _ = try await f.http("/api/inbox/wait?session_id=asker&wait_ms=1", status: 403, authenticated: false)
         _ = try await f.http("/api/items/\(item)", "PATCH", ["session_id": "asker", "response_id": answer.id.uuidString,
             "agent_receipt_phase": "received"], status: 403, authenticated: false)
-        let beat = try await f.mcp("ticker_heartbeat", ["session_id": "reviewer"])
+        let beat = try await f.mcp("ticker_heartbeat", ["session_id": "reviewer", "request_session_key": true])
         let key = try #require(beat["session_key"] as? String)
         let question = try await f.post(["to_session_id": "reviewer"])
         f.keys["reviewer"] = nil
