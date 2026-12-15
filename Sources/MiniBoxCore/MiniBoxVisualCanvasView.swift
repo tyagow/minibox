@@ -337,7 +337,7 @@ public struct MiniBoxVisualCanvasView: View {
 
     // MARK: Theater stage
 
-    static func theaterSplit(width: CGFloat, padding: CGFloat, gap: CGFloat, text: CGFloat) -> (canvas: CGFloat, rail: CGFloat)? {
+    nonisolated static func theaterSplit(width: CGFloat, padding: CGFloat, gap: CGFloat, text: CGFloat) -> (canvas: CGFloat, rail: CGFloat)? {
         let inner = width - padding * 2 - gap
         guard inner.isFinite, inner > 0 else { return nil }
         let rail = (inner * 0.35).rounded(.down)
@@ -1684,8 +1684,10 @@ struct EvidenceClaimsBlock: View {
             HStack(alignment: .firstTextBaseline, spacing: metrics.space(10)) {
                 switch role {
                 case .bullet:
+                    // Read on the main actor first: Swift 6.1 treats the alignment closure as Sendable.
+                    let lift = 3 * metrics.text
                     Circle().fill(P.muted.color).frame(width: 5 * metrics.text, height: 5 * metrics.text)
-                        .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 3 * metrics.text }
+                        .alignmentGuide(.firstTextBaseline) { $0[.bottom] + lift }
                 case .quote:
                     Rectangle().fill(P.muted.color.opacity(0.7)).frame(width: 2)
                 default:
