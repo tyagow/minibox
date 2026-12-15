@@ -13,7 +13,7 @@ extension TickerItem {
 
 struct TickerConversationEvent: Identifiable, Sendable {
     enum Kind: String, Sendable {
-        case post, agent, human, question, answer, delivered, received, completed, failed, wake
+        case post, agent, human, question, answer, delivered, received, completed, failed, wake, removed
         var isPrivate: Bool { self == .question || self == .answer }
         var isReceipt: Bool { ![.post, .agent, .human, .question, .answer].contains(self) }
     }
@@ -251,6 +251,36 @@ final class TickerConversationStore {
             try db.transaction { for entry in entries { try index(entry, in: db, importMissing: false) } }
             changed()
         } catch { failed() }
+    }
+
+    /// Who took cards off the board, and why, kept with each card's history. The in-memory activity
+    /// list is gone after a relaunch; this row stays, so a card that left the board can be explained.
+    func recordRemoval(_ items: [TickerItem], reason: String, principal: String, at date: Date = Date()) {
+        guard let db, !items.isEmpty else { return }
+        let text = Self.removalText(reason: reason, principal: principal)
+        do {
+            try db.transaction {
+                for item in items {
+                    try put(db, "removed:" + UUID().uuidString, item.id.uuidString, item.conversationAgent, .removed,
+                            "Radar", text, date, reason + " · " + principal)
+                }
+            }
+            changed()
+        } catch { failed() }
+    }
+
+    static func removalText(reason: String, principal: String) -> String {
+        let who = principal == "human" ? "você" : principal == "system" ? "o Veto" : principal
+        switch reason {
+        case "archive": return "Arquivado por \(who)"
+        case "archive_all": return "Arquivado por \(who) em \"Arquivar tudo que não espera resposta\""
+        case "archive_group": return "Arquivado por \(who) junto com o grupo"
+        case "capacity_archive": return "Arquivado pelo Veto: o quadro passou de \(TickerStore.maxStoredItems) cards"
+        case "expired": return "Removido pelo Veto: o prazo do card acabou"
+        case "clear_read": return "Removido por \(who) em \"Limpar lidas\""
+        case "dismiss": return "Removido por \(who)"
+        default: return "Removido por \(who) (\(reason))"
+        }
     }
 
     @discardableResult
