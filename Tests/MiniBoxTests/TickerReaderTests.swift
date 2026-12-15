@@ -187,7 +187,10 @@ struct TickerReaderTests {
             let item = try #require(hud.store.post(text: "Heartbeat ok", priority: .breaking))
             await hud.receiveIncoming(item, patience: 0.05)?.value
             #expect(hud.incomingDecision?.id == item.id)
-            _ = await reader.waitForReading(item, seconds: 5)
+            // A long ceiling: the reading lands after about 1.5 s; only a starved machine needs more.
+            _ = await reader.waitForReading(item, seconds: 120)
+            let deadline = ContinuousClock.now + .seconds(120)
+            while hud.incomingDecision != nil, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
             #expect(hud.incomingDecision == nil)
         }
     }

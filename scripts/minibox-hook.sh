@@ -39,6 +39,9 @@ listener=${MINIBOX_LISTEN:-$here/minibox-listen}
 [[ -x $listener ]] || listener=$here/minibox-listen.sh
 run_dir=${MINIBOX_RUN_DIR:-${HOME:-}/.minibox/run}
 context_cap=10000
+# Seconds one HTTP call may take. Tests on a loaded machine raise it; a stalled server never holds a host turn longer.
+http_max_s=${MINIBOX_HOOK_HTTP_MAX_S:-3}
+[[ $http_max_s =~ ^[0-9]+$ ]] || http_max_s=3
 # Claude Code enforces the hook timeout on asyncRewake hooks; the installer sets 86400 s.
 rewake_max_s=86100
 
@@ -72,10 +75,10 @@ listener_alive() {
 
 fetch() {
     if [[ -n $key ]]; then
-        printf 'X-MiniBox-Session-Key: %s\n' "$key" | curl -q -fsS --connect-timeout 1 --max-time 3 -H @- \
+        printf 'X-MiniBox-Session-Key: %s\n' "$key" | curl -q -fsS --connect-timeout 1 --max-time "$http_max_s" -H @- \
             --get "$url$1" --data-urlencode "session_id=$session" 2>/dev/null
     else
-        curl -q -fsS --connect-timeout 1 --max-time 3 --get "$url$1" \
+        curl -q -fsS --connect-timeout 1 --max-time "$http_max_s" --get "$url$1" \
             --data-urlencode "session_id=$session" </dev/null 2>/dev/null
     fi
 }

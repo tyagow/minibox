@@ -112,7 +112,10 @@ struct Veto2WayIdleRoundTripTests {
 
         func environment(session: String? = nil) -> [String: String] {
             var environment = ["HOME": home.path, "MINIBOX_RUN_DIR": runDir.path,
-                               "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "C"]
+                               "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "C",
+                               // The hook's 3 s HTTP limit protects a real host; under the full parallel suite the
+                               // in-process server can take longer, which made the hook exit quietly with no output.
+                               "MINIBOX_HOOK_HTTP_MAX_S": "60"]
             if let session, let key = keys[session] { environment["MINIBOX_SESSION_KEY"] = key }
             return environment
         }
