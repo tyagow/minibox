@@ -22,10 +22,14 @@ struct TheaterDirectorType: Equatable {
 
     static func make(width: CGFloat) -> Self {
         let w = width.isFinite ? max(0, width) : 0
-        let answer = min(60, max(30, (w / 31).rounded()))
-        let body = min(24, max(17, (w / 72).rounded()))
-        return .init(answer: answer, body: body, prompt: min(28, max(19, (w / 58).rounded())))
+        // W16Z: one large line at most, and it stays readable, not a poster: the answer tops out at 30 pt.
+        let answer = min(30, max(22, (w / 40).rounded()))
+        let body = min(19, max(15, (w / 80).rounded()))
+        return .init(answer: answer, body: body, prompt: min(20, max(16, (w / 70).rounded())))
     }
+
+    /// The question beside the brief on a short stage (W16Z): half the width, so a calmer answer.
+    static let half = TheaterDirectorType(answer: 22, body: 15, prompt: 16)
 
     /// The rail sits left of the stage from this width on; narrower windows get a stepper on top.
     static let railFrom: CGFloat = 1_100
@@ -56,6 +60,10 @@ struct TickerTheaterDirectorView: View {
     /// suggestion never competes with the card's own answers.
     var suggestsQuestion = true
     var onUndo: () -> Void = {}
+    /// W16Z: who sent it, its title and the 60-word brief. The stage card starts with it, before the questions.
+    var lead: AnyView?
+    /// W16Z: the brief under `lead`. Beside the question on a short, wide stage.
+    var brief: AnyView?
     @State private var visited: Set<Int> = [0]
     @State private var dismissedFirstQuestion = false
     @FocusState private var focused: Bool
@@ -90,11 +98,15 @@ struct TickerTheaterDirectorView: View {
                     }
                 } else {
                     VStack(alignment: .leading, spacing: metrics.space(16)) {
-                        DirectorStepper(script: live, index: index, visited: visited,
-                                        compact: TheaterStageFit.compactStepper(height: proxy.size.height, metrics: metrics),
-                                        select: go)
-                            .opacity(railVeil)
-                            .theaterLayer(TheaterLayer.column)
+                        // A very short stage gives the stepper's row to the brief and the answer: the question card
+                        // still says "pergunta 1 de 5" and moves with Anterior and Próxima.
+                        if !TheaterStageFit.hidesStepper(height: proxy.size.height, metrics: metrics) {
+                            DirectorStepper(script: live, index: index, visited: visited,
+                                            compact: TheaterStageFit.compactStepper(height: proxy.size.height, metrics: metrics),
+                                            select: go)
+                                .opacity(railVeil)
+                                .theaterLayer(TheaterLayer.column)
+                        }
                         HStack(alignment: .top, spacing: metrics.space(16)) {
                             stage(type: type)
                             if let conversation {
@@ -200,13 +212,12 @@ struct TickerTheaterDirectorView: View {
         GeometryReader { viewport in
             let folded = TheaterStageFit.folds(question: questionHeight, footer: hasFooter ? footerHeight : 0,
                                                viewport: viewport.size.height, metrics: metrics)
+            let arrangement = lead == nil ? TheaterStageArrangement.stacked
+                : TheaterStageArrangement.choose(width: viewport.size.width, height: viewport.size.height, text: metrics.text)
             VStack(spacing: 0) {
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: metrics.space(20)) {
-                        DirectorQuestionView(script: live, question: current, number: liveIndex + 1, depth: depth, type: type,
-                                             onPrevious: index > 0 ? { go(index - 1) } : nil,
-                                             onNext: index + 1 < script.questions.count ? { go(index + 1) } : nil)
-                            .id(current.kind)
+                        stageContent(arrangement, type: type)
                             .background(TheaterHeightReader { questionHeight = $0 })
                         if folded {
                             // The suggestion and its undo stay on the stage, under the question.
@@ -216,9 +227,9 @@ struct TickerTheaterDirectorView: View {
                             footer.theaterLayer(TheaterLayer.stageFooter)
                         }
                     }
-                    .padding(.horizontal, metrics.space(36))
-                    .padding(.top, metrics.space(folded ? 18 : 28))
-                    .padding(.bottom, metrics.space(folded ? 18 + TheaterStageFit.fade : 28))
+                    .padding(.horizontal, metrics.space(arrangement == .sideBySide ? 24 : 32))
+                    .padding(.top, metrics.space(folded ? 18 : 24))
+                    .padding(.bottom, metrics.space(folded ? 18 + TheaterStageFit.fade : 24))
                     .frame(maxWidth: .infinity, minHeight: folded ? 0 : viewport.size.height, alignment: .topLeading)
                     .opacity(veil)
                     .offset(y: lift)
@@ -241,7 +252,7 @@ struct TickerTheaterDirectorView: View {
             // The two cards measured at the stage's width, out of sight, to know whether they fit.
             .background(alignment: .top) {
                 footer
-                    .frame(width: max(0, viewport.size.width - 2 * metrics.space(36)))
+                    .frame(width: max(0, viewport.size.width - 2 * metrics.space(32)))
                     .fixedSize(horizontal: false, vertical: true)
                     .background(TheaterHeightReader { footerHeight = $0 })
                     .hidden()
@@ -253,6 +264,44 @@ struct TickerTheaterDirectorView: View {
         .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous)
             .strokeBorder(MiniBoxTheaterGlass.rim, lineWidth: 1))
         .theaterLayer(TheaterLayer.stage)
+    }
+
+    /// `ownsNext` false: the line under the stage already carries "A seguir →", so the card does not repeat it.
+    private func question(type: TheaterDirectorType, ownsNext: Bool = true) -> some View {
+        DirectorQuestionView(script: live, question: current, number: liveIndex + 1, depth: depth, type: type,
+                             onPrevious: index > 0 ? { go(index - 1) } : nil,
+                             onNext: ownsNext && index + 1 < script.questions.count ? { go(index + 1) } : nil,
+                             afterBrief: lead != nil)
+            .id(current.kind)
+    }
+
+    /// W16Z: the brief first, then the current question. Stacked on a tall stage; side by side on a short, wide one.
+    @ViewBuilder private func stageContent(_ arrangement: TheaterStageArrangement, type: TheaterDirectorType) -> some View {
+        if let lead {
+            switch arrangement {
+            case .stacked:
+                VStack(alignment: .leading, spacing: metrics.space(16)) {
+                    lead
+                    brief
+                    roteiroDivider.padding(.top, metrics.space(4))
+                    question(type: type)
+                }
+            case .sideBySide:
+                VStack(alignment: .leading, spacing: metrics.space(14)) {
+                    lead
+                    HStack(alignment: .top, spacing: metrics.space(20)) {
+                        brief.frame(maxWidth: .infinity, alignment: .leading)
+                        question(type: .half, ownsNext: !hasFooter).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+        } else {
+            question(type: type)
+        }
+    }
+
+    private var roteiroDivider: some View {
+        Rectangle().fill(MiniBoxTheaterGlass.hairline).frame(height: 1)
     }
 
     private var nextQuestion: TheaterDirectorScript.Question? {
@@ -312,6 +361,12 @@ enum TheaterLayer {
     static let conversation = "conversation"
     static let stage = "stage"
     static let stageFooter = "stageFooter"
+    /// W16Z: the origin line and title at the top of the stage card, the brief under it and the question's answer.
+    static let origin = "origin"
+    static let brief = "brief"
+    static let answer = "answer"
+    static let arrival = "arrival"
+    static let barOrigin = "barOrigin"
     static let railRows = "railRows"
     static let dock = "dock"
     static let band = "band"
@@ -336,6 +391,13 @@ enum TheaterStageFit {
 
     @MainActor static func compactStepper(height: CGFloat, metrics: MiniBoxScaleMetrics) -> Bool {
         height < metrics.space(compactStepperBelow) * max(1, metrics.text)
+    }
+
+    /// Below this height (at 1.0×, grown with the text) the stepper leaves, so the stage keeps the brief and the answer.
+    static let hiddenStepperBelow: CGFloat = 400
+
+    @MainActor static func hidesStepper(height: CGFloat, metrics: MiniBoxScaleMetrics) -> Bool {
+        height < hiddenStepperBelow * max(1, metrics.text)
     }
 }
 
@@ -570,6 +632,8 @@ private struct DirectorQuestionView: View {
     let type: TheaterDirectorType
     let onPrevious: (() -> Void)?
     let onNext: (() -> Void)?
+    /// W16Z: the brief is above, so the header says the question belongs to the Roteiro.
+    var afterBrief = false
     @State private var open: TheaterDirectorScript.DeeperKind?
     @State private var selectedLine: Int?
 
@@ -584,6 +648,7 @@ private struct DirectorQuestionView: View {
                     .foregroundStyle(RadarGlass.primary)
                     .lineSpacing(metrics.space(2))
                     .fixedSize(horizontal: false, vertical: true)
+                    .theaterLayer(TheaterLayer.answer)
                 if !question.detail.isEmpty {
                     Text(question.detail)
                         .font(metrics.font(type.body + 2)).foregroundStyle(RadarGlass.secondary)
@@ -597,13 +662,43 @@ private struct DirectorQuestionView: View {
             } else {
                 gistBody
             }
-            if !question.caption.isEmpty { DirectorCaption(text: question.caption, size: type.body + 2) }
+            // A caption that only repeats the answer is not drawn twice (W16Z).
+            if DirectorText.addsToAnswer(caption: question.caption, answer: question.answer) {
+                DirectorCaption(text: question.caption, size: type.body + 2)
+            }
         }
     }
 
+    /// The label and the two buttons on one row; in a narrow half the buttons go under the label (W16Z).
     private var header: some View {
+        ViewThatFits(in: .horizontal) {
+            headerRow
+            VStack(alignment: .leading, spacing: metrics.space(8)) {
+                headerLabel
+                HStack(spacing: metrics.space(10)) { headerButtons }
+            }
+        }
+    }
+
+    private var headerRow: some View {
         HStack(alignment: .center, spacing: metrics.space(12)) {
-            Text("Pergunta \(number) de \(script.questions.count)" + (depth == .deep ? " · modo 2 min" : ""))
+            headerLabel
+            Spacer(minLength: metrics.space(12))
+            headerButtons
+        }
+    }
+
+    @ViewBuilder private var headerButtons: some View {
+        // A dimmed button reads as broken; on the first and last question the button is not drawn.
+        if let onPrevious { DirectorButton(title: "Anterior", leading: "arrow.left", primary: false, action: onPrevious) }
+        if let onNext { DirectorButton(title: "Próxima pergunta", trailing: "arrow.right", primary: true, action: onNext) }
+    }
+
+    private var headerLabel: some View {
+        HStack(alignment: .center, spacing: metrics.space(12)) {
+            Text((afterBrief ? "Roteiro · pergunta " : "Pergunta ") + "\(number) de \(script.questions.count)"
+                 + (depth == .deep ? " · modo 2 min" : ""))
+                .lineLimit(1).minimumScaleFactor(0.85)
                 .font(metrics.font(.callout).weight(.semibold)).tracking(1.6).textCase(.uppercase)
                 .foregroundStyle(RadarGlass.amber)
             if !question.tag.isEmpty {
@@ -614,10 +709,6 @@ private struct DirectorQuestionView: View {
                     .background(Capsule().fill((question.tagIsOpen ? RadarGlass.amber : RadarGlass.metric).opacity(0.12)))
                     .overlay(Capsule().strokeBorder((question.tagIsOpen ? RadarGlass.amber : RadarGlass.metric).opacity(0.45), lineWidth: 1))
             }
-            Spacer(minLength: metrics.space(12))
-            // A dimmed button reads as broken; on the first and last question the button is not drawn.
-            if let onPrevious { DirectorButton(title: "Anterior", leading: "arrow.left", primary: false, action: onPrevious) }
-            if let onNext { DirectorButton(title: "Próxima pergunta", trailing: "arrow.right", primary: true, action: onNext) }
         }
     }
 
@@ -688,6 +779,16 @@ private struct DirectorQuestionView: View {
 // MARK: - Pieces
 
 enum DirectorText {
+    /// False when the caption says the same words as the answer, quotes and punctuation aside.
+    static func addsToAnswer(caption: String, answer: String) -> Bool {
+        func fold(_ text: String) -> String {
+            text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+                .split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ")
+        }
+        let words = fold(caption)
+        return !words.isEmpty && words != fold(answer)
+    }
+
     /// Numbers with their unit in amber, so the eye lands on what changed.
     static func highlighted(_ text: String) -> AttributedString {
         var out = AttributedString(text)
@@ -1100,8 +1201,8 @@ private struct DirectorNext: View {
             VStack(alignment: .leading, spacing: metrics.space(6)) {
                 Text("A seguir · pergunta \(number) de \(total)").font(metrics.font(.callout).weight(.semibold)).tracking(1.6).textCase(.uppercase)
                     .foregroundStyle(RadarGlass.tertiary)
-                Text(question.kind.prompt).font(metrics.font(26, weight: .semibold)).foregroundStyle(RadarGlass.primary)
-                Text(question.gist).font(metrics.font(17)).foregroundStyle(RadarGlass.secondary).lineLimit(2)
+                Text(question.kind.prompt).font(metrics.font(19, weight: .semibold)).foregroundStyle(RadarGlass.primary)
+                Text(question.gist).font(metrics.font(15)).foregroundStyle(RadarGlass.secondary).lineLimit(2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if let onNext { DirectorButton(title: "Continuar", trailing: "arrow.right", primary: true, action: onNext) }
