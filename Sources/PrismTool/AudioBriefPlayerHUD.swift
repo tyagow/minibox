@@ -441,7 +441,7 @@ public final class AudioBriefPlayerHUDController: NSObject, NSWindowDelegate {
         // Keep top edge anchored when expanding/collapsing downward
         frame.origin.y -= delta
         frame.size.height = targetHeight
-        let fitted = MiniBoxWindowLayout.recovered(frame, screens: NSScreen.screens.map(\.visibleFrame), minimum: panel.minSize)
+        let fitted = MiniBoxWindowPlacement.fitOnScreens(frame, minimum: panel.minSize)
         panel.setFrame(fitted, display: true, animate: true)
     }
 
@@ -458,6 +458,11 @@ private final class AudioBriefHUDPanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    /// AppKit may not split this titled panel across monitors stacked one above the other (MiniBoxWindowPlacement).
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        MiniBoxWindowPlacement.constrain(frameRect, in: self) { super.constrainFrameRect(frameRect, to: screen) }
+    }
 
     override func cancelOperation(_ sender: Any?) {
         onEscape?()

@@ -320,18 +320,11 @@ final class ChatFloatingWindow: NSObject, NSWindowDelegate {
     }
 }
 
-private final class ChatPanel: NSWindow {
+private final class ChatPanel: MiniBoxPlacedWindow {
     var onEscape: (() -> Void)?
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
-
-    /// AppKit pulls a new window toward the main screen's title bar area. With a monitor stacked above another,
-    /// that left the chat split across both. A frame already inside one monitor stays where MiniBox put it.
-    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
-        if NSScreen.screens.contains(where: { $0.visibleFrame.contains(frameRect) }) { return frameRect }
-        return super.constrainFrameRect(frameRect, to: screen)
-    }
 
     /// The first Escape leaves the field. The next one closes the window.
     override func cancelOperation(_ sender: Any?) {

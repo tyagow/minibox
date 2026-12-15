@@ -189,7 +189,7 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
 
     private func makePanel() -> NSWindow {
         let screen = MiniBoxWindowPolicy.currentScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let panel = NSWindow(contentRect: Self.frame(text: MiniBoxDisplayScale.shared.metrics.text, screen: screen, host: nil, barHeight: 0),
+        let panel = MiniBoxPlacedWindow(contentRect: Self.frame(text: MiniBoxDisplayScale.shared.metrics.text, screen: screen, host: nil, barHeight: 0),
                              styleMask: MiniBoxWindowPolicy.style.subtracting(.fullSizeContentView), backing: .buffered, defer: false)
         panel.title = "Buscar em tudo"
         MiniBoxWindowShellHost.prepare(panel)

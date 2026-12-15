@@ -300,7 +300,8 @@ public final class FluidSceneCoordinator {
         // A new item keeps its own content sizing until the user places that surface by hand.
         let saved = role == .strip || satellites[role] != nil ? nil : savedFrame(for: role)
         let proposed = saved ?? targetFrame
-        let clampedTarget = FluidSpatialLayout.clamp(proposed, to: visible)
+        // The shared rule: a saved place mostly on this monitor is kept whole, a lost one is centered here.
+        let clampedTarget = MiniBoxWindowPlacement.fit(proposed, on: visible, margin: FluidSpatialLayout.screenMargin)
         let startOrigin: CGPoint
         if let existing = satellites[role] {
             let existingStart = existing.panel.frame.origin
@@ -407,7 +408,8 @@ public final class FluidSceneCoordinator {
             let maxSize = FluidSpatialLayout.maxSize(for: role, in: visible)
             if role == .strip || role == .answer { panel.maxSize = maxSize }
             let size = CGSize(width: min(target.width, maxSize.width), height: min(target.height, maxSize.height))
-            let fitted = FluidSpatialLayout.clamp(CGRect(origin: target.origin, size: size), to: visible)
+            let fitted = MiniBoxWindowPlacement.fit(CGRect(origin: target.origin, size: size), on: visible,
+                                                    margin: FluidSpatialLayout.screenMargin)
             self.satellites[role]?.baseFrame = fitted
             self.engine.snap(fitted.origin, for: role.rawValue)
             panel.setFrame(fitted, display: true)
@@ -714,24 +716,8 @@ public final class FluidSceneCoordinator {
 
     private func screenVisibleFrame(for frame: CGRect) -> CGRect {
         guard NSApp != nil else { return CGRect(x: 0, y: 0, width: 1440, height: 900) }
-        let screens = NSScreen.screens
-        guard !screens.isEmpty else { return CGRect(x: 0, y: 0, width: 1440, height: 900) }
-        let center = CGPoint(x: frame.midX, y: frame.midY)
-        if let match = screens.first(where: { $0.frame.contains(center) }) {
-            return match.visibleFrame
-        }
-        // Largest overlap first, then nearest screen center — never strand on NSScreen.main when half off-screen.
-        let best = screens.max { lhs, rhs in
-            let la = lhs.frame.intersection(frame)
-            let ra = rhs.frame.intersection(frame)
-            let lArea = (la.isNull || la.isEmpty) ? 0 : la.width * la.height
-            let rArea = (ra.isNull || ra.isEmpty) ? 0 : ra.width * ra.height
-            if lArea != rArea { return lArea < rArea }
-            let ld = hypot(lhs.frame.midX - frame.midX, lhs.frame.midY - frame.midY)
-            let rd = hypot(rhs.frame.midX - frame.midX, rhs.frame.midY - frame.midY)
-            return ld > rd
-        }
-        return (best ?? NSScreen.main ?? screens[0]).visibleFrame
+        // MiniBoxWindowPlacement: the monitor showing at least 40 % of it, else the pointer's, else the main one.
+        return MiniBoxWindowPlacement.homeOnScreens(for: frame) ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
     }
 
     private func isCalmEnvironment() -> Bool {

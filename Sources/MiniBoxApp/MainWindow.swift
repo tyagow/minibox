@@ -35,7 +35,7 @@ final class MainWindowController {
         let visible = MiniBoxWindowPolicy.currentScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let size = NSSize(width: min(1240, MiniBoxWindowLayout.grid(visible.width * 0.88)),
                           height: min(800, MiniBoxWindowLayout.grid(visible.height * 0.88)))
-        let window = NSWindow(contentRect: MiniBoxWindowLayout.centered(size, in: visible),
+        let window: NSWindow = MiniBoxPlacedWindow(contentRect: MiniBoxWindowLayout.centered(size, in: visible),
                               styleMask: MiniBoxWindowPolicy.style, backing: .buffered, defer: false)
         window.title = "Veto"
         window.titleVisibility = .hidden

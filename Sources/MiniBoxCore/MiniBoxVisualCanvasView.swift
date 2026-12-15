@@ -1873,7 +1873,7 @@ public final class MiniBoxVisualTheaterWindowController: NSObject, NSWindowDeleg
             return
         }
 
-        let win = NSWindow(contentRect: MiniBoxWindowLayout.centered(size, in: visible),
+        let win = MiniBoxPlacedWindow(contentRect: MiniBoxWindowLayout.centered(size, in: visible),
                            styleMask: MiniBoxWindowPolicy.style, backing: .buffered, defer: false)
         win.title = "Teatro · \(title)"
         // Clear, so the window glass of the stage view follows Ajustes › Estilo e tema live.

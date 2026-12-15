@@ -82,6 +82,9 @@ public final class MiniBoxWindowDrag {
 
     func hasPolicy(_ window: NSWindow) -> Bool { policies.object(forKey: window) != nil }
 
+    /// True while the user drags this window by its header. Placement never moves it then (R11).
+    public func isMoving(_ window: NSWindow) -> Bool { press?.isMoving == true && press?.window === window }
+
     fileprivate func start() {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { event in

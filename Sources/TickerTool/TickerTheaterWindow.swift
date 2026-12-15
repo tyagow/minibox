@@ -23,10 +23,8 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
         // The same card is already on stage: bring it forward and keep the depth and the question the user is on.
         if let existing = window, existing.isVisible, Self.keepsStage(showing: currentItemID, through: currentController,
                                                                        opening: item.id, through: controller) {
-            // showHere is the one way to the front; it keeps the green button as MiniBoxWindowPolicy.show does.
-            let behavior = existing.collectionBehavior
-            existing.showHere()
-            if behavior.contains(.fullScreenPrimary) { existing.collectionBehavior = behavior }
+            // No screen: the stage stays on its monitor. show(_:) keeps the green button and the window whole.
+            MiniBoxWindowPolicy.shared.show(existing)
             return
         }
         currentItemID = item.id
@@ -65,7 +63,7 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
             return
         }
 
-        let win = NSWindow(contentRect: MiniBoxWindowLayout.centered(size, in: visible),
+        let win = MiniBoxPlacedWindow(contentRect: MiniBoxWindowLayout.centered(size, in: visible),
                            styleMask: MiniBoxWindowPolicy.style, backing: .buffered, defer: false)
         win.title = "Teatro · \(item.source)"
         // Clear, so the window glass of the stage view follows Ajustes › Estilo e tema live.
@@ -89,7 +87,7 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
     /// A reopen restores the frame the user left. Below the Diretor's size that frame hides the ROTEIRO rail and
     /// cuts the answer, so the window grows back around its center before it is seen.
     private func fitDiretor(_ win: NSWindow) {
-        guard !win.styleMask.contains(.fullScreen), let visible = win.screen?.visibleFrame else { return }
+        guard !win.styleMask.contains(.fullScreen), let visible = MiniBoxWindowPlacement.homeOnScreens(for: win.frame) else { return }
         let target = Self.diretorFrame(win.frame, in: visible)
         if target != win.frame { win.setFrame(target, display: true) }
     }
@@ -134,7 +132,7 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         if let restored = frameBeforeEdgeToEdge {
             frameBeforeEdgeToEdge = nil
-            win.setFrame(FluidSpatialLayout.clamp(restored, to: visible, margin: 0), display: true, animate: true)
+            win.setFrame(MiniBoxWindowPlacement.fit(restored, on: visible), display: true, animate: true)
         } else {
             frameBeforeEdgeToEdge = win.frame
             win.setFrame(visible, display: true, animate: true)

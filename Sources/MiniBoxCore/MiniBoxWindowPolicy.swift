@@ -11,20 +11,12 @@ public enum MiniBoxWindowLayout {
                width: size.width, height: size.height)
     }
 
-    public static func recovered(_ frame: CGRect, screens: [CGRect], minimum: CGSize, preferredScreen: CGRect? = nil) -> CGRect {
-        guard let home = preferredScreen ?? screens.max(by: { a, b in
-            let left = a.intersection(frame), right = b.intersection(frame)
-            let l = left.isNull ? 0 : left.width * left.height
-            let r = right.isNull ? 0 : right.width * right.height
-            if l != r { return l < r }
-            return hypot(a.midX - frame.midX, a.midY - frame.midY) > hypot(b.midX - frame.midX, b.midY - frame.midY)
-        }) else { return frame }
-        let size = CGSize(width: min(home.width, max(minimum.width, frame.width)),
-                          height: min(home.height, max(minimum.height, frame.height)))
-        if !home.intersects(frame) { return centered(size, in: home) }
-        return CGRect(x: min(max(frame.minX, home.minX), home.maxX - size.width),
-                      y: min(max(frame.maxY - size.height, home.minY), home.maxY - size.height),
-                      width: size.width, height: size.height)
+    /// `MiniBoxWindowPlacement`'s rule. With `preferredScreen` the window goes to that monitor; without it, a lost
+    /// place goes to `fallback` (the pointer's monitor), else to the main one.
+    public static func recovered(_ frame: CGRect, screens: [CGRect], minimum: CGSize, preferredScreen: CGRect? = nil,
+                                 fallback: CGRect? = nil) -> CGRect {
+        if let preferredScreen { return MiniBoxWindowPlacement.fit(frame, on: preferredScreen, minimum: minimum) }
+        return MiniBoxWindowPlacement.fit(frame, screens: screens, preferred: fallback, minimum: minimum)
     }
 
     /// The same size, capped to the target, at the same relative place on the other monitor.
@@ -129,7 +121,7 @@ public final class MiniBoxWindowPolicy: NSObject {
 
     /// A window that is partly off every monitor goes back whole onto the one that shows most of it.
     nonisolated static func isWhole(_ frame: CGRect, on screens: [CGRect]) -> Bool {
-        screens.contains { $0.insetBy(dx: -1, dy: -1).contains(frame) }
+        MiniBoxWindowPlacement.isWhole(frame, on: screens)
     }
 
     @objc private func keepWhole(_ notification: Notification) {
@@ -145,7 +137,8 @@ public final class MiniBoxWindowPolicy: NSObject {
               !Self.isWhole(window.frame, on: NSScreen.screens.map(\.visibleFrame)) else { return }
         restoring = true
         defer { restoring = false }
-        let target = MiniBoxWindowLayout.recovered(window.frame, screens: NSScreen.screens.map(\.visibleFrame), minimum: placement.minimum)
+        let target = MiniBoxWindowLayout.recovered(window.frame, screens: MiniBoxWindowPlacement.screens, minimum: placement.minimum,
+                                                  fallback: MiniBoxWindowPlacement.pointerScreen)
         window.setFrame(target, display: true, animate: true)
         save(window, key: placement.key)
     }
@@ -191,8 +184,8 @@ public final class MiniBoxWindowPolicy: NSObject {
     }
 
     private func fit(_ window: NSWindow, _ placement: Placement, frame: CGRect, preferred: CGRect? = nil) {
-        let target = MiniBoxWindowLayout.recovered(frame, screens: NSScreen.screens.map(\.visibleFrame),
-                                                  minimum: placement.minimum, preferredScreen: preferred)
+        let target = MiniBoxWindowLayout.recovered(frame, screens: MiniBoxWindowPlacement.screens, minimum: placement.minimum,
+                                                  preferredScreen: preferred, fallback: MiniBoxWindowPlacement.pointerScreen)
         if let apply = placement.apply {
             apply(target, preferred != nil)
             return
@@ -226,8 +219,8 @@ public final class MiniBoxWindowPolicy: NSObject {
         let current = window.frame
         guard let screen, let key = placement.key else { return current }
         if let saved = UserDefaults.standard.string(forKey: Self.screenKey(key, screen)).map(NSRectFromString),
-           screen.visibleFrame.intersects(saved) { return saved }
-        guard let home = NSScreen.screens.first(where: { $0.visibleFrame.intersects(current) })?.visibleFrame else { return current }
+           MiniBoxWindowPlacement.overlap(saved, on: screen.visibleFrame) >= MiniBoxWindowPlacement.minimumOverlap { return saved }
+        guard let home = MiniBoxWindowPlacement.owner(of: current, screens: MiniBoxWindowPlacement.screens) else { return current }
         return MiniBoxWindowLayout.carried(current, from: home, to: screen.visibleFrame)
     }
 
@@ -258,11 +251,17 @@ public final class MiniBoxWindowPolicy: NSObject {
         }
     }
 
+    private static func isInHand(_ window: NSWindow) -> Bool {
+        window.inLiveResize || MiniBoxWindowDrag.shared.isMoving(window) || (NSEvent.pressedMouseButtons != 0 && window.isKeyWindow)
+    }
+
     @objc private func screensChanged() {
         restoring = true
         defer { restoring = false }
         displays = Self.displaySet
         for window in windows.keyEnumerator().allObjects.compactMap({ $0 as? NSWindow }) {
+            // A window in the user's hand stays there; it settles when it is let go (R11).
+            guard !Self.isInHand(window) else { continue }
             if let placement = windows.object(forKey: window) { restore(window, placement) }
         }
     }
