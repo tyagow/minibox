@@ -637,6 +637,8 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
         into existing: Data?, host: HookHost, hookPath: String, serverPort: Int, install: Bool
     ) throws -> Data? {
         let invalid = InstallationError.failures("Formato de \(host.settingsPath) inválido. Arquivo preservado.")
+        // A file that is not UTF-8 is refused, never read as empty and overwritten.
+        if let existing, !existing.isEmpty, String(data: existing, encoding: .utf8) == nil { throw invalid }
         let text = existing.flatMap { String(data: $0, encoding: .utf8) }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let original: [String: Any]
         if text.isEmpty {

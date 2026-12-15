@@ -197,6 +197,12 @@ struct MiniBoxHarnessInstallerTests {
                 #expect(throws: Installer.InstallationError.self) { try installer.installHooks(for: .claude) }
                 #expect(try String(contentsOf: file, encoding: .utf8) == broken)
             }
+            // Not UTF-8 (a UTF-16 file with a byte-order mark): refused, bytes kept.
+            let utf16 = try #require("{\"model\": \"opus\"}".data(using: .utf16))
+            try utf16.write(to: file)
+            #expect(throws: Installer.InstallationError.self) { try installer.installHooks(for: .claude) }
+            #expect(try Data(contentsOf: file) == utf16)
+            try Data("{\"hooks\": {\"Stop\": {\"a\": 1}}}".utf8).write(to: file)
             #expect(installer.inspectHarness(for: .claude) == .inaccessible)
 
             let target = home.appendingPathComponent("dotfiles-settings.json")
