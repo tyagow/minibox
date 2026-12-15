@@ -82,7 +82,11 @@ struct RadarListaInlineAnswerTests {
         #expect(radar.reader.placement(radar.store.items.first { $0.id == inline.id }!) == .goodToKnow)
         #expect(radar.controller.listPlacement(radar.store.items.first { $0.id == inline.id }!) == .needsYou)
         radar.controller.releaseInlineSend(inline.id, after: .milliseconds(1))
-        try await Task.sleep(for: .milliseconds(150))
+        // Returns as soon as the row is released; the long ceiling only matters on a machine under heavy load.
+        let deadline = ContinuousClock.now + .seconds(60)
+        while radar.controller.inlineSends[inline.id] != nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         #expect(radar.controller.inlineSends[inline.id] == nil)
         #expect(radar.controller.listPlacement(radar.store.items.first { $0.id == inline.id }!) == .goodToKnow)
     }
