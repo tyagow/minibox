@@ -13,8 +13,15 @@ public struct MiniBoxContextBar: View {
         self.showsPicker = showsPicker
     }
 
+    /// True when the bar has something to show: the picker, a block in use or the size of the blocks in use. Otherwise it
+    /// takes no height, so the field under it sits where it would without the bar.
+    public static func showsRow(showsPicker: Bool, hasEntries: Bool, hasText: Bool) -> Bool {
+        showsPicker || hasEntries || hasText
+    }
+
     public var body: some View {
         let active = vault.injection
+        let visible = Self.showsRow(showsPicker: showsPicker, hasEntries: !active.entries.isEmpty, hasText: !active.text.isEmpty)
         HStack(spacing: metrics.space(7)) {
             Button { picking.toggle() } label: {
                 Text(showsPicker ? "@skill  + Contexto" : active.entries.isEmpty ? "" : "Contexto").fontWeight(.semibold)
@@ -47,6 +54,12 @@ public struct MiniBoxContextBar: View {
         }
         .font(metrics.font(.caption))
         .buttonStyle(.plain)
+        // Empty, the row keeps the popover's anchor and the "@skill" watcher but takes no height and no clicks. It is not
+        // disabled: the library popover it anchors must stay usable.
+        .frame(height: visible ? nil : 0)
+        .opacity(visible ? 1 : 0)
+        .allowsHitTesting(visible)
+        .accessibilityHidden(!visible)
         .onChange(of: draft) { _, text in
             guard text == "@skill" || text.hasSuffix(" @skill") else { return }
             draft = String(text.dropLast(6))

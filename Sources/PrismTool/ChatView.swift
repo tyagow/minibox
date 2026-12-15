@@ -87,7 +87,10 @@ struct ChatView: View {
     }
 
     func sourceButton(@ViewBuilder _ label: () -> some View) -> some View {
-        Button { session.showSourcePreview.toggle() } label: {
+        Button {
+            // The original opens and closes with a short settle, never a jump of the conversation under it.
+            withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.settle) { session.showSourcePreview.toggle() }
+        } label: {
             HStack(spacing: metrics.space(5)) {
                 label().lineLimit(1)
                 Image(systemName: session.showSourcePreview ? "chevron.up" : "chevron.down").imageScale(.small)
@@ -449,14 +452,15 @@ struct ChatView: View {
             contentArea
                 .miniBoxPinch()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay(alignment: .bottom) { if !slashMatches.isEmpty { slashMenu } }
+                .overlay(alignment: .bottom) { if !slashMatches.isEmpty { slashMenu.transition(.opacity) } }
+                .animation(reduceMotion ? nil : MiniBoxTheme.Motion.fade, value: slashMatches.isEmpty)
             if chat.isInUse(by: window) {
                 VStack(spacing: 0) {
                     if session.isEphemeral { ephemeralNote }
                     commandBar
                 }
-                // The composer's own 16 pt margins sit outside the page width, so the capsule lines up with the page.
-                .frame(maxWidth: pageWidth + 2 * metrics.space(MiniBoxTheme.Space.s4))
+                // The composer's own margins sit outside the page width, so the capsule lines up with the page.
+                .frame(maxWidth: pageWidth + 2 * metrics.space(ChatStyle.Thread.pageMargin))
             } else { elsewhereBar }
             // An empty conversation is only the field, in the middle of the window.
             if isEmptyQuickChat { Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity) }

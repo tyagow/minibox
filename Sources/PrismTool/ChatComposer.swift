@@ -116,6 +116,7 @@ extension ChatView {
                 .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28))
                 .background(fill, in: Circle())
                 .overlay(Circle().strokeBorder(border, lineWidth: 1))
+                .miniBoxFocusRing(cornerRadius: metrics.controlHeight(28) / 2)
                 .contentShape(Circle())
         }
         // The colors passed in are the final look, disabled included: the plain style would dim them again by half.
@@ -182,14 +183,19 @@ extension ChatView {
                                                                 : metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous)
         let groups = composerActionGroups
 
-        return VStack(alignment: .leading, spacing: metrics.space(8)) {
+        let context = MiniBoxContextVault.shared.injection
+        let showsContext = MiniBoxContextBar.showsRow(showsPicker: false, hasEntries: !context.entries.isEmpty, hasText: !context.text.isEmpty)
+
+        // Spacing 0: a row above the capsule brings its own gap, so an empty context bar leaves no dead band above it.
+        return VStack(alignment: .leading, spacing: 0) {
             MiniBoxContextBar(draft: commandTextBinding, showsPicker: false)
+                .padding(.bottom, showsContext ? metrics.space(8) : 0)
             if let voiceError = voiceController.state.errorMessage {
                 HStack {
                     Text(voiceError).foregroundStyle(MiniBoxTheme.signalAmber).lineLimit(2)
                     Spacer(minLength: 4)
                     Button("Fechar") { voiceController.clearError() }.buttonStyle(.plain)
-                }.font(metrics.font(.caption))
+                }.font(metrics.font(.caption)).padding(.bottom, metrics.space(8))
             }
 
             VStack(alignment: .leading, spacing: metrics.space(isGlassShell ? 4 : 10)) {
@@ -208,10 +214,11 @@ extension ChatView {
                                 commandField
                                 composerTrailingControls(listening: listening, hasText: hasText)
                             }
-                            HStack(spacing: metrics.space(8)) {
-                                ScrollView(.horizontal) {
-                                    ChatGhostActionBar(groups: actions + [groups[0]], hovered: $window.hoveredTool, iconSize: 28)
-                                }.fixedSize(horizontal: false, vertical: true)
+                            // Every tool stays a visible icon: the groups wrap to a new line instead of scrolling out of sight.
+                            FlowWrapRow(spacing: metrics.space(8), alignment: .leading) {
+                                ForEach(Array((actions + [groups[0]]).enumerated()), id: \.offset) { _, group in
+                                    ChatGhostActionBar(groups: [group], hovered: $window.hoveredTool, iconSize: 28)
+                                }
                                 modelPill
                             }
                         }
@@ -279,8 +286,8 @@ extension ChatView {
             .animation(reduceMotion ? nil : MiniBoxTheme.Motion.fade, value: session.chatMode)
             .animation(reduceMotion ? nil : MiniBoxTheme.Motion.hover, value: isCommandFocused)
         }
-        .padding(.horizontal, metrics.space(16))
-        .padding(.top, metrics.space(8))
+        .padding(.horizontal, metrics.space(ChatStyle.Thread.pageMargin))
+        .padding(.top, metrics.space(ChatStyle.Thread.pageGap))
         .padding(.bottom, metrics.space(16))
     }
 

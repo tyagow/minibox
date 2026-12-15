@@ -230,7 +230,8 @@ struct PrismRichMarkdownView: View {
                     }
                     .foregroundStyle(.white.opacity(0.78))
                     .frame(maxWidth: .infinity, minHeight: metrics.space(72))
-                    .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card))
+                    .background(Color.black.opacity(0.28),
+                                in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous))
                 case .visual(let artifact):
                     PrismInlineVisual(artifact: artifact, isRunning: isRunning, isHealing: isHealing,
                                       onMermaidError: onMermaidError, onStudio: onStudio.map { open in { open(index) } })
@@ -306,9 +307,10 @@ struct PrismRichMarkdownView: View {
             .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { cardWidth = $0 }
         }
         .foregroundStyle(.white.opacity(0.9))
+        // The corner grows with the density like every other card in the conversation (the question bubble, the error).
         .background(MiniBoxGlassAwareFill(solid: MiniBoxTheme.Obsidian.canvas, glass: MiniBoxTheme.GlassShell.card))
-        .clipShape(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card, style: .continuous)
+        .clipShape(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
             .strokeBorder(MiniBoxTheme.Obsidian.lineStrong, lineWidth: 0.75))
     }
 }

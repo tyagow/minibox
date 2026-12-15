@@ -29,6 +29,7 @@ struct PrismStickyScroll<Content: View>: View {
     var focus: ChatTurnFocus?
     @ViewBuilder let content: Content
     @Environment(\.miniboxScale) private var metrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(PrismCardSession.autoScrollDefaultsKey) private var autoScrollOnFinish = true
     @State private var away = false
     @State private var jump = 0
@@ -95,8 +96,11 @@ struct PrismStickyScroll<Content: View>: View {
                     .overlay(Capsule().strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 0.75))
                     .shadow(color: .black.opacity(0.32), radius: 8, y: 3)
                     .padding(metrics.space(12))
+                    .transition(.opacity)
                 }
             }
+            // The pill fades in and out where it stands, never a hard cut.
+            .animation(reduceMotion ? nil : MiniBoxTheme.Motion.fade, value: away || !autoScrollOnFinish)
         }
     }
 }

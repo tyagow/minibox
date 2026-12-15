@@ -123,7 +123,9 @@ extension ChatView {
                     in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
             .strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 0.75))
-        .padding(.horizontal, metrics.space(16)).padding(.bottom, metrics.space(8))
+        // No gap of its own below: the page's top gap (pageGap) is the one space between the card and the page.
+        .padding(.horizontal, metrics.space(ChatStyle.Thread.pageMargin))
+        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
     }
 
     // MARK: - Conversation
@@ -163,9 +165,14 @@ extension ChatView {
                 .frame(maxWidth: readingWidth, alignment: .leading)
                 .padding(.horizontal, metrics.space(ChatStyle.Thread.pageInset))
                 .padding(.vertical, metrics.space(ChatStyle.Thread.pageInset))
+                // The page keeps its margin from the list and the window edge in a narrow window, like the composer.
+                .padding(.horizontal, metrics.space(ChatStyle.Thread.pageMargin))
                 .frame(maxWidth: .infinity)
             }
             .background { threadPage }
+            // The scroll view starts where the page starts: a turn scrolled up fades under the page's top edge instead
+            // of showing above it on the window glass.
+            .padding(.top, metrics.space(ChatStyle.Thread.pageGap))
         }
     }
 
@@ -176,7 +183,7 @@ extension ChatView {
         return shape.fill(MiniBoxGlassAwareFill(solid: .clear, glass: MiniBoxTheme.GlassShell.card))
             .overlay { if isGlassShell { shape.strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 0.75) } }
             .frame(maxWidth: pageWidth)
-            .padding(.top, metrics.space(ChatStyle.Sidebar.margin))
+            .padding(.horizontal, metrics.space(ChatStyle.Thread.pageMargin))
             .frame(maxWidth: .infinity)
     }
 
@@ -373,7 +380,7 @@ extension ChatView {
     func sources(_ sources: [PrismWebSource]) -> some View {
         var seen = Set<String>()
         let sites = sources.filter { seen.insert($0.domain).inserted }
-        return FlowWrapRow(spacing: metrics.space(8)) {
+        return FlowWrapRow(spacing: metrics.space(8), alignment: .leading) {
             Text("Fontes").foregroundStyle(MiniBoxTheme.Obsidian.muted)
             ForEach(sites) { source in
                 Button(source.domain) { if let url = URL(string: source.url) { NSWorkspace.shared.open(url) } }
@@ -451,7 +458,7 @@ extension ChatView {
         let restingColor = isHovered ? MiniBoxTheme.Obsidian.ink : MiniBoxTheme.Obsidian.muted
         return VStack(alignment: .leading, spacing: metrics.space(6)) {
             // Wraps in a narrow column (the Estúdio's drawer) instead of pushing past its edge.
-            FlowWrapRow(spacing: metrics.space(6)) {
+            FlowWrapRow(spacing: metrics.space(6), alignment: .leading) {
                 ChatGhostActionBar(
                     groups: [actions, reading].filter { !$0.isEmpty },
                     hovered: $window.hoveredTool,
@@ -535,7 +542,20 @@ private struct ChatFollowUpMenuButton: View {
 }
 
 struct FlowWrapRow: Layout {
+    /// Where a row narrower than the bounds sits.
+    enum RowAlignment { case leading, center }
+
     var spacing: CGFloat = MiniBoxTheme.Space.s2
+    /// The Chat reads from the left edge, so its rows start there; the Estúdio's chip rows stay centered.
+    var alignment: RowAlignment = .center
+
+    /// The x where a row of `rowWidth` starts inside bounds that begin at `minX` and are `width` wide.
+    static func rowStart(rowWidth: CGFloat, minX: CGFloat, width: CGFloat, alignment: RowAlignment) -> CGFloat {
+        switch alignment {
+        case .leading: minX
+        case .center: minX + max(0, (width - rowWidth) / 2)
+        }
+    }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let maxWidth = proposal.width ?? 520
@@ -580,7 +600,7 @@ struct FlowWrapRow: Layout {
         for row in rows {
             let rowTotalWidth = row.reduce(CGFloat(0)) { $0 + $1.1.width } + CGFloat(max(0, row.count - 1)) * spacing
             let rowMaxHeight = row.map(\.1.height).max() ?? 0
-            var x = bounds.minX + max(0, (bounds.width - rowTotalWidth) / 2)
+            var x = Self.rowStart(rowWidth: rowTotalWidth, minX: bounds.minX, width: bounds.width, alignment: alignment)
             for (subview, size) in row {
                 subview.place(
                     at: CGPoint(x: x, y: y + (rowMaxHeight - size.height) / 2),
