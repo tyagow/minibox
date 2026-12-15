@@ -28,14 +28,7 @@ extension TickerHUDController {
         case .focus: return focusOrder.items
         case .paths: return decisions
         case .recap: return recap.lanes.flatMap(\.items)
-        case .filter: return showFiltered ? filteredItems(items) : []
         }
-    }
-
-    /// Sender-marked urgent messages come first in both the filter and its keyboard queue.
-    func filteredItems(_ items: [TickerItem]) -> [TickerItem] {
-        let cut = items.filter { reader.placement($0) == .filtered }
-        return cut.filter { $0.priority != .normal } + cut.filter { $0.priority == .normal }
     }
 
     var columnGrouping: TickerRadarGrouping { lens == .sources ? .agent : layout.columnGrouping }

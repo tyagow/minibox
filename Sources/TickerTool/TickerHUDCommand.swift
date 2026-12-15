@@ -54,7 +54,8 @@ public struct TickerHUDCommand: Equatable, Sendable {
         case "foco", "modo foco", "uma por vez", "focus", "focus mode": command.presentation = .focus
         case "novidades", "o que mudou", "what changed": command.presentation = .recap
         case "caminhos", "mostra os caminhos", "paths": command.presentation = .paths
-        case "filtro", "o que foi cortado", "what was filtered": command.presentation = .filter
+        // The Filtro lens is gone (2026-12-15): the Lista ends with the same "Filtradas" section.
+        case "filtro", "o que foi cortado", "what was filtered": command.presentation = .list
         case "esconde o radar", "esconde radar", "esconder radar", "esconde o ticker", "esconde ticker", "esconder ticker",
              "oculta o ticker", "oculta ticker", "ocultar ticker", "hide radar", "hide ticker", "hide the ticker":
             command.isVisible = false

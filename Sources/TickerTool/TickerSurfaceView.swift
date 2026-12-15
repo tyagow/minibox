@@ -32,6 +32,11 @@ enum TickerRadarChrome {
         }
     }
 
+    /// The lenses of the segment, in the order of their number keys: what each shows on hover and its key.
+    static var lenses: [(mode: TickerHUDPresentation, name: String, shortcut: String)] {
+        TickerHUDPresentation.radarModes.enumerated().map { index, mode in (mode, mode.title + " · " + mode.question, String(index + 1)) }
+    }
+
     /// The one empty-state text of every Radar view, in both hosts.
     static func emptyTitle(filtered: Bool) -> String { filtered ? "Nada com este filtro" : "Nada novo" }
 
@@ -51,6 +56,19 @@ enum TickerRadarChrome {
     }
 }
 
+private struct TickerLensReserveKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+extension EnvironmentValues {
+    /// How far from the content's trailing edge the lens segment reaches, gap included. A Radar view whose top line has
+    /// controls on the right (Foco, Novidades) keeps them out of this band; 0 when no segment is shown over it.
+    var tickerLensReserve: CGFloat {
+        get { self[TickerLensReserveKey.self] }
+        set { self[TickerLensReserveKey.self] = newValue }
+    }
+}
+
 /// The frame around every view: the bar, the status, the tools, the view icons and an open message.
 private struct TickerSurfaceContent: View {
     @Environment(\.miniboxScale) private var metrics
@@ -60,10 +78,11 @@ private struct TickerSurfaceContent: View {
     @State private var showSources = false
     @State private var showOptions = false
     @State private var restoreFailed = false
-    @State private var copiedInstruction = false
     @State private var host = TickerHostWindowBox()
     @Namespace private var readingSpace
+    @Namespace private var lensSpace
     @State private var compactList = false
+    @State private var lensSize = CGSize.zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.miniboxIsGlassShell) private var isGlass
     @FocusState private var commandFocused: Bool
@@ -88,7 +107,7 @@ private struct TickerSurfaceContent: View {
     private var deck: Bool { view == .focus }
     private var isStage: Bool { view == .paths }
     private var collapsed: Bool { controller.layout.railCollapsed }
-    private var motion: Animation { reduceMotion ? .easeOut(duration: 0.16) : .spring(response: 0.34, dampingFraction: 0.86) }
+    private var motion: Animation { reduceMotion ? MiniBoxTheme.Motion.fade : MiniBoxTheme.Motion.settle }
     /// Changes when the stage needs a new decision to show.
     private var stageKey: [String] {
         isStage ? [view.rawValue, controller.visibleItems.first { reader.placement($0) == .needsYou }?.id.uuidString ?? ""] : []
@@ -111,6 +130,15 @@ private struct TickerSurfaceContent: View {
                         VStack(spacing: 0) {
                             overdueBanner
                             content(split: split, width: width)
+                                .environment(\.tickerLensReserve, selected == nil ? lensSize.width + lensInset.trailing + metrics.space(10) : 0)
+                                .overlay(alignment: .topTrailing) {
+                                    // The lenses sit on the line of the first section header (rail option B).
+                                    if selected == nil {
+                                        lensSegment(wide: !floating)
+                                            .onGeometryChange(for: CGSize.self) { $0.size } action: { lensSize = $0 }
+                                            .padding(.top, lensInset.top).padding(.trailing, lensInset.trailing)
+                                    }
+                                }
                             if !deck && (selected == nil || controller.commandOpen) { commandBar(width: width) }
                         }
                     }
@@ -348,7 +376,7 @@ private struct TickerSurfaceContent: View {
         let count = items.filter { reader.placement($0) == .needsYou }.count
         let status = count == 0 ? "Tudo em dia" : TickerPlacement.needsYou.label(count)
         return HStack(spacing: compact ? 2 : metrics.space(4)) {
-            Image(systemName: "dot.radiowaves.left.and.right").font(.system(size: metrics.icon(16), weight: .semibold))
+            Image(systemName: "dot.radiowaves.left.and.right").font(metrics.iconFont(16, weight: .semibold))
                 .foregroundStyle(RadarGlass.amber)
                 .symbolEffect(.bounce, value: reduceMotion ? 0 : count).accessibilityHidden(true)
             ViewThatFits(in: .horizontal) {
@@ -433,12 +461,6 @@ private struct TickerSurfaceContent: View {
         }
     }
 
-    private var connectButton: some View {
-        MiniBoxBarButton(icon: copiedInstruction ? "checkmark" : "person.wave.2",
-                         copiedInstruction ? connectTitle : "Copiar instrução para conectar uma IA",
-                         color: RadarGlass.metric, isOn: copiedInstruction, action: copyInstruction)
-    }
-
     private var pendingButton: some View {
         let onlyPending = state.pinnedFilters == [.pending]
         return MiniBoxBarButton(icon: "hand.raised", onlyPending ? "Mostrar todas as mensagens" : "Mostrar só decisões",
@@ -453,24 +475,26 @@ private struct TickerSurfaceContent: View {
                                 isOn: listening, action: controller.toggleVoice)
     }
 
-    @ViewBuilder private var archiveTools: some View {
-        let archived = store.archivedItems.count
+    @ViewBuilder private var archiveAllButton: some View {
         let done = store.activeItems.filter { !$0.hasPendingInteraction }.count
-        Group {
-            MiniBoxBarButton(icon: "archivebox.circle", "Arquivar tudo que não espera resposta (\(done))") {
-                controller.archiveCompleted()
-            }
-            .disabled(done == 0).opacity(done == 0 ? 0.45 : 1)
-            MiniBoxBarButton(icon: "tray.full", "Ver arquivadas (\(archived))", isOn: showArchive) {
-                restoreFailed = false
-                showArchive = true
-            }
-            .popover(isPresented: $showArchive) { archiveDrawer }
-            let silent = controller.urgency.dndEnabled
-            MiniBoxBarButton(icon: silent ? "bell.slash.fill" : "bell", silent ? "Reativar avisos" : "Silenciar avisos",
-                             color: RadarGlass.amber, isOn: silent) {
-                controller.urgency.dndEnabled.toggle()
-            }
+        MiniBoxBarButton(icon: "archivebox.circle", "Arquivar tudo que não espera resposta (\(done))") {
+            controller.archiveCompleted()
+        }
+        .disabled(done == 0).opacity(done == 0 ? 0.45 : 1)
+    }
+
+    private var archivedButton: some View {
+        MiniBoxBarButton(icon: "tray.full", "Ver arquivadas (\(store.archivedItems.count))", isOn: showArchive) {
+            restoreFailed = false
+            showArchive = true
+        }
+        .popover(isPresented: $showArchive) { archiveDrawer }
+    }
+
+    /// Silence is turned on in Ajustes. While it is on, the rail says so and turns it off in one click.
+    @ViewBuilder private var silenceNotice: some View {
+        if controller.urgency.dndEnabled {
+            notice("bell.slash.fill", "Avisos em silêncio · Reativar") { controller.urgency.dndEnabled = false }
         }
     }
 
@@ -478,6 +502,7 @@ private struct TickerSurfaceContent: View {
         Rectangle().fill(RadarGlass.hairline).frame(height: 0.5).padding(.horizontal, 4)
     }
 
+    /// The rail holds the tools; the lenses are the segment over the content (rail option B, 2026-12-15).
     private var rail: some View {
         let shape = RoundedRectangle(cornerRadius: metrics.corner(floating ? 16 : 20), style: .continuous)
         return VStack(spacing: metrics.space(floating ? 6 : 8)) {
@@ -485,30 +510,11 @@ private struct TickerSurfaceContent: View {
                 withAnimation(motion) { controller.layout.railCollapsed.toggle() }
             }
             if !collapsed {
-                ScrollView {
-                    VStack(spacing: metrics.space(floating ? 5 : 9)) {
-                        ForEach(Array(TickerHUDPresentation.radarModes.enumerated()), id: \.element) { index, mode in
-                            MiniBoxBarButton(icon: mode.symbolName, mode.title + " · " + mode.question, keycap: String(index + 1),
-                                             color: RadarGlass.orange, isOn: mode == view && (!deck || selected == nil)) {
-                                controller.present(mode)
-                            }
-                        }
-                        railDivider
-                        MiniBoxBarButton(icon: "person.2", "Ver fontes e filtros", color: RadarGlass.orange,
-                                         isOn: showSources || controller.browsing) { showSources.toggle() }
-                            .popover(isPresented: $showSources, arrowEdge: .trailing) { sources.environment(\.miniBoxBarTooltipSide, .bottom) }
-                        connectButton
-                        pendingButton
-                        storyButton
-                        if selected == nil { TickerHistoryButton(controller: controller) }
-                        if selected == nil, !items.isEmpty { whisperButton(for: nil) }
-                        notices
-                        railDivider
-                        floatButton
-                        optionsButton
-                        archiveTools
-                    }
-                }.scrollIndicators(.hidden)
+                // The rail is only as tall as its tools; it scrolls only when the window is shorter.
+                ViewThatFits(in: .vertical) {
+                    railTools
+                    ScrollView { railTools }.scrollIndicators(.hidden)
+                }
             }
         }
         .environment(\.miniBoxBarTooltipSide, .trailing)
@@ -520,6 +526,69 @@ private struct TickerSurfaceContent: View {
         .padding(.leading, metrics.space(collapsed ? (floating ? 3 : 5) : (floating ? 6 : 12)))
         .padding(.vertical, metrics.space(floating ? 8 : 14))
         .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private var railTools: some View {
+        VStack(spacing: metrics.space(floating ? 5 : 9)) {
+            MiniBoxBarButton(icon: "person.2", "Ver fontes e filtros", color: RadarGlass.orange,
+                             isOn: showSources || controller.browsing) { showSources.toggle() }
+                .popover(isPresented: $showSources, arrowEdge: .trailing) { sources.environment(\.miniBoxBarTooltipSide, .bottom) }
+            pendingButton
+            if selected == nil { TickerHistoryButton(controller: controller) }
+            storyButton
+            notices
+            railDivider
+            if selected == nil, !items.isEmpty { whisperButton(for: nil) }
+            archiveAllButton
+            archivedButton
+            silenceNotice
+            floatButton
+            railDivider
+            optionsButton
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// Where the segment sits from the content's top-right corner: on the line of the first section header.
+    private var lensInset: (top: CGFloat, trailing: CGFloat) {
+        (metrics.space(floating ? 15 : 26), metrics.space(floating ? 12 : 28))
+    }
+
+    /// The lenses as one segmented capsule at the top right of the content. In the main window the chosen lens shows
+    /// its name; the detached window shows icons only. Each lens has its name and number key on hover; 1 to 5 choose.
+    private func lensSegment(wide: Bool) -> some View {
+        let side = metrics.controlHeight(30)
+        return HStack(spacing: metrics.space(2)) {
+            ForEach(TickerRadarChrome.lenses, id: \.mode) { mode, name, shortcut in
+                let on = mode == view
+                Button { controller.present(mode) } label: {
+                    HStack(spacing: metrics.space(6)) {
+                        Image(systemName: mode.symbolName).font(metrics.font(14, weight: .semibold))
+                        if on && wide { Text(mode.title).font(metrics.font(13, weight: .semibold)).fixedSize() }
+                    }
+                    .foregroundStyle(on ? RadarGlass.orange : RadarGlass.primary)
+                    .padding(.horizontal, metrics.space(on && wide ? 12 : 7))
+                    .frame(minWidth: side, minHeight: side)
+                    .background {
+                        if on {
+                            Capsule().fill(RadarGlass.orange.opacity(0.17)).matchedGeometryEffect(id: "lens", in: lensSpace)
+                        }
+                    }
+                    .miniBoxFocusRing(cornerRadius: side / 2, outset: 0)
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .miniBoxIconLabel(name: name, shortcut: shortcut, side: .bottom)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.pop, value: view)
+        .padding(metrics.space(3))
+        .background(RadarGlass.surface, in: Capsule())
+        .overlay(Capsule().strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 0.5))
+        .fixedSize()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Modos do Radar")
     }
 
     private var sources: some View {
@@ -562,6 +631,7 @@ private struct TickerSurfaceContent: View {
                 TickerPill(title: "Ver") {
                     controller.layout.closedHints.insert(hint.id)
                     controller.present(hint.view)
+                    if hint.id == TickerRadarHint.filteredID { controller.showFiltered = true }
                 }
                 MiniBoxBarButton(icon: "xmark", "Não sugerir mais") { controller.layout.closedHints.insert(hint.id) }
             }
@@ -570,17 +640,6 @@ private struct TickerSurfaceContent: View {
         .padding(.leading, metrics.space(16)).padding(.trailing, metrics.space(8)).padding(.vertical, metrics.space(6))
         .background(MiniBoxGlassAwareFill(solid: palette.elevated, glass: RadarGlass.row),
                     in: RoundedRectangle(cornerRadius: vertical ? 14 : 0))
-    }
-
-    private var connectTitle: String { copiedInstruction ? "Copiado. Cole na IA" : "Conectar IA" }
-
-    private func copyInstruction() {
-        controller.copyAgentInstruction()
-        copiedInstruction = true
-        Task {
-            try? await Task.sleep(for: .seconds(2))
-            copiedInstruction = false
-        }
     }
 
     private func notice(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
@@ -727,9 +786,10 @@ private struct TickerSurfaceContent: View {
         else {
             ScrollViewReader { proxy in
                 switch view {
+                // The columns start under the segment: their headers run to the right edge.
                 case .columns: TickerColumnsView(controller: controller, palette: palette, items: items)
+                    .padding(.top, lensSize.height + lensInset.top)
                 case .recap: TickerRecapView(controller: controller, palette: palette)
-                case .filter: TickerFilterView(controller: controller, palette: palette, items: items)
                 default: feed(width: width, beside: beside).onChange(of: state.selectedItemID) { _, id in if let id { proxy.scrollTo(id) } }
                 }
             }
@@ -743,6 +803,7 @@ private struct TickerSurfaceContent: View {
         // Alone in the window, a narrow list keeps the full rows (Mock A) and wraps the answers under the text.
         let compact = beside && TickerRadarLayout.compactList(width: width, text: metrics.text, wasCompact: compactList)
         let layout: TickerRadarRow.Layout = compact ? .compact : .list(wide: width >= 760 * metrics.text)
+        let lines = lineRows(beside: beside)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(rows.groups) { group in
@@ -753,37 +814,49 @@ private struct TickerSurfaceContent: View {
                     if !controller.layout.isCollapsed(group) {
                         ForEach(group.items) { item in
                             let hides = grouping == .agent && group.id != "requests"
-                            TickerRadarRow(controller: controller, palette: palette, item: item, hidesSource: hides,
-                                           layout: layout, readingSpace: reduceMotion || selected != nil ? nil : readingSpace)
-                                .id(item.id)
+                            if lines {
+                                TickerRadarLineRow(controller: controller, palette: palette, item: item, hidesSource: hides).id(item.id)
+                            } else {
+                                TickerRadarRow(controller: controller, palette: palette, item: item, hidesSource: hides,
+                                               layout: layout, readingSpace: reduceMotion || selected != nil ? nil : readingSpace)
+                                    .id(item.id)
+                            }
                         }
                     }
                 }
                 .animation(reduceMotion ? nil : MiniBoxTheme.Motion.settle, value: controller.inlineSends)
                 ForEach(rows.daily) { group in
                     DisclosureGroup {
-                        ForEach(group.items) { row($0) }
+                        ForEach(group.items) { item in
+                            if lines { TickerRadarLineRow(controller: controller, palette: palette, item: item).id(item.id) } else { row(item) }
+                        }
                     } label: {
                         VStack(alignment: .leading, spacing: metrics.space(4)) {
                             Text("Resumo diário · " + group.title + " · \(group.items.count)").font(metrics.font(13, weight: .semibold))
                             Text(group.items.prefix(3).map(controller.line).joined(separator: " · "))
                                 .lineLimit(2).font(metrics.font(.caption)).foregroundStyle(palette.secondaryText)
                         }
-                    }.padding(metrics.space(10)).background(RadarGlass.row, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }.padding(metrics.space(10))
+                    .background(RadarGlass.row, in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous))
                 }
                 if !cut.isEmpty {
                     if compact { sidebarLine }
-                    TickerFilteredSection(controller: controller, palette: palette, items: cut, compact: compact, inSidebar: compact)
+                    TickerFilteredSection(controller: controller, palette: palette, items: cut, compact: compact, inSidebar: compact, lines: lines)
                 }
             }
-            .padding(.horizontal, metrics.space(compact ? 7 : 24))
-            .padding(.vertical, metrics.space(14))
+            .padding(.horizontal, metrics.space(compact ? 7 : lines ? 12 : 24))
+            .padding(.vertical, metrics.space(lines ? 6 : 14))
         }
         .radarPane(compact)
         .padding(.leading, compact ? (floating ? 4 : 9) : 0)
         .padding(.trailing, compact && floating ? 6 : 0)
         .padding(.vertical, compact ? (floating ? 8 : 12) : 0)
         .onChange(of: compact, initial: true) { _, value in compactList = value }
+    }
+
+    /// One-line rows: the detached Lista, alone in its window.
+    private func lineRows(beside: Bool) -> Bool {
+        TickerRadarLayout.usesLineRows(place: controller.place, view: view, beside: beside)
     }
 
     private var sidebarLine: some View {
@@ -838,8 +911,9 @@ private struct TickerSurfaceContent: View {
         let inset = metrics.space(isGlass ? MiniBoxTheme.GlassShell.margin : 18)
         return VStack(spacing: 0) {
             HStack(spacing: metrics.space(4)) {
+                // Esc goes back from Foco and from a one-line row of the detached Lista, unless a draft would be lost.
                 TickerRadarChrome.backButton(controller)
-                    .keyboardShortcut(deck && !controller.hasUnsavedUserDraft ? .cancelAction : nil)
+                    .keyboardShortcut((deck || lineRows(beside: false)) && !controller.hasUnsavedUserDraft ? .cancelAction : nil)
                 Spacer()
                 HStack(spacing: 5) { cardTools }
                     .padding(.horizontal, 7).padding(.vertical, 2)
