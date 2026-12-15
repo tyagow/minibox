@@ -1277,6 +1277,12 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
     public var toSessionID: String?
     public var wakeRequestedAt: Date?
     public var wakeResult: String?
+    /// Generation 5.1: how many wake attempts ran for the current response.
+    public var wakeAttempts: Int = 0
+    /// Generation 5.1: when the server next retries delivery for an answer without a receipt.
+    public var nextRecoveryAt: Date?
+    /// Generation 5.1: how many times the same response was handed to a listener again.
+    public var redeliveryCount: Int = 0
     public var deliveryError: String?
     public var multiTurn: Bool
     public var requiresEvidence: Bool
@@ -1346,7 +1352,7 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
         case interactionID, status, templateID, provenance, ownerPrincipalID
         case idempotencyKey, payloadHash, expiresAt, viewedAt
         case actions, blocks, input, response, callbackURL, agentReceipt
-        case toSessionID, wakeRequestedAt, wakeResult
+        case toSessionID, wakeRequestedAt, wakeResult, wakeAttempts, nextRecoveryAt, redeliveryCount
         case deliveredToAgentAt, deliveredVia, deliveryError, multiTurn, requiresEvidence, threadMessages, handledReplyRecords
         case decisionSheet
     }
@@ -1404,6 +1410,9 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
         self.toSessionID = try c.decodeIfPresent(String.self, forKey: .toSessionID)
         self.wakeRequestedAt = try c.decodeIfPresent(Date.self, forKey: .wakeRequestedAt)
         self.wakeResult = try c.decodeIfPresent(String.self, forKey: .wakeResult)
+        self.wakeAttempts = try c.decodeIfPresent(Int.self, forKey: .wakeAttempts) ?? 0
+        self.nextRecoveryAt = try c.decodeIfPresent(Date.self, forKey: .nextRecoveryAt)
+        self.redeliveryCount = try c.decodeIfPresent(Int.self, forKey: .redeliveryCount) ?? 0
         self.deliveredToAgentAt = decodedDeliveredAt
         self.deliveredVia = try c.decodeIfPresent(String.self, forKey: .deliveredVia)
         self.deliveryError = try c.decodeIfPresent(String.self, forKey: .deliveryError)
@@ -1610,6 +1619,9 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
         if let toSessionID { dict["to_session_id"] = toSessionID }
         if let wakeRequestedAt { dict["wake_requested_at"] = TickerInteractionRuntime.iso8601String(from: wakeRequestedAt) }
         if let wakeResult { dict["wake_result"] = wakeResult }
+        if wakeAttempts > 0 { dict["wake_attempts"] = wakeAttempts }
+        if let nextRecoveryAt { dict["next_recovery_at"] = TickerInteractionRuntime.iso8601String(from: nextRecoveryAt) }
+        if redeliveryCount > 0 { dict["redelivery_count"] = redeliveryCount }
         if let deliveryError { dict["delivery_error"] = deliveryError }
         if multiTurn { dict["multi_turn"] = true }
         if !threadMessages.isEmpty {
@@ -2329,6 +2341,13 @@ public final class TickerResponseBroker {
         let cleanPrincipal = principalID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanPrincipal.isEmpty else { return nil }
         return principalHeartbeats[cleanPrincipal]
+    }
+
+    /// Generation 5.1 contract (spec 4.8): copy a stored answer to another live session's inbox.
+    /// Returns false until the server lane implements it; the UI hides the action when no session is offered.
+    @discardableResult
+    public func reroute(responseID: UUID, toPrincipalID: String, store: TickerStore = .shared) -> Bool {
+        false
     }
 
     public func liveSessions() -> [(principalID: String, lastSeen: Date)] {
