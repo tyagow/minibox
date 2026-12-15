@@ -219,7 +219,7 @@ extension SettingsContext {
         let picker = SettingEntry(
             id: "agents-wake-folders", pane: .agents, group: group, title: "Acordar só em algumas pastas",
             words: words, state: notes["agents-wake-folders"] ?? state,
-            controls: [.button("Escolher pasta…", symbol: "folder.badge.plus", help: "Liga o gancho só nesta pasta") { [self] in
+            controls: [.button("Escolher pasta…", help: "Liga o gancho só nesta pasta") { [self] in
                 guard let folder = pickFolder("Acordar nesta pasta") else { return nil }
                 agents.addWakeFolder(folder)
                 note("agents-wake-folders", agents.failure.map { .init(kind: .off, text: "Não deu certo. \($0)") }
