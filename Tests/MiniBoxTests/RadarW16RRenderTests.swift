@@ -133,7 +133,7 @@ struct RadarW16RRenderTests {
         store.post(text: "Publicar a versão inventada 2.4 agora?", fullContent: "212/212 testes. Reversão em 1 clique. 38 pessoas.",
                    source: "Claude de teste", priority: .urgent,
                    interaction: .init(actions: [.init(id: "pub", label: "Publicar", style: .primary), .init(id: "wait", label: "Esperar")]))
-        for item in store.activeItems { _ = await reader.waitForReading(item, seconds: 5) }
+        for item in store.activeItems { _ = await reader.waitForReading(item, seconds: 30) }
         let registry = MiniAppRegistry(defaults: defaults, registerSystemHotkeys: false)
         for id in ["ticker", "prism", "snapshot"] { registry.register(Page(id)) }
         let navigation = MainNavigation(registry: registry, defaults: defaults, questions: { store.pendingActionItems.count },

@@ -53,7 +53,8 @@ struct RadarW16RGeometryTests {
     }
 
     /// Scrolled Lista and Foco: the scroll area starts under the toolbar's band, and the band's pixels do not change
-    /// when the content scrolls, so no card, metric, meta line or undo bar ever paints under the toolbar.
+    /// when the content scrolls, so no card, metric, meta line or undo bar ever paints under the toolbar. In Foco the
+    /// band also holds the heading and the pager (W16S); they stay still too.
     @Test func toolbarNeverCoversScrolledCards() async throws {
         let rig = try await RadarW16RRig.make()
         defer { rig.tearDown() }
@@ -69,7 +70,9 @@ struct RadarW16RGeometryTests {
                 still.close()
                 let lens = try #require(log.frames["lens"], "\(label): no toolbar")
                 let content = try #require(log.frames["content"], "\(label): no content")
-                #expect(content.minY >= lens.maxY - 0.5, "\(label): content \(content) starts above the toolbar's foot \(lens.maxY)")
+                // Foco's band holds its heading too (W16S): its cards scroll in the deck's own area under that band.
+                let scrolled = try #require(log.frames[mode == .focus ? "deck.scroll" : "content"], "\(label): no scroll area")
+                #expect(scrolled.minY >= lens.maxY - 0.5, "\(label): scroll area \(scrolled) starts above the toolbar's foot \(lens.maxY)")
 
                 let (window, host) = try await rig.host(size: size, scroll: 150 * text, wrap: Self.logged(log))
                 defer { window.contentView = nil; window.close() }
@@ -78,7 +81,9 @@ struct RadarW16RGeometryTests {
                     #expect(!frame.intersects(lens), "\(label): a scroll area \(frame) runs under the toolbar \(lens)")
                 }
                 let after = try RadarW16RRig.bitmap(host, size: size)
-                let band = CGRect(x: content.minX, y: lens.minY, width: content.width, height: content.minY - lens.minY)
+                // Whole points only: at ×1.44 the scroll area starts mid-pixel, and that pixel row belongs to the scroll.
+                let band = CGRect(x: content.minX, y: lens.minY, width: content.width,
+                                  height: scrolled.minY.rounded(.down) - lens.minY)
                 let change = Self.difference(before, after, in: band.integral)
                 #expect(change <= 2, "\(label): the toolbar band changed by \(change)/255 when the content scrolled")
             }
