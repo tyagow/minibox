@@ -267,11 +267,22 @@ public final class TickerMobileOperatorServer {
         return MiniBoxContextVault.sha256Hex("\(item.id.uuidString)|\(interaction.interactionID)|\(token)")
     }
 
+    /// Whether this device may send answers for the card (the same test decides which actions it receives).
+    private func canSendAnswers(_ item: TickerItem, archived: Bool, device: Device) -> Bool {
+        !archived && item.isAnswerablePendingInteraction && device.scopes.contains("decision.respond")
+            && item.interaction?.ownerPrincipalID.isEmpty == false
+    }
+
+    /// The shared archive rule seen from one device: options it cannot send do not count.
+    private func archiveQuestion(_ item: TickerItem, archived: Bool, device: Device) -> MiniBoxArchiveQuestion {
+        let sendable = canSendAnswers(item, archived: archived, device: device) ? item.archiveOptionCount : 0
+        return item.archiveQuestion(optionCount: sendable)
+    }
+
     private func summary(_ item: TickerItem, archived: Bool, device: Device) throws -> JSON {
         let interaction = item.interaction
-        let canAnswer = !archived && item.isAnswerablePendingInteraction && device.scopes.contains("decision.respond")
         var actions: [JSON] = []
-        if canAnswer, let interaction, !interaction.ownerPrincipalID.isEmpty {
+        if canSendAnswers(item, archived: archived, device: device), let interaction {
             actions = interaction.actions.map { action in
                 var result = action.toDictionary()
                 result["requires_confirmation"] = action.requiresConfirmation
@@ -294,6 +305,8 @@ public final class TickerMobileOperatorServer {
             "is_read": item.isRead, "is_pinned": item.isPinned, "archived_at": date?.ISO8601Format() as Any,
             "has_pending_interaction": item.hasPendingInteraction, "interaction_id": interaction?.interactionID as Any,
             "round_hash": roundHash(item) as Any, "expires_at": expiry?.ISO8601Format() as Any, "actions": actions,
+            "interaction_status": interaction?.effectiveStatus.rawValue as Any,
+            "archive_question": archiveQuestion(item, archived: archived, device: device).rawValue,
             "receipt_phase": interaction?.agentReceipt?.phase.rawValue as Any,
             "receipt_detail": interaction?.agentReceipt?.detail as Any,
             "body_digest": MiniBoxContextVault.sha256Hex(canonicalBody(item)), "is_remote_stream": item.streamID != nil,
@@ -425,6 +438,8 @@ public final class TickerMobileOperatorServer {
         let archived: Bool
         let operation_id: UUID
         let expected_revision: String
+        /// The phone asked "Arquivar sem decidir?" and the person said yes. Only an answerable round needs it.
+        let confirmed_open_question: Bool?
     }
 
     private func archive(_ request: TickerHTTPRequest, _ device: Device, _ value: String) throws -> TickerHTTPResponse {
@@ -436,7 +451,9 @@ public final class TickerMobileOperatorServer {
         let op = Operation(deviceID: device.id, digest: digest, round: nil)
         let archived = isArchived(item)
         guard try fingerprint(item, archived: archived) == command.expected_revision,
-              !command.archived || item.interaction?.effectiveStatus.isOpen != true,
+              // MiniBoxArchivePolicy: a question that cannot be answered never blocks archive.
+              !command.archived || MiniBoxArchivePolicy.allowsArchive(archiveQuestion(item, archived: archived, device: device),
+                                                                     confirmed: command.confirmed_open_question == true),
               command.archived || !archived || store.items.count < TickerStore.maxStoredItems else {
             return try finish(id, op, code: 409)
         }
