@@ -4,7 +4,7 @@ import Testing
 @testable import MiniBoxCore
 @testable import TickerTool
 
-/// W16P: the Foco heading is one line on the lens segment's line, a side card fades under the front card,
+/// W16P: the Foco heading is one line (since W16R directly under the lens band), a side card fades under the front card,
 /// and a side card shows a waiting answer as one line without a Desfazer it cannot click.
 @MainActor @Suite(.serialized)
 struct RadarFocusHeaderTests {
@@ -59,7 +59,8 @@ struct RadarFocusHeaderTests {
         }
     }
 
-    @Test func headingSharesTheLensLineAtEverySize() async throws {
+    /// W16R: the lens segment has its own band above the deck, so the heading starts under the band, close to it.
+    @Test func headingSitsUnderTheLensBandAtEverySize() async throws {
         try await fixture { f in
             for text in ["Publicar a versão inventada?", "Apagar a tabela inventada?", "Qual nome inventado fica?"] {
                 let item = try #require(f.store.post(text: text, interaction: .init(actions: [.init(id: "y", label: "Sim")])))
@@ -75,7 +76,8 @@ struct RadarFocusHeaderTests {
                 let frames = try await Self.frames(of: ["Modos do Radar", "Precisa de você"], in: view, size: size)
                 let lens = try #require(frames["Modos do Radar"], "No lens segment at \(size) \(scale)")
                 let heading = try #require(frames["Precisa de você"], "No heading at \(size) \(scale)")
-                #expect(abs(lens.midY - heading.midY) <= 3, "lens \(lens) heading \(heading) at \(size) \(scale)")
+                #expect(heading.minY >= lens.maxY, "lens \(lens) heading \(heading) at \(size) \(scale)")
+                #expect(heading.minY - lens.maxY <= 40 * scale, "a gap over the heading: lens \(lens) heading \(heading) at \(size) \(scale)")
             }
         }
     }

@@ -69,7 +69,6 @@ struct TickerFocusOrder {
 struct TickerFocusDeck: View {
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.tickerLensReserve) private var lensReserve
     @FocusState private var navigating: Bool
     @FocusState private var focusedWing: UUID?
     @State private var hoveredWing: UUID?
@@ -103,8 +102,8 @@ struct TickerFocusDeck: View {
                     }
                 }
                 .frame(width: width, alignment: .leading)
-                .frame(minHeight: max(0, proxy.size.height - inset - Self.lensLine(metrics).top))
-                .padding(.top, Self.lensLine(metrics).top).padding(.bottom, inset)
+                .frame(minHeight: max(0, proxy.size.height - inset - Self.topInset(metrics)))
+                .padding(.top, Self.topInset(metrics)).padding(.bottom, inset)
                 .padding(.horizontal, margin)
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -149,10 +148,13 @@ struct TickerFocusDeck: View {
             .foregroundStyle(RadarGlass.secondary).shadow(color: .black.opacity(0.5), radius: 2, y: 1)
     }
 
-    /// Where the lens segment of the surface sits: its top inset and its height (`TickerSurfaceView.lensSegment`).
-    /// The deck's heading uses the same line, so the segment never lands on the front card.
-    static func lensLine(_ metrics: MiniBoxScaleMetrics) -> (top: CGFloat, height: CGFloat) {
-        (metrics.space(26), metrics.controlHeight(30) + 2 * metrics.space(3))
+    /// The deck starts just under the lens band of the surface (W16R): the segment has its own band, so the heading
+    /// no longer shares its line and no card scrolls under it.
+    static func topInset(_ metrics: MiniBoxScaleMetrics) -> CGFloat { metrics.space(6) }
+
+    /// The heading's height: one control line, so the pager sits level with the section name.
+    static func headingHeight(_ metrics: MiniBoxScaleMetrics) -> CGFloat {
+        metrics.controlHeight(30) + 2 * metrics.space(3)
     }
 
     /// One line, as in Mock D: the section name, then the pager. The keys live in the tooltips, not in a sentence.
@@ -166,9 +168,7 @@ struct TickerFocusDeck: View {
                 .help(keys).accessibilityHint(keys)
             if many { pager(order, keys: keys) }
         }
-        .frame(minHeight: Self.lensLine(metrics).height)
-        // The heading line leaves the lens segment its corner.
-        .padding(.trailing, max(0, lensReserve - (width < 1160 ? 20 : 32)))
+        .frame(minHeight: Self.headingHeight(metrics))
     }
 
     private func pager(_ order: TickerFocusOrder, keys: String) -> some View {
