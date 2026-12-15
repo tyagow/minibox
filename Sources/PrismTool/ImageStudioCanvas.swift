@@ -542,24 +542,24 @@ struct ImageStudioVersionStrip: View {
                     withAnimation(StudioDusk.motion(reduceMotion)) { reader.scrollTo(id, anchor: .center) }
                 }
             }
-            if state.canCompare {
-                // Two view modes of the picture: icon tools with their names on hover, never icon-and-text capsules.
-                StudioIconButton(symbol: "rectangle.split.2x1", name: "Antes e depois: comparar com a versão anterior", side: .top,
-                                 isOn: state.isComparingBeforeAfter && !state.pro.isSideBySide) {
-                    withAnimation(StudioDusk.motion(reduceMotion)) { state.isComparingBeforeAfter.toggle() }
-                }
-                StudioIconButton(symbol: "square.split.2x1", name: "Ver A e B lado a lado", side: .top, isOn: state.pro.isSideBySide) {
-                    withAnimation(StudioDusk.motion(reduceMotion)) {
-                        state.pro.isSideBySide.toggle()
-                        if state.pro.isSideBySide { state.isComparingBeforeAfter = false }
-                    }
-                }
-            }
+            if state.canCompare { compareButtons }
         }
         .padding(.leading, 4).padding(.trailing, 14).padding(.vertical, 3)
         .studioPanel(radius: 20)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Versões")
+    }
+
+    /// Two view modes of the picture: icon tools with their names on hover, never icon-and-text capsules. Each has its
+    /// own drawn glyph (a wipe with a handle, two separate frames), and the one on screen is lit.
+    private var compareButtons: some View {
+        HStack(spacing: 12) {
+            ForEach(ImageStudioCompareMode.allCases) { (mode: ImageStudioCompareMode) in
+                StudioCompareButton(mode: mode, isOn: state.isCompareModeOn(mode)) {
+                    withAnimation(StudioDusk.motion(reduceMotion)) { state.toggleCompareMode(mode) }
+                }
+            }
+        }
     }
 }
 

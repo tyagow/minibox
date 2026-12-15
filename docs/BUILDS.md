@@ -17,7 +17,20 @@ Formato de cada entrada: `### O que mudou` com itens `- `, e `### Como testar` c
 
 ### O que mudou
 
+- Estúdio: os dois botões de comparar, ao lado das versões, agora têm desenhos diferentes. "Antes e depois" é um quadro só, com metade preenchida e uma divisória com uma bolinha no meio. "Lado a lado" são dois quadros separados, cada um com uma montanha pequena. Os nomes ao passar o mouse continuam os mesmos.
+- Estúdio: o modo de comparar que está na tela fica aceso, com fundo e borda violeta, e o outro fica apagado.
+- Estúdio: com "Lado a lado" ligado, um clique em "Antes e depois" agora troca de modo. Antes, o clique não mudava nada na tela.
+- Estúdio: uma miniatura nunca aparece mais como um quadrado vazio. Enquanto a imagem carrega, ela mostra um quadro claro com um brilho suave que passa de um lado para o outro; quando a imagem chega, ela aparece com um esmaecer. Vale para as versões embaixo da imagem, para a Biblioteca, para a faixa fina da Biblioteca e para a Biblioteca que abre por cima da imagem em janela estreita.
+- Com "Reduzir movimento" ligado (Ajustes do Mac → Acessibilidade → Tela), o brilho fica parado no meio do quadro.
+- Uma imagem que não pode ser lida mostra o quadro claro com um desenho de foto, em vez de um quadrado escuro para sempre.
+
 ### Como testar
+
+1. Abra o Estúdio com uma imagem que já tenha uma edição (v1). Ao lado das versões, compare os dois botões sem passar o mouse: um é um quadro com divisória e bolinha, o outro são dois quadros.
+2. Clique em "Antes e depois": ele fica aceso em violeta e a imagem mostra a divisória. Clique em "Lado a lado": ele acende, o outro apaga e a imagem mostra os dois quadros. Clique de novo em "Antes e depois": volta a divisória. Clique nele outra vez: a comparação fecha e os dois ficam apagados.
+3. Feche e abra o MiniBox e abra o Estúdio. Nas versões e na Biblioteca, cada miniatura aparece primeiro como um quadro claro com brilho e logo vira a imagem. Nenhuma fica como um quadrado escuro vazio.
+4. Deixe a janela estreita (menos de 900 pontos de largura), abra a Biblioteca pela faixa fina e veja o mesmo nas miniaturas que aparecem por cima da imagem.
+5. Ligue "Reduzir movimento" e abra o Estúdio de novo: o brilho das miniaturas que carregam fica parado.
 
 ## Build 512 · 15/12/2026 13:24
 
