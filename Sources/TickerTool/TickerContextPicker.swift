@@ -46,7 +46,7 @@ struct TickerContextPicker: View {
             Button(label) { inspecting = sources.first }
             Button {
                 for source in sources { remove(source.id) }
-            } label: { Image(systemName: "xmark").font(.system(size: metrics.icon(9), weight: .bold)) }
+            } label: { Image(systemName: "xmark").font(metrics.iconFont(9, weight: .bold)) }
             .miniBoxIconLabel(name: "Remover \(label)")
         }.padding(.horizontal, metrics.space(9)).padding(.vertical, metrics.space(5)).background(.secondary.opacity(0.13), in: Capsule())
     }

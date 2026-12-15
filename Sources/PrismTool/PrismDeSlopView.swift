@@ -6,6 +6,7 @@ import SwiftUI
 /// Decisions Needed (Signal Vermilion/Amber), Hard Facts & Numbers (Electric Indigo),
 /// and Hidden Risks & Blind Spots (Rose/Orange) — each with native selectable text and Copy.
 public struct PrismDeSlopView: View {
+    @Environment(\.miniboxScale) private var metrics
     public let report: DeSlopReport
 
     private let indigo = Color(red: 0.36, green: 0.44, blue: 0.96)
@@ -61,7 +62,7 @@ public struct PrismDeSlopView: View {
     private func tldrHeader(_ text: String) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Text("DE-SLOP")
-                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                .font(metrics.font(9.5, weight: .bold, design: .monospaced))
                 .tracking(0.8)
                 .foregroundStyle(.white)
                 .padding(.horizontal, 7)
@@ -104,7 +105,7 @@ public struct PrismDeSlopView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 7) {
                 Image(systemName: symbol)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(metrics.font(11, weight: .semibold))
                     .foregroundStyle(
                         LinearGradient(
                             colors: [accent, secondaryAccent],
@@ -114,13 +115,13 @@ public struct PrismDeSlopView: View {
                     )
 
                 Text(title)
-                    .font(.system(size: 10.5, weight: .bold))
+                    .font(metrics.font(10.5, weight: .bold))
                     .tracking(0.65)
                     .textCase(.uppercase)
                     .foregroundStyle(accent.opacity(0.96))
 
                 Text("\(items.count)")
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .font(metrics.font(10, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.76))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1.5)
@@ -135,9 +136,9 @@ public struct PrismDeSlopView: View {
                     } label: {
                         HStack(spacing: 3.5) {
                             Image(systemName: "doc.on.doc")
-                                .font(.system(size: 9.5, weight: .semibold))
+                                .font(metrics.font(9.5, weight: .semibold))
                             Text("Copy")
-                                .font(.system(size: 10, weight: .medium))
+                                .font(metrics.font(10, weight: .medium))
                         }
                         .foregroundStyle(.white.opacity(0.74))
                         .padding(.horizontal, 7)
@@ -152,7 +153,7 @@ public struct PrismDeSlopView: View {
 
             if items.isEmpty {
                 Text(emptyLabel)
-                    .font(.system(size: 12))
+                    .font(metrics.font(12))
                     .italic()
                     .foregroundStyle(.white.opacity(0.42))
                     .padding(.vertical, 2)

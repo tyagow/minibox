@@ -255,7 +255,7 @@ struct TickerRadarRow: View {
         // The archive icon floats over a space the title always reserves, so the title never reflows on hover.
         .overlay(alignment: .topTrailing) {
             Button { controller.archiveItem(item) } label: {
-                Image(systemName: "archivebox").font(.system(size: metrics.icon(13), weight: .medium))
+                Image(systemName: "archivebox").font(metrics.iconFont(13, weight: .medium))
                     .foregroundStyle(palette.secondaryText)
                     .frame(width: metrics.controlHeight(24), height: metrics.controlHeight(24))
                     .contentShape(Rectangle())

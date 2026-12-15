@@ -43,7 +43,7 @@ struct PrismFluidAnswerView: View {
                 Spacer(minLength: 0)
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")
-                        .font(.system(size: metrics.icon(11.5), weight: .semibold))
+                        .font(metrics.iconFont(11.5, weight: .semibold))
                         .foregroundStyle(secondaryText)
                         .frame(width: metrics.controlHeight(26), height: metrics.controlHeight(26))
                         .contentShape(Rectangle())
@@ -67,7 +67,7 @@ struct PrismFluidAnswerView: View {
                 Button(action: onOpenConversation) {
                     HStack(spacing: metrics.space(5)) {
                         Image(systemName: "bubble.left.and.bubble.right")
-                            .font(.system(size: metrics.icon(11.5), weight: .semibold))
+                            .font(metrics.iconFont(11.5, weight: .semibold))
                         Text("Abrir conversa")
                             .font(metrics.font(12, weight: .semibold))
                             .lineLimit(1)

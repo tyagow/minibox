@@ -93,7 +93,7 @@ public struct TickerDeliveryTrack: View {
     private var compactQuestionLine: some View {
         HStack(alignment: .firstTextBaseline, spacing: metrics.space(6)) {
             Image(systemName: evaluation.symbolName)
-                .font(.system(size: metrics.icon(11), weight: .semibold))
+                .font(metrics.iconFont(11, weight: .semibold))
                 .foregroundStyle(style.inkColor)
                 .accessibilityHidden(true)
             Text(evaluation.text)
@@ -151,7 +151,7 @@ public struct TickerDeliveryTrack: View {
             // High-contrast amber badge with dark ink (R18: never white text on amber).
             let badge = HStack(spacing: metrics.space(4)) {
                 Image(systemName: evaluation.symbolName)
-                    .font(.system(size: metrics.icon(10.5), weight: .bold))
+                    .font(metrics.iconFont(10.5, weight: .bold))
                 Text("Atenção")
                     .font(metrics.font(.micro).weight(.bold))
                     .lineLimit(1)
@@ -180,7 +180,7 @@ public struct TickerDeliveryTrack: View {
         } else {
             HStack(alignment: .firstTextBaseline, spacing: metrics.space(7)) {
                 Image(systemName: evaluation.symbolName)
-                    .font(.system(size: metrics.icon(12), weight: .semibold))
+                    .font(metrics.iconFont(12, weight: .semibold))
                     .foregroundStyle(style.inkColor)
                     .accessibilityHidden(true)
                 Text(evaluation.text)
@@ -287,7 +287,7 @@ public struct TickerDeliveryTrack: View {
                 Circle()
                     .strokeBorder(style.dotColor, lineWidth: 1.25)
                 Image(systemName: markerSymbolName)
-                    .font(.system(size: metrics.icon(9), weight: .bold))
+                    .font(metrics.iconFont(9, weight: .bold))
                     .foregroundStyle(style.badgeInkColor)
             }
             .frame(width: metrics.icon(18), height: metrics.icon(18))
@@ -376,7 +376,7 @@ public struct TickerDeliveryTrack: View {
         return Button(action: action) {
             HStack(spacing: metrics.space(5)) {
                 Image(systemName: symbol)
-                    .font(.system(size: metrics.icon(11), weight: .semibold))
+                    .font(metrics.iconFont(11, weight: .semibold))
                 Text(title)
                     .font(metrics.font(.caption).weight(.semibold))
                     .lineLimit(1)
@@ -411,7 +411,7 @@ public struct TickerDeliveryTrack: View {
                     } label: {
                         HStack(spacing: metrics.space(5)) {
                             Image(systemName: "arrow.triangle.branch")
-                                .font(.system(size: metrics.icon(10), weight: .semibold))
+                                .font(metrics.iconFont(10, weight: .semibold))
                             Text(sessionMenuLabel(session))
                                 .font(metrics.font(.caption).weight(.medium))
                                 .lineLimit(1)
@@ -439,7 +439,7 @@ public struct TickerDeliveryTrack: View {
         let feedbackStyle = MiniBoxTheme.VetoGlass.deliveryToneStyle(for: feedback.succeeded ? .queued : .attention)
         return HStack(alignment: .firstTextBaseline, spacing: metrics.space(6)) {
             Image(systemName: feedback.succeeded ? "arrow.triangle.branch" : feedbackStyle.symbolName)
-                .font(.system(size: metrics.icon(11), weight: .semibold))
+                .font(metrics.iconFont(11, weight: .semibold))
                 .foregroundStyle(feedbackStyle.inkColor)
                 .accessibilityHidden(true)
             Text(feedback.message)
@@ -497,7 +497,7 @@ public struct TickerOverdueAttentionRow: View {
                 HStack(spacing: metrics.space(7)) {
                     HStack(spacing: metrics.space(4)) {
                         Image(systemName: style.symbolName)
-                            .font(.system(size: metrics.icon(10), weight: .bold))
+                            .font(metrics.iconFont(10, weight: .bold))
                         Text("Atenção")
                             .font(metrics.font(.micro).weight(.bold))
                             .lineLimit(1)
@@ -544,7 +544,7 @@ public struct TickerOverdueAttentionRow: View {
             Button(action: onOpen) {
                 HStack(spacing: metrics.space(5)) {
                     Image(systemName: style.symbolName)
-                        .font(.system(size: metrics.icon(10), weight: .bold))
+                        .font(metrics.iconFont(10, weight: .bold))
                     Text(extraCount > 0 ? "\(source) · \(evaluation.shortLabel) +\(extraCount)" : "\(source) · \(evaluation.shortLabel)")
                         .font(metrics.font(.micro).weight(.bold))
                         .lineLimit(1)
@@ -567,7 +567,7 @@ public struct TickerOverdueAttentionRow: View {
     private func dismissButton(size: CGFloat, iconSize: CGFloat) -> some View {
         Button(action: onDismiss) {
             Image(systemName: "xmark")
-                .font(.system(size: metrics.icon(iconSize), weight: .bold))
+                .font(metrics.iconFont(iconSize, weight: .bold))
                 .foregroundStyle(style.inkColor)
                 .frame(width: metrics.controlHeight(size), height: metrics.controlHeight(size))
                 .background(MiniBoxTheme.VetoGlass.row, in: Circle())

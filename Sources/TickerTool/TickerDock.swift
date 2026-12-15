@@ -42,7 +42,7 @@ struct TickerDock: View {
     @State private var checks = 0
     private var sent: some View {
         HStack(spacing: metrics.space(9)) {
-            Image(systemName: "checkmark.circle.fill").font(.system(size: metrics.icon(20), weight: .semibold))
+            Image(systemName: "checkmark.circle.fill").font(metrics.iconFont(20, weight: .semibold))
                 .foregroundStyle(RadarGlass.metric).symbolEffect(.bounce, value: checks)
             Text("Resposta salva no Radar").font(metrics.font(.body).weight(.semibold)).foregroundStyle(palette.primaryText)
         }
@@ -165,7 +165,7 @@ struct TickerDock: View {
                                 focused = nil
                             } label: {
                                 Image(systemName: "chevron.down")
-                                    .font(.system(size: metrics.icon(11), weight: .semibold))
+                                    .font(metrics.iconFont(11, weight: .semibold))
                                     .foregroundStyle(palette.tertiaryText)
                                     .frame(width: metrics.controlHeight(22), height: metrics.controlHeight(22))
                             }
@@ -226,7 +226,7 @@ struct TickerDock: View {
                 } label: {
                     HStack(spacing: metrics.space(5)) {
                         Image(systemName: "sparkles")
-                            .font(.system(size: metrics.icon(11.5), weight: .semibold))
+                            .font(metrics.iconFont(11.5, weight: .semibold))
                             .foregroundStyle(RadarGlass.metric)
                         Text("Conversar")
                             .font(metrics.font(12.5, weight: .semibold))
@@ -413,7 +413,7 @@ struct TickerDock: View {
         Button(action: action) {
             HStack(spacing: metrics.space(4)) {
                 Image(systemName: symbol)
-                    .font(.system(size: metrics.icon(10), weight: .semibold))
+                    .font(metrics.iconFont(10, weight: .semibold))
                 Text(title).lineLimit(1)
             }
             .font(metrics.font(11.5, weight: .semibold))
@@ -534,7 +534,7 @@ struct TickerDock: View {
             }
         } label: {
             HStack(spacing: 5) {
-                Image(systemName: info.symbol).font(.system(size: metrics.icon(isGlass ? 15 : 12), weight: .semibold))
+                Image(systemName: info.symbol).font(metrics.iconFont(isGlass ? 15 : 12, weight: .semibold))
                 if showModelName {
                     Text(info.label).font(metrics.font(.caption).weight(.medium)).lineLimit(1)
                         .frame(maxWidth: metrics.space(160))
@@ -555,7 +555,7 @@ struct TickerDock: View {
         let send = isGlass && symbol == "arrow.up"
         let size = metrics.controlHeight(isGlass ? 34 : 28)
         return Button(action: action) {
-            Image(systemName: symbol).font(.system(size: metrics.icon(13), weight: .semibold))
+            Image(systemName: symbol).font(metrics.iconFont(13, weight: .semibold))
                 .foregroundStyle(isOn || send ? .black : palette.secondaryText)
                 .frame(width: size, height: size)
                 .background(isOn ? color : send ? MiniBoxTheme.GlassShell.send : .white.opacity(0.08), in: Circle()).contentShape(Circle())

@@ -185,7 +185,7 @@ extension ChatView {
         if isMain {
             VStack(spacing: metrics.space(10)) {
                 Image(systemName: session.isEphemeral ? "theatermasks.fill" : "bubble.left.fill")
-                    .font(.system(size: metrics.icon(26) * metrics.text)).foregroundStyle(session.isEphemeral ? PrismChatMode.web.color : prismAccent)
+                    .font(metrics.font(metrics.icon(26))).foregroundStyle(session.isEphemeral ? PrismChatMode.web.color : prismAccent)
                 Text(session.isEphemeral ? "Conversa anônima" : "O que você quer saber?")
                     .font(metrics.font(22, weight: .semibold)).foregroundStyle(MiniBoxTheme.Obsidian.ink).multilineTextAlignment(.center)
                 if let folder = session.workspaceDisplayName {

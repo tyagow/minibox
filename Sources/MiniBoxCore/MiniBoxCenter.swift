@@ -50,6 +50,8 @@ struct MiniBoxCenterLayout: Equatable {
     let dot: CGPoint
     let area: CGRect
     let scale: CGFloat
+    /// The Center is drawn at Tiago's reading scale (`scale`), so its words use the same scale through the type API.
+    var metrics: MiniBoxScaleMetrics { MiniBoxScaleMetrics(text: Double(scale)) }
     let slots: [Slot]
 
     static func dotSide(_ scale: CGFloat) -> CGFloat { 52 * scale }
@@ -287,6 +289,8 @@ struct MiniBoxCenterDot: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let model: MiniBoxCenterModel
     let scale: CGFloat
+    /// The Center is drawn at Tiago's reading scale (`scale`), so its words use the same scale through the type API.
+    var metrics: MiniBoxScaleMetrics { MiniBoxScaleMetrics(text: Double(scale)) }
 
     private var active: Bool { model.isOpen && model.subject == nil }
     private var success: Bool { model.flash == .success }
@@ -340,16 +344,16 @@ struct MiniBoxCenterDot: View {
     @ViewBuilder private var core: some View {
         if model.warning != nil {
             let token = MiniBoxTheme.actionToken(for: .warning)
-            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 15 * scale))
+            Image(systemName: "exclamationmark.triangle.fill").font(metrics.font(15))
                 .foregroundStyle(token.foregroundColor)
                 .frame(width: 28 * scale, height: 28 * scale).background(token.backgroundColor, in: Circle())
         } else if model.badge > 0 {
             Text(model.badge > 99 ? "99+" : "\(model.badge)")
-                .font(.system(size: 14 * scale, weight: .bold, design: .rounded))
+                .font(metrics.font(14, weight: .bold, design: .rounded))
                 .lineLimit(1).minimumScaleFactor(0.7).frame(width: 25 * scale)
                 .foregroundStyle(Ink.radar)
         } else if success {
-            Image(systemName: "checkmark").font(.system(size: 15 * scale, weight: .bold))
+            Image(systemName: "checkmark").font(metrics.font(15, weight: .bold))
                 .foregroundStyle(tint)
         } else {
             Circle().fill(LinearGradient(colors: [Ink.radar, Ink.chat], startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -417,11 +421,11 @@ struct MiniBoxCenterBloom: View {
             Circle().fill(LinearGradient(colors: [Ink.radar, Ink.chat], startPoint: .topLeading, endPoint: .bottomTrailing))
                 .frame(width: 8 * layout.scale, height: 8 * layout.scale)
             if !model.waiting.isEmpty, !reduceMotion {
-                Image(systemName: "circle.dotted").font(.system(size: 22 * layout.scale, weight: .medium)).foregroundStyle(.mint)
+                Image(systemName: "circle.dotted").font(layout.metrics.font(22, weight: .medium)).foregroundStyle(.mint)
                     .symbolEffect(.variableColor.iterative.reversing)
             }
             if layout.form == .ring, !subject.isEmpty {
-                Text(subject).font(.system(size: 10.5 * layout.scale, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                Text(subject).font(layout.metrics.font(10.5, weight: .semibold)).lineLimit(1).truncationMode(.middle)
                     .foregroundStyle(.white).padding(.horizontal, 7 * layout.scale).padding(.vertical, 2.5 * layout.scale)
                     .background(Ink.body.opacity(0.94), in: Capsule())
                     .frame(maxWidth: 104 * layout.scale).offset(y: 30 * layout.scale)
@@ -558,7 +562,7 @@ struct MiniBoxCenterBloom: View {
                     ),
                     lineWidth: (isHot ? 1.6 : 1.1) * layout.scale
                 )
-            Image(systemName: action.symbol).font(.system(size: 15.5 * layout.scale, weight: .semibold))
+            Image(systemName: action.symbol).font(layout.metrics.font(15.5, weight: .semibold))
                 .foregroundStyle(isHot ? Ink.body : action.color)
                 .contentTransition(.symbolEffect(.replace))
                 .symbolEffect(.bounce, value: isHot)
@@ -567,7 +571,7 @@ struct MiniBoxCenterBloom: View {
         .shadow(color: isHot ? action.color.opacity(0.70) : .black.opacity(0.35), radius: (isHot ? 14 : 6) * layout.scale, y: (isHot ? 0 : 2) * layout.scale)
         .overlay(alignment: .topTrailing) {
             if action.badge > 0 {
-                Text("\(action.badge)").font(.system(size: 10.5 * layout.scale, weight: .bold, design: .rounded))
+                Text("\(action.badge)").font(layout.metrics.font(10.5, weight: .bold, design: .rounded))
                     .foregroundStyle(Ink.body).padding(.horizontal, 4.5 * layout.scale)
                     .frame(minWidth: 17 * layout.scale, minHeight: 17 * layout.scale)
                     .background(isHot ? Color.white : action.color, in: Capsule())
@@ -581,14 +585,14 @@ struct MiniBoxCenterBloom: View {
         HStack(spacing: 9 * layout.scale) {
             VStack(alignment: isStacked && !isHot ? .center : .leading, spacing: 1 * layout.scale) {
                 Text(isStacked && !isHot ? action.title.replacingFirstSpace : action.title)
-                    .font(.system(size: (isStacked && !isHot ? 12 : 13) * layout.scale, weight: .semibold)).foregroundStyle(.white)
+                    .font(layout.metrics.font(isStacked && !isHot ? 12 : 13, weight: .semibold)).foregroundStyle(.white)
                     .multilineTextAlignment(.center)
                 if isHot {
-                    Text(action.detail).font(.system(size: 11 * layout.scale)).foregroundStyle(.white.opacity(0.76))
+                    Text(action.detail).font(layout.metrics.font(11)).foregroundStyle(.white.opacity(0.76))
                 }
             }
             if !action.shortcut.isEmpty, isHot || !isStacked {
-                Text(action.shortcut).font(.system(size: 11 * layout.scale, weight: .medium, design: .rounded))
+                Text(action.shortcut).font(layout.metrics.font(11, weight: .medium, design: .rounded))
                     .foregroundStyle(isHot ? action.color : .white.opacity(0.62))
             }
         }

@@ -115,7 +115,14 @@ An icon button may round to a share of its side (`side * 0.32`) so its shape sta
 
 - **Spacing**: `MiniBoxTheme.Space` — 4 · 8 · 12 · 16 · 24 · 32. Pass through `metrics.space(_:)` so density (Compacto, Equilibrado, Amplo, XL) applies.
 - **Type**: `MiniBoxScaleMetrics.Style` — title 18 semibold · headline 14 semibold · body 13 · callout 12 · caption 11 · micro 10 · mono 11.5.
-  Always `metrics.font(.body)` or `metrics.font(size, weight:)`; never `Font.system(size:)` in a view that has metrics.
+  Always `metrics.font(.body)` or `metrics.font(size, weight:, design:)`; never `Font.system(size:)`. `design:` keeps a
+  monospaced or rounded face through the scale. Text follows the size Tiago picks in Ajustes ("Vale para todo o Veto").
+- **Glyphs**: an SF Symbol inside a line of text takes `metrics.font(size)` so it grows with its words. A glyph that fills a
+  button or badge takes `metrics.iconFont(size)`, which grows with the density like the box around it. A glyph in a box of
+  fixed size keeps `.system(size:)` with a `// fixed: <reason>` comment on its line.
+- **Own panels**: a view hosted in its own `NSHostingView` (a toast, a HUD, the SnapShot toolbar) has no scaled window above
+  it. Host it as `MiniBoxScaledRoot(view)` so it reads the text size and follows changes live; a panel of fixed size grows its
+  frame with `metrics.text` too.
 - **Controls**: `metrics.controlHeight(28)` is the smallest target (STYLE_GUIDE §6.3), 30–32 is better. Fields are 32.
 - **Glass shell sizes** (main window only): place 12 · title 23 · headline 16 · body 14 · gap 16 · inset 16 · margin 18 (`GlassShell`).
 
@@ -281,6 +288,9 @@ Add a file to the test's `guarded` list once it is moved onto tokens.
   are counted per file outside `MiniBoxTheme.swift`, `MiniBoxDesignTokens.swift` and `MiniBoxWindowShell.swift`. The counts
   (2026-12-14: 148 colors in 28 files, 159 radii in 25, 75 springs in 27) can only go down: a file over its number fails, and a
   file under it fails until its number is lowered.
+- Fixed font sizes (`.system(size:`) are counted the same way in `fontSizeLiterals`, outside the token files and
+  `MiniBoxDisplayScale.swift`. 2026-12-15: 59 in 16 files, of which 41 wait in the Estúdio and the Radar rail and 18 are glyphs
+  in boxes of fixed size or marks on a screen picture, each with its reason on the line.
 
 ---
 

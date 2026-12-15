@@ -713,7 +713,7 @@ struct TickerFluidLensView: View {
     private var header: some View {
         HStack(spacing: metrics.space(7)) {
             Image(systemName: payload.kind.symbolName)
-                .font(.system(size: metrics.icon(12.5), weight: .semibold))
+                .font(metrics.iconFont(12.5, weight: .semibold))
                 .foregroundStyle(MiniBoxTheme.signalGreen)
             Text(payload.kind.title).lineLimit(1)
                 .font(metrics.font(12.5, weight: .semibold))

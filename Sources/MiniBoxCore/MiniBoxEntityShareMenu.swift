@@ -5,6 +5,7 @@ import SwiftUI
 /// across SnapShot, Prism, Ticker, and all community mini-apps — zero cross-module imports (Rule R01).
 @MainActor
 public struct MiniAppEntityShareMenu: View {
+    @Environment(\.miniboxScale) private var metrics
     public let entityProvider: @MainActor () -> MiniBoxEntity?
     public let kind: MiniBoxEntityKind
     public let excludingAppID: String
@@ -51,7 +52,7 @@ public struct MiniAppEntityShareMenu: View {
             } label: {
                 if compact {
                     Image(systemName: "arrow.up.right.square")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 11.5, weight: .medium))  // fixed: glyph fills a 26 pt button
                         .foregroundStyle(darkChrome ? .white.opacity(0.84) : .primary)
                         .frame(width: 26, height: 26)
                         .background(
@@ -65,9 +66,9 @@ public struct MiniAppEntityShareMenu: View {
                 } else {
                     HStack(spacing: 5) {
                         Image(systemName: "arrow.up.right.square")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(metrics.font(11, weight: .semibold))
                         Text(label)
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(metrics.font(11.5, weight: .medium))
                             .lineLimit(1)
                     }
                     .foregroundStyle(darkChrome ? .white.opacity(0.9) : .primary)

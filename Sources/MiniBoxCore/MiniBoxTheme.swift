@@ -218,6 +218,9 @@ public enum MiniBoxTheme {
 
     // MARK: - Typography Scale
 
+    // Fixed sizes: these older tokens have no callers and stay as reference; views use metrics.font(_:) so their text
+    // follows the size Tiago picks in Ajustes (DesignSystemShellGuardTests.fontSizeLiterals).
+
     public static let fontStageTitle = Font.system(size: 21, weight: .bold)
     public static let fontStageTitleCompact = Font.system(size: 16, weight: .bold)
     public static let fontStageSubtitle = Font.system(size: 12.5, weight: .regular)

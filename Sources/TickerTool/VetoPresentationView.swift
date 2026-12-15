@@ -43,7 +43,7 @@ struct VetoPresentationView: View {
                 if let risk = presentation.risk, !risk.isEmpty {
                     HStack(spacing: metrics.space(6)) {
                         Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: metrics.icon(11), weight: .semibold))
+                            .font(metrics.iconFont(11, weight: .semibold))
                             .foregroundStyle(RadarGlass.amber)
                         Text(risk)
                             .font(metrics.font(12.5, weight: .medium))
@@ -92,7 +92,7 @@ struct VetoPresentationView: View {
                     if TickerMetricVerdict.isCleanZero(label: item.label, value: item.value) {
                         // A zero on a lower-is-better metric is good news: a checkmark, not an empty number.
                         HStack(spacing: metrics.space(6)) {
-                            Image(systemName: "checkmark.circle.fill").font(.system(size: metrics.icon(17), weight: .semibold))
+                            Image(systemName: "checkmark.circle.fill").font(metrics.iconFont(17, weight: .semibold))
                             Text(item.value).font(metrics.font(22, weight: .semibold, design: .rounded)).monospacedDigit().lineLimit(1)
                         }
                         .foregroundStyle(RadarGlass.metric)

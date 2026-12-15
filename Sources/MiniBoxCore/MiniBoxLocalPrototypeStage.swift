@@ -161,7 +161,7 @@ public struct MiniBoxLocalPrototypeStageView: View {
             MiniBoxTheme.hudFill
             VStack(spacing: scale.space(12)) {
                 Image(systemName: "macwindow.on.rectangle")
-                    .font(.system(size: scale.icon(28), weight: .semibold))
+                    .font(scale.iconFont(28, weight: .semibold))
                     .foregroundStyle(mint.backgroundColor)
                 Text(active.link.label)
                     .font(scale.font(.headline))

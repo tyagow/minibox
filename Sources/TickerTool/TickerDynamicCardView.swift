@@ -132,7 +132,7 @@ struct TickerDynamicCardView: View {
                 .frame(width: 3.5)
 
             Image(systemName: tone.symbolName)
-                .font(.system(size: metrics.icon(12.5), weight: .semibold))
+                .font(metrics.iconFont(12.5, weight: .semibold))
                 .foregroundStyle(tone.color)
                 .padding(.top, metrics.space(1.5))
 
@@ -266,7 +266,7 @@ struct TickerDynamicCardView: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: metrics.space(6)) {
                 Image(systemName: "chevron.left.forwardslash.chevron.right")
-                    .font(.system(size: metrics.icon(9.5), weight: .semibold))
+                    .font(metrics.iconFont(9.5, weight: .semibold))
                     .foregroundStyle(RadarGlass.tertiary)
 
                 Text(title ?? "Diff / Code")
@@ -320,7 +320,7 @@ struct TickerDynamicCardView: View {
                 } label: {
                     HStack(spacing: metrics.space(4)) {
                         Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: metrics.icon(9), weight: .semibold))
+                            .font(metrics.iconFont(9, weight: .semibold))
                         Text(isCopied ? "Copiado" : "Copiar")
                             .font(metrics.font(10, weight: .medium))
                     }
@@ -478,7 +478,7 @@ struct TickerDynamicCardView: View {
                     } label: {
                         HStack(alignment: .top, spacing: metrics.space(8.5)) {
                             Image(systemName: isChecked ? "checkmark.square.fill" : "square")
-                                .font(.system(size: metrics.icon(13.5), weight: .semibold))
+                                .font(metrics.iconFont(13.5, weight: .semibold))
                                 .foregroundStyle(isChecked ? RadarGlass.metric : style.secondaryText)
                                 .padding(.top, metrics.space(0.5))
 
@@ -559,7 +559,7 @@ struct TickerDynamicCardView: View {
                     } label: {
                         HStack(alignment: .top, spacing: metrics.space(9)) {
                             Image(systemName: choiceIconName(multiSelect: multiSelect, isSelected: isSelected))
-                                .font(.system(size: metrics.icon(13.5), weight: .semibold))
+                                .font(metrics.iconFont(13.5, weight: .semibold))
                                 .foregroundStyle(isSelected ? accent : style.tertiaryText)
                                 .padding(.top, metrics.space(1))
 

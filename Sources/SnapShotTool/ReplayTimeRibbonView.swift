@@ -942,7 +942,7 @@ private struct ReplayCamera: View {
                 }
                 if let point {
                     Image(systemName: "cursorarrow")
-                        .font(.system(size: 22, weight: .bold))
+                        .font(.system(size: 22, weight: .bold))  // fixed: pointer drawn on a screen picture, sized to the picture not the reading scale
                         .foregroundStyle(.white)
                         .shadow(color: .black, radius: 2)
                         .offset(x: point.x * size.width * factor + x, y: point.y * size.height * factor + y)

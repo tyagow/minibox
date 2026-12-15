@@ -370,7 +370,7 @@ public struct DiskSweepMainView: View {
                 .frame(width: 2.5, height: metrics.space(28))
 
             Image(systemName: symbol)
-                .font(.system(size: metrics.icon(15), weight: .semibold))
+                .font(metrics.iconFont(15, weight: .semibold))
                 .foregroundStyle(edgeColor)
 
             VStack(alignment: .leading, spacing: 2) {
@@ -498,7 +498,7 @@ public struct DiskSweepMainView: View {
                 } label: {
                     HStack(spacing: metrics.space(MiniBoxTheme.Space.s3)) {
                         Image(systemName: symbol)
-                            .font(.system(size: metrics.icon(14), weight: .semibold))
+                            .font(metrics.iconFont(14, weight: .semibold))
                             .foregroundStyle(accent)
                             .frame(width: 20)
 
@@ -515,7 +515,7 @@ public struct DiskSweepMainView: View {
                         Spacer(minLength: metrics.space(MiniBoxTheme.Space.s2))
 
                         Image(systemName: isOpen ? "chevron.down" : "chevron.right")
-                            .font(.system(size: metrics.icon(11), weight: .semibold))
+                            .font(metrics.iconFont(11, weight: .semibold))
                             .foregroundStyle(Glass.tertiary)
                     }
                     .contentShape(Rectangle())
@@ -654,7 +654,7 @@ public struct DiskSweepMainView: View {
                         } label: {
                             HStack(spacing: metrics.space(MiniBoxTheme.Space.s2)) {
                                 Image(systemName: showInspectOnly ? "chevron.down" : "chevron.right")
-                                    .font(.system(size: metrics.icon(10), weight: .semibold))
+                                    .font(metrics.iconFont(10, weight: .semibold))
                                     .foregroundStyle(Glass.tertiary)
                                 Text("ONDE ESTÁ O RESTO (SÓ LEITURA) · \(DiskSweepFormatter.bytes(inspectTotal))")
                                     .font(metrics.font(10, weight: .semibold))
@@ -695,7 +695,7 @@ public struct DiskSweepMainView: View {
                         withAnimation(popMotion) { store.toggleSelection(result.id) }
                     } label: {
                         Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: metrics.icon(15), weight: .medium))
+                            .font(metrics.iconFont(15, weight: .medium))
                             .foregroundStyle(isSelected ? Glass.metric : Glass.tertiary)
                             .frame(width: 24, height: 24)
                             .contentShape(Rectangle())
@@ -704,7 +704,7 @@ public struct DiskSweepMainView: View {
                     .miniBoxIconLabel(name: isSelected ? "Desmarcar \(result.target.title)" : "Marcar \(result.target.title)", side: .bottom)
                 } else {
                     Image(systemName: result.target.symbolName)
-                        .font(.system(size: metrics.icon(13), weight: .medium))
+                        .font(metrics.iconFont(13, weight: .medium))
                         .foregroundStyle(Glass.tertiary)
                         .frame(width: 24, height: 24)
                 }
@@ -735,7 +735,7 @@ public struct DiskSweepMainView: View {
                         store.revealInFinder(path: firstPath)
                     } label: {
                         Image(systemName: "folder")
-                            .font(.system(size: metrics.icon(12), weight: .medium))
+                            .font(metrics.iconFont(12, weight: .medium))
                             .foregroundStyle(Glass.secondary)
                             .frame(width: 26, height: 26)
                             .background(Color.white.opacity(0.08), in: Circle())
@@ -756,7 +756,7 @@ public struct DiskSweepMainView: View {
                         }
                     } label: {
                         Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: metrics.icon(10), weight: .semibold))
+                            .font(metrics.iconFont(10, weight: .semibold))
                             .foregroundStyle(Glass.tertiary)
                             .frame(width: 24, height: 24)
                             .contentShape(Rectangle())
@@ -841,7 +841,7 @@ public struct DiskSweepMainView: View {
                     ForEach(pulse.bootedSimulators) { sim in
                         HStack(spacing: metrics.space(MiniBoxTheme.Space.s2)) {
                             Image(systemName: "iphone")
-                                .font(.system(size: metrics.icon(13), weight: .medium))
+                                .font(metrics.iconFont(13, weight: .medium))
                                 .foregroundStyle(Glass.amber)
                             Text(sim.name)
                                 .font(metrics.font(13, weight: .medium))
@@ -873,7 +873,7 @@ public struct DiskSweepMainView: View {
                     ForEach(pulse.activeBuilds) { build in
                         HStack(spacing: metrics.space(MiniBoxTheme.Space.s2)) {
                             Image(systemName: "hammer")
-                                .font(.system(size: metrics.icon(12), weight: .semibold))
+                                .font(metrics.iconFont(12, weight: .semibold))
                                 .foregroundStyle(Glass.metric)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text("\(build.tool) · \(build.workspaceLabel)")
@@ -980,7 +980,7 @@ public struct DiskSweepMainView: View {
 
             HStack(spacing: metrics.space(MiniBoxTheme.Space.s2)) {
                 Image(systemName: "dot.radiowaves.left.and.right")
-                    .font(.system(size: metrics.icon(13), weight: .semibold))
+                    .font(metrics.iconFont(13, weight: .semibold))
                     .foregroundStyle(MiniBoxTheme.PlaceAccent.radar.color)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Relatórios e alertas no Veto Radar")

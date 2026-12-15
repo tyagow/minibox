@@ -74,7 +74,7 @@ struct PrismSystemContextPopover: View {
                                         onRemoveRecent(recent.id)
                                     } label: {
                                         Image(systemName: "xmark")
-                                            .font(.system(size: metrics.icon(9), weight: .bold))
+                                            .font(metrics.iconFont(9, weight: .bold))
                                             .foregroundStyle(MiniBoxTheme.Obsidian.faint)
                                             .frame(width: metrics.controlHeight(24), height: metrics.controlHeight(24)).contentShape(Rectangle())
                                     }
@@ -89,7 +89,7 @@ struct PrismSystemContextPopover: View {
                     Button(action: onOpenFilePicker) {
                         HStack(spacing: metrics.space(8)) {
                             Image(systemName: "folder.badge.plus")
-                                .font(.system(size: metrics.icon(11.5), weight: .semibold))
+                                .font(metrics.iconFont(11.5, weight: .semibold))
                                 .foregroundStyle(prismAccent)
                             Text("Abrir arquivo (.md, .txt)…")
                                 .font(metrics.font(11.5, weight: .semibold))
@@ -187,7 +187,7 @@ struct PrismSystemContextPopover: View {
         Button(action: action) {
             HStack(alignment: .center, spacing: metrics.space(8)) {
                 Image(systemName: symbol)
-                    .font(.system(size: metrics.icon(11), weight: .semibold))
+                    .font(metrics.iconFont(11, weight: .semibold))
                     .foregroundStyle(isSelected ? prismAccent : MiniBoxTheme.Obsidian.muted)
                     .frame(width: metrics.icon(16))
                 VStack(alignment: .leading, spacing: metrics.space(1.5)) {
@@ -203,7 +203,7 @@ struct PrismSystemContextPopover: View {
                 Spacer(minLength: 4)
                 if isSelected {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: metrics.icon(12)))
+                        .font(metrics.iconFont(12))
                         .foregroundStyle(prismAccent)
                 }
             }
@@ -258,7 +258,7 @@ struct PrismItemMemoryPopover: View {
                                 .controlSize(.mini)
                         } else {
                             Image(systemName: "sparkles")
-                                .font(.system(size: metrics.icon(10), weight: .semibold))
+                                .font(metrics.iconFont(10, weight: .semibold))
                         }
                         Text(session.isDistillingMemory ? "Resumindo…" : "Resumir agora")
                             .font(metrics.font(10.5, weight: .semibold))
@@ -325,7 +325,7 @@ struct PrismItemMemoryPopover: View {
                                         session.removeMemoryNote(at: idx)
                                     } label: {
                                         Image(systemName: "xmark")
-                                            .font(.system(size: metrics.icon(8.5), weight: .bold))
+                                            .font(metrics.iconFont(8.5, weight: .bold))
                                             .foregroundStyle(MiniBoxTheme.Obsidian.faint)
                                             .frame(width: metrics.controlHeight(18), height: metrics.controlHeight(18))
                                             .background(Circle().fill(MiniBoxTheme.Obsidian.pressed))

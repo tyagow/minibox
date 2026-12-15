@@ -672,6 +672,7 @@ public final class MiniBoxModelCatalog {
 
 @MainActor
 public struct MiniBoxModelPicker: View {
+    @Environment(\.miniboxScale) private var metrics
     private static let customTag = "__minibox_custom_model__"
 
     public let backend: MiniBoxAIBackend
@@ -734,7 +735,7 @@ public struct MiniBoxModelPicker: View {
                 HStack(spacing: 6) {
                     TextField(backend.defaultModel, text: $customDraft)
                         .textFieldStyle(.roundedBorder)
-                        .font(.system(size: compact ? 11.5 : 12, design: .monospaced))
+                        .font(metrics.font(compact ? 11.5 : 12, design: .monospaced))
                         .onSubmit { commitCustomModel() }
 
                     Button("Apply") {
@@ -747,7 +748,7 @@ public struct MiniBoxModelPicker: View {
                         isEditingCustom = false
                     } label: {
                         Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(metrics.font(10.5, weight: .semibold))
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -778,7 +779,7 @@ public struct MiniBoxModelPicker: View {
                                     .frame(width: 14, height: 14)
                             } else {
                                 Image(systemName: "arrow.clockwise")
-                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .font(.system(size: 10.5, weight: .semibold))  // fixed: glyph fills the 14 pt slot it shares with the spinner
                                     .foregroundStyle(catalogState.source == .live ? MiniBoxTheme.signalGreen : .secondary)
                                     .frame(width: 14, height: 14)
                             }
@@ -822,23 +823,23 @@ public struct MiniBoxModelPicker: View {
         HStack(spacing: 5) {
             if catalogState.isLoading {
                 Text("Fetching latest \(backend.shortName) models…")
-                    .font(.system(size: 10))
+                    .font(metrics.font(10))
                     .foregroundStyle(.secondary)
             } else if catalogState.source == .live {
                 Circle()
                     .fill(MiniBoxTheme.signalGreen)
                     .frame(width: 5, height: 5)
                 Text("Live from \(backend.shortName) · \(catalogState.models.count) models")
-                    .font(.system(size: 10, weight: .medium))
+                    .font(metrics.font(10, weight: .medium))
                     .foregroundStyle(.secondary)
             } else if let err = catalogState.errorMessage, !err.isEmpty {
                 Text("Built-in list · \(err)")
-                    .font(.system(size: 10))
+                    .font(metrics.font(10))
                     .foregroundStyle(.secondary.opacity(0.85))
                     .lineLimit(1)
             } else {
                 Text("Curated \(backend.shortName) models")
-                    .font(.system(size: 10))
+                    .font(metrics.font(10))
                     .foregroundStyle(.secondary.opacity(0.85))
             }
         }

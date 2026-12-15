@@ -66,7 +66,7 @@ struct PrismStickyScroll<Content: View>: View {
                                     if turn?.isRunning == true {
                                         Text("Nova resposta")
                                         Image(systemName: "circle.fill")
-                                            .font(.system(size: metrics.icon(6)))
+                                            .font(metrics.iconFont(6))
                                             .foregroundStyle(prismAccent)
                                             .symbolEffect(.pulse, options: .repeating)
                                     } else {

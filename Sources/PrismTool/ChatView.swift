@@ -300,7 +300,7 @@ struct ChatView: View {
                 if isDropTargeted {
                     let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous)
                     VStack(spacing: metrics.space(8)) {
-                        Image(systemName: "arrow.down.doc").font(.system(size: metrics.icon(26))).foregroundStyle(prismAccent)
+                        Image(systemName: "arrow.down.doc").font(metrics.iconFont(26)).foregroundStyle(prismAccent)
                         Text("Solte o arquivo, o texto ou o link do YouTube").font(metrics.font(.headline)).foregroundStyle(MiniBoxTheme.Obsidian.ink)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

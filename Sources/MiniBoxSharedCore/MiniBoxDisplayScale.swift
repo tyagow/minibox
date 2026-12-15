@@ -54,8 +54,19 @@ public struct MiniBoxScaleMetrics: Equatable, Sendable {
              design: style == .mono ? .monospaced : .default)
     }
 
+    /// Text at `size` points at 1.0×, grown by the reading scale Tiago picks in Ajustes ("Vale para todo o Veto").
+    /// `design` keeps a monospaced, rounded or serif face through the scale. Use this for every visible label
+    /// instead of `Font.system(size:)`, which stays the same size whatever he picks.
     public func font(_ size: CGFloat, weight: Font.Weight = .regular, design: Font.Design = .default) -> Font {
+        // The one place a point size becomes a font: every other call passes through here.
         .system(size: size * text, weight: weight, design: design)
+    }
+
+    /// An SF Symbol glyph at `size` points at the Equilibrado density, grown with the density like the control box
+    /// around it (`icon(_:)`), not with the reading scale. Use it for a glyph that fills a button or badge; a glyph
+    /// that sits inside a line of text takes `font(_:weight:design:)` so it grows with its words.
+    public func iconFont(_ size: CGFloat, weight: Font.Weight = .regular, design: Font.Design = .default) -> Font {
+        .system(size: icon(size), weight: weight, design: design)
     }
 
     public func space(_ size: CGFloat) -> CGFloat { size * density.factor }

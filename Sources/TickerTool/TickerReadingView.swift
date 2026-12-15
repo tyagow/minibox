@@ -282,7 +282,7 @@ struct TickerReadingView: View {
     private func detachedPrototypeNotice(title: String, symbol: String) -> some View {
         HStack(spacing: metrics.space(8)) {
             Image(systemName: symbol)
-                .font(.system(size: metrics.icon(12), weight: .semibold))
+                .font(metrics.iconFont(12, weight: .semibold))
                 .foregroundStyle(RadarGlass.metric)
             Text(title)
                 .font(metrics.font(12, weight: .semibold))
@@ -415,7 +415,7 @@ struct TickerReadingView: View {
         if needsDecisionWithoutRemoteActions, TickerPassiveDecisionAdapter.analyze(item) == nil {
             HStack(alignment: .top, spacing: metrics.space(8)) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: metrics.icon(12), weight: .semibold))
+                    .font(metrics.iconFont(12, weight: .semibold))
                     .foregroundStyle(RadarGlass.amber)
                     .padding(.top, 2)
                 Text("Este alerta de \(item.source) chegou só como aviso, sem botões de decisão.")

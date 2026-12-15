@@ -114,7 +114,7 @@ struct TickerTheaterAnswerBand: View {
         return VStack(alignment: .leading, spacing: metrics.space(10)) {
             HStack(alignment: .center, spacing: metrics.space(14)) {
                 Image(systemName: evaluation.symbolName)
-                    .font(.system(size: metrics.icon(17), weight: .semibold))
+                    .font(metrics.iconFont(17, weight: .semibold))
                     .foregroundStyle(style.badgeInkColor)
                     .frame(width: metrics.space(36), height: metrics.space(36))
                     .background(style.badgeFillColor, in: Circle())

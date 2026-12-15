@@ -173,7 +173,7 @@ struct ChatList: View {
     private var empty: some View {
         let isSearch = !window.query.isEmpty || window.filter != .all
         return VStack(spacing: metrics.space(8)) {
-            Image(systemName: isSearch ? "magnifyingglass" : "bubble.left").font(.system(size: metrics.icon(20))).foregroundStyle(prismAccent)
+            Image(systemName: isSearch ? "magnifyingglass" : "bubble.left").font(metrics.iconFont(20)).foregroundStyle(prismAccent)
             Text(isSearch ? "Nada encontrado" : "Suas conversas aparecem aqui")
                 .font(metrics.font(.callout).weight(.semibold)).foregroundStyle(ChatStyle.Sidebar.title)
             Text(isSearch ? "Tente outra palavra ou mostre tudo." : "Escreva no campo ao lado ou comece uma nova com ⌘N.")

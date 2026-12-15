@@ -14,6 +14,23 @@ public extension View {
     }
 }
 
+/// The root of a view hosted in its own panel or overlay (a toast, a HUD, the SnapShot toolbar), which has no scaled
+/// window above it. It gives the view Tiago's text size from `store` and follows his changes live, without the
+/// ⌘+ / ⌘− keys and toast of `miniBoxDisplay`. `content` stays readable so a host can swap or inspect its view.
+public struct MiniBoxScaledRoot<Content: View>: View {
+    public let content: Content
+    private let store: MiniBoxDisplayScale
+
+    public init(_ content: Content, store: MiniBoxDisplayScale = .shared) {
+        self.content = content
+        self.store = store
+    }
+
+    public var body: some View {
+        content.environment(\.miniboxScale, store.metrics)
+    }
+}
+
 private struct ScalePinch: ViewModifier {
     let store: MiniBoxDisplayScale
     @State private var initial: Double?
@@ -66,7 +83,7 @@ private struct ScaleSurface: ViewModifier {
             }
             .overlay(alignment: .bottom) {
                 if let toast {
-                    Text(toast).font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                    Text(toast).font(metrics.font(12, weight: .semibold)).monospacedDigit()
                         .padding(.horizontal, 15).padding(.vertical, 7)
                         .background(.regularMaterial, in: Capsule())
                         .overlay(Capsule().strokeBorder(.primary.opacity(0.14)))

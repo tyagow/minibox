@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 import MiniBoxCore
 import PrismTool
@@ -14,6 +15,16 @@ struct MiniBoxDisplayScaleTests {
             #expect(widths[0] < base && widths[25] == base && widths[26] > base)
             #expect(widths[125] == base + 100)
         }
+    }
+
+    @Test("Text follows the reading scale and keeps its design; glyphs follow the density")
+    func typeScale() {
+        let big = MiniBoxScaleMetrics(text: 1.44, density: .xl)
+        #expect(MiniBoxScaleMetrics().font(11, weight: .semibold) == .system(size: 11, weight: .semibold, design: .default))
+        #expect(big.font(11, weight: .semibold, design: .monospaced) == .system(size: 11 * 1.44, weight: .semibold, design: .monospaced))
+        #expect(big.font(12, design: .rounded) != .system(size: 12, design: .rounded))
+        #expect(MiniBoxScaleMetrics(text: 1.44).iconFont(13, weight: .bold) == .system(size: 13, weight: .bold, design: .default))
+        #expect(big.iconFont(13, weight: .bold) == .system(size: 13 * 1.35, weight: .bold, design: .default))
     }
 
     @Test("One preference scales every window and survives a restart")

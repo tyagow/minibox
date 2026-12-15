@@ -1947,7 +1947,7 @@ private struct MiniBoxVisualTheaterStageRoot: View {
             HStack(spacing: metrics.space(10)) {
                 Color.clear.frame(width: 66, height: 1)
                 Image(systemName: "square.grid.2x2")
-                    .font(.system(size: metrics.icon(13), weight: .semibold))
+                    .font(metrics.iconFont(13, weight: .semibold))
                     .foregroundStyle(accent)
                 Text("Teatro · \(title)")
                     .font(metrics.font(13, weight: .semibold))

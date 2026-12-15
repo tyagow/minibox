@@ -107,7 +107,7 @@ struct TickerKPITile: View {
             if clean {
                 HStack(spacing: metrics.space(6)) {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: metrics.icon(17), weight: .semibold))
+                        .font(metrics.iconFont(17, weight: .semibold))
                     Text(metric.value)
                         .font(metrics.font(22, weight: .semibold, design: .rounded))
                         .monospacedDigit()
@@ -143,6 +143,7 @@ struct TickerKPITile: View {
 // MARK: - Native SwiftUI Safe Visual Chart (Zero WebView / Zero Remote JS)
 
 public struct TickerVisualChartView: View {
+    @Environment(\.miniboxScale) private var metrics
     @State private var inspection: Int?
     public let series: TickerChartSeries
     public var accent: Color
@@ -197,7 +198,7 @@ public struct TickerVisualChartView: View {
                     if let inspection, series.points.indices.contains(inspection) {
                         let point = series.points[inspection]
                         Text("\(point.label)  ·  \(tickerFormatNumber(point.value)) \(series.unit ?? "")")
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .font(metrics.font(11, weight: .semibold, design: .monospaced))
                             .foregroundStyle(style.primaryText).lineLimit(1)
                     } else {
                         axisRow.frame(minHeight: 14)
@@ -206,10 +207,10 @@ public struct TickerVisualChartView: View {
             } else {
                 HStack(spacing: 6) {
                     Image(systemName: "chart.xyaxis.line")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(metrics.font(11, weight: .medium))
                         .foregroundStyle(style.tertiaryText)
                     Text("Aguardando a série de dados…")
-                        .font(.system(size: 11.5))
+                        .font(metrics.font(11.5))
                         .foregroundStyle(style.secondaryText)
                 }
                 .frame(maxWidth: .infinity, minHeight: compact ? 40 : 56)
@@ -227,12 +228,12 @@ public struct TickerVisualChartView: View {
         HStack(alignment: .center, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Text(series.title)
-                    .font(.system(size: compact ? 11.5 : 12.5, weight: .semibold))
+                    .font(metrics.font(compact ? 11.5 : 12.5, weight: .semibold))
                     .foregroundStyle(style.primaryText)
                     .lineLimit(1)
                 if let unit = series.unit, !unit.isEmpty {
                     Text(unit)
-                        .font(.system(size: compact ? 10 : 10.5, weight: .medium))
+                        .font(metrics.font(compact ? 10 : 10.5, weight: .medium))
                         .foregroundStyle(style.tertiaryText)
                         .lineLimit(1)
                 }
@@ -266,10 +267,10 @@ public struct TickerVisualChartView: View {
     private func statLabel(_ label: String, value: String, color: Color) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             Text(label)
-                .font(.system(size: 11, weight: .medium))
+                .font(metrics.font(11, weight: .medium))
                 .foregroundStyle(style.tertiaryText)
             Text(value)
-                .font(.system(size: compact ? 11 : 12, weight: .semibold, design: .rounded))
+                .font(metrics.font(compact ? 11 : 12, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(color)
         }
@@ -285,10 +286,10 @@ public struct TickerVisualChartView: View {
             .frame(width: 12, height: 2)
 
             Text("limite")
-                .font(.system(size: 11, weight: .medium))
+                .font(metrics.font(11, weight: .medium))
                 .foregroundStyle(style.tertiaryText)
             Text(tickerFormatNumber(threshold))
-                .font(.system(size: compact ? 11 : 12, weight: .semibold, design: .rounded))
+                .font(metrics.font(compact ? 11 : 12, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(style.secondaryText)
         }
@@ -435,7 +436,7 @@ public struct TickerVisualChartView: View {
                 let above = isAboveThreshold(pt.value)
                 if pt.value == 0 && zeroIsClean {
                     Image(systemName: "checkmark")
-                        .font(.system(size: min(11, max(7, barW * 0.8)), weight: .bold))
+                        .font(.system(size: min(11, max(7, barW * 0.8)), weight: .bold))  // fixed: glyph sized to the chart bar it marks
                         .foregroundStyle(MiniBoxTheme.signalGreen)
                         .frame(width: barW, height: 12, alignment: .bottom)
                         .accessibilityLabel("\(pt.label): zero")
@@ -466,7 +467,7 @@ public struct TickerVisualChartView: View {
         return HStack(spacing: 0) {
             ForEach(Array(labels.enumerated()), id: \.offset) { idx, label in
                 Text(label)
-                    .font(.system(size: 9.5, weight: .medium))
+                    .font(metrics.font(9.5, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(style.tertiaryText)
                     .lineLimit(1)

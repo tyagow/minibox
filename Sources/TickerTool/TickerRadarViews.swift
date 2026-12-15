@@ -269,7 +269,7 @@ struct TickerRecapView: View {
         return Circle().fill(place.color).frame(width: side, height: side)
             .overlay {
                 if count > 1 {
-                    Text("\(count)").font(.system(size: metrics.icon(10), weight: .bold)).monospacedDigit()
+                    Text("\(count)").font(metrics.iconFont(10, weight: .bold)).monospacedDigit()
                         .foregroundStyle(MiniBoxTheme.Obsidian.darkInk)
                 }
             }
@@ -366,7 +366,7 @@ struct TickerDecisionBar: View {
                 let style = MiniBoxTheme.VetoGlass.deliveryToneStyle(for: eval.tone)
                 HStack(spacing: metrics.space(5)) {
                     Image(systemName: eval.symbolName)
-                        .font(.system(size: metrics.icon(11), weight: .semibold))
+                        .font(metrics.iconFont(11, weight: .semibold))
                         .accessibilityHidden(true)
                     Text("\(answered.source): \(eval.shortLabel)").lineLimit(1)
                 }
@@ -382,7 +382,7 @@ struct TickerDecisionBar: View {
 
     private func step(_ symbol: String, _ title: String, _ offset: Int, isOn: Bool) -> some View {
         Button { controller.moveSelection(by: offset) } label: {
-            Image(systemName: symbol).font(.system(size: metrics.icon(13), weight: .semibold))
+            Image(systemName: symbol).font(metrics.iconFont(13, weight: .semibold))
                 .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28)).contentShape(Rectangle())
         }
         .foregroundStyle(palette.secondaryText).opacity(isOn ? 1 : 0.3).disabled(!isOn)

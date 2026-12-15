@@ -224,7 +224,7 @@ public struct PrismVisualCanvasView: View {
     private func control(_ symbol: String, _ title: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: metrics.icon(11), weight: .medium))
+                .font(metrics.iconFont(11, weight: .medium))
                 .frame(width: metrics.controlHeight(25), height: metrics.controlHeight(24))
                 .contentShape(Rectangle())
         }

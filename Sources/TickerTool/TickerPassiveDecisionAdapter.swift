@@ -232,7 +232,7 @@ struct TickerPassiveDecisionAdapterView: View {
     private var header: some View {
         HStack(alignment: .top, spacing: metrics.space(8)) {
             Image(systemName: "list.number")
-                .font(.system(size: metrics.icon(13), weight: .semibold))
+                .font(metrics.iconFont(13, weight: .semibold))
                 .foregroundStyle(warning.foregroundColor)
                 .padding(.top, 1)
                 .accessibilityHidden(true)

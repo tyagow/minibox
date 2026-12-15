@@ -402,7 +402,7 @@ private struct GlassGhostButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: metrics.icon(15), weight: .medium))
+            Image(systemName: symbol).font(metrics.iconFont(15, weight: .medium))
                 .foregroundStyle(isOn || isHovering ? MiniBoxTheme.Obsidian.ink : MainGlassPalette.quiet)
                 .shadow(color: .black.opacity(0.7), radius: 1, y: 1)
                 .frame(width: metrics.controlHeight(30), height: metrics.controlHeight(30))

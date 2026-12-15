@@ -575,7 +575,7 @@ public struct TickerFaixaSpatialSlotsView: View {
 
                     if isSpeaking {
                         Image(systemName: "waveform")
-                            .font(.system(size: metrics.icon(10), weight: .semibold))
+                            .font(metrics.iconFont(10, weight: .semibold))
                             .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                     }
                 }

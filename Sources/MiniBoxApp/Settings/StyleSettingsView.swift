@@ -62,7 +62,7 @@ struct StyleSettingsView: View {
 
     private func nudge(_ symbol: String, _ name: String, by step: Double) -> some View {
         Button { context.setStyle(MiniBoxAppearanceMath.clamp(appearance.level + step)) } label: {
-            Image(systemName: symbol).font(.system(size: scale.icon(12), weight: .semibold))
+            Image(systemName: symbol).font(scale.iconFont(12, weight: .semibold))
                 .frame(width: scale.controlHeight(26), height: scale.controlHeight(26))
                 .background(MiniBoxTheme.Obsidian.hover, in: Circle())
                 .contentShape(Circle())
@@ -111,7 +111,7 @@ struct StylePreviewCard: View {
                             .strokeBorder(isOn ? MiniBoxTheme.VetoGlass.metric : SettingsLook.line, lineWidth: isOn ? 2 : 1)
                     }
                 HStack(spacing: scale.space(6)) {
-                    Image(systemName: step.symbol).font(.system(size: scale.icon(12), weight: .semibold))
+                    Image(systemName: step.symbol).font(scale.iconFont(12, weight: .semibold))
                     Text(step.title).font(scale.font(13.5, weight: .semibold))
                     if isOn { Text("em uso").font(scale.font(11.5)).foregroundStyle(MiniBoxTheme.VetoGlass.metric) }
                 }

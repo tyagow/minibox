@@ -962,7 +962,9 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             return
         }
 
-        let size = NSSize(width: 512, height: 296)
+        // The panel grows with the text size, so the form keeps the room it has at 1.0×.
+        let text = config.displayScale.metrics.text
+        let size = NSSize(width: ceil(512 * text), height: ceil(296 * text))
         let screen = activeScreen() ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let origin = NSPoint(
@@ -1007,10 +1009,10 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             },
             onCancel: { [weak self] in self?.dismissQuickPost() }
         )
-        let host = NSHostingView(rootView: view)
+        let host = NSHostingView(rootView: MiniBoxScaledRoot(view, store: config.displayScale))
         host.sizingOptions = []
         panel.contentView = host
-        MiniBoxWindowPolicy.shared.install(panel, key: "minibox.ticker.post", minimum: CGSize(width: 496, height: 320))
+        MiniBoxWindowPolicy.shared.install(panel, key: "minibox.ticker.post", minimum: CGSize(width: ceil(496 * text), height: ceil(320 * text)))
         MiniBoxWindowDragInstaller.install(on: panel)
         panel.alphaValue = 0
         panel.makeKeyAndOrderFront(nil)
@@ -1150,6 +1152,7 @@ struct TickerHUDPalette {
 }
 
 struct TickerQuickPostView: View {
+    @Environment(\.miniboxScale) private var metrics
     @Bindable var config: TickerConfigStore
     let onPost: (String, String, String, String, TickerPriority, String) -> Void
     let onCancel: () -> Void
@@ -1178,14 +1181,14 @@ struct TickerQuickPostView: View {
                     .shadow(color: palette.accent.opacity(0.55), radius: 3)
 
                 Text("Escrever um aviso no Radar")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(metrics.font(13, weight: .semibold))
                     .foregroundStyle(palette.primaryText)
 
                 Spacer()
 
                 Button(action: onCancel) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 9.5, weight: .bold))
+                        .font(.system(size: 9.5, weight: .bold))  // fixed: glyph fills a 20 pt button
                         .foregroundStyle(palette.secondaryText)
                         .frame(width: 20, height: 20)
                         .background(Circle().fill(palette.card))
@@ -1198,30 +1201,30 @@ struct TickerQuickPostView: View {
             // Headline
             TextField("Aviso, novidade ou lembrete…", text: $headline)
                 .textFieldStyle(.roundedBorder)
-                .font(.system(size: 13, design: config.fontStyle.fontDesign))
+                .font(metrics.font(13, design: config.fontStyle.fontDesign))
                 .focused($headlineFocused)
                 .onSubmit(submitIfValid)
 
             // Optional Details
             TextField("Contexto ou detalhes (opcional)…", text: $details, axis: .vertical)
                 .textFieldStyle(.roundedBorder)
-                .font(.system(size: 11.5))
+                .font(metrics.font(11.5))
                 .lineLimit(2...4)
 
             // Source, Channel & Priority Row
             HStack(spacing: 8) {
                 TextField("Origem", text: $source)
                     .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 11.5))
+                    .font(metrics.font(11.5))
                     .frame(width: 108)
 
                 HStack(spacing: 3) {
                     Text("#")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .font(metrics.font(11, weight: .semibold, design: .monospaced))
                         .foregroundStyle(palette.tertiaryText)
                     TextField("canal", text: $channel)
                         .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 11.5, design: .monospaced))
+                        .font(metrics.font(11.5, design: .monospaced))
                 }
                 .frame(width: 112)
 
@@ -1238,7 +1241,7 @@ struct TickerQuickPostView: View {
             HStack(spacing: 8) {
                 TextField("Link https:// (opcional)…", text: $linkURL)
                     .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 11.5, design: .monospaced))
+                    .font(metrics.font(11.5, design: .monospaced))
                     .onSubmit(submitIfValid)
 
                 Button("Cancelar", action: onCancel)
