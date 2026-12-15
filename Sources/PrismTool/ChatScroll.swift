@@ -27,6 +27,8 @@ struct PrismStickyScroll<Content: View>: View {
     var count = 1
     /// A turn to bring to the top, after a search opened it.
     var focus: ChatTurnFocus?
+    /// The width of the page under the turns. The jump pill sits on the page's trailing edge, not on the window's.
+    var pageWidth: CGFloat = .infinity
     @ViewBuilder let content: Content
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -57,7 +59,7 @@ struct PrismStickyScroll<Content: View>: View {
                     proxy.scrollTo(focus.turn, anchor: .top)
                 }
             }
-            .overlay(alignment: .bottomTrailing) {
+            .overlay(alignment: .bottom) {
                 if away || !autoScrollOnFinish {
                     HStack(spacing: metrics.space(6)) {
                         if away {
@@ -96,6 +98,11 @@ struct PrismStickyScroll<Content: View>: View {
                     .overlay(Capsule().strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 0.75))
                     .shadow(color: .black.opacity(0.32), radius: 8, y: 3)
                     .padding(metrics.space(12))
+                    // On the page, like the source card and the composer: at a wide window the scroll view is much
+                    // wider than the reading column, and its right edge left the pill floating outside the page.
+                    .frame(maxWidth: pageWidth, alignment: .trailing)
+                    .padding(.horizontal, metrics.space(ChatStyle.Thread.pageMargin))
+                    .frame(maxWidth: .infinity)
                     .transition(.opacity)
                 }
             }
