@@ -419,7 +419,7 @@ struct TickerTheaterStageView: View {
             if !started {
                 started = true
                 depth = startDepth
-                questionIndex = startQuestion
+                questionIndex = Self.openingQuestion(directorScript(for: item), requested: startQuestion)
             }
         }
         .onChange(of: item.interaction?.threadMessages.count ?? 0) { old, new in
@@ -533,6 +533,14 @@ struct TickerTheaterStageView: View {
         item.interaction?.decisionSheet == nil
             && item.visual?.visualMock.flatMap(TickerReadingView.sandboxMock(from:)) == nil
             && !usesLocalPrototype(item)
+    }
+
+    /// The brief above the stage already says "Nada para fazer.", so a first question that only answers
+    /// "Este relatório não pede nada a você." is skipped: the Roteiro opens on "O que aconteceu?".
+    nonisolated static func openingQuestion(_ script: TheaterDirectorScript, requested: Int) -> Int {
+        guard requested == 0, script.questions.count > 1, script.questions[0].kind == .decide,
+              script.decisions.isEmpty else { return requested }
+        return 1
     }
 
     private func directorScript(for item: TickerItem) -> TheaterDirectorScript {
