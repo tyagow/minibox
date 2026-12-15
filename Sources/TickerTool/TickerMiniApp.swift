@@ -48,6 +48,8 @@ public final class TickerMiniApp: MiniApp {
         let hud = TickerHUDController(store: store, config: config)
         self.hudController = hud
         mainRadar = TickerHUDController(store: store, config: config, place: .main)
+        // One Teatro for both Radars: it speaks through the detached Radar, the one that receives every arrival.
+        mainRadar.theaterOwner = hud
         let poller = TickerFeedPoller(store: store)
         self.feedPoller = poller
 

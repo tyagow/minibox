@@ -13,11 +13,24 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
 
     private var window: NSWindow?
     private var currentItemID: UUID?
+    private weak var currentController: TickerHUDController?
     private var frameBeforeEdgeToEdge: NSRect?
 
-    func open(item: TickerItem, controller: TickerHUDController) {
+    /// Call it only through `TickerHUDController.openTheater(_:)`, the one entry point.
+    func open(item: TickerItem, controller: TickerHUDController, screen requested: NSScreen? = nil) {
         guard NSApp != nil else { return }
+        let screen = requested ?? controller.anchorScreen ?? MiniBoxWindowPolicy.currentScreen
+        // The same card is already on stage: bring it forward and keep the depth and the question the user is on.
+        if let existing = window, existing.isVisible, Self.keepsStage(showing: currentItemID, through: currentController,
+                                                                       opening: item.id, through: controller) {
+            // showHere is the one way to the front; it keeps the green button as MiniBoxWindowPolicy.show does.
+            let behavior = existing.collectionBehavior
+            existing.showHere()
+            if behavior.contains(.fullScreenPrimary) { existing.collectionBehavior = behavior }
+            return
+        }
         currentItemID = item.id
+        currentController = controller
         frameBeforeEdgeToEdge = nil
 
         let root = TickerTheaterStageView(
@@ -34,7 +47,6 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
         .environment(\.miniboxScale, controller.config.displayScale.metrics)
         .environment(\.colorScheme, .dark)
 
-        let screen = controller.anchorScreen ?? MiniBoxWindowPolicy.currentScreen
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let size = Self.openingSize(in: visible)
 
@@ -49,6 +61,7 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
                 existing.contentView = host
             }
             MiniBoxWindowPolicy.shared.show(existing, on: screen)
+            fitDiretor(existing)
             return
         }
 
@@ -65,6 +78,39 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
         MiniBoxWindowPolicy.shared.install(win, key: "minibox.ticker.theater.v2", minimum: CGSize(width: 904, height: 600))
         window = win
         MiniBoxWindowPolicy.shared.show(win, on: screen)
+        fitDiretor(win)
+    }
+
+    /// Opening again what is already on stage, through the same Radar, changes nothing.
+    nonisolated static func keepsStage(showing shown: UUID?, through owner: AnyObject?, opening id: UUID, through controller: AnyObject) -> Bool {
+        shown == id && owner === controller
+    }
+
+    /// A reopen restores the frame the user left. Below the Diretor's size that frame hides the ROTEIRO rail and
+    /// cuts the answer, so the window grows back around its center before it is seen.
+    private func fitDiretor(_ win: NSWindow) {
+        guard !win.styleMask.contains(.fullScreen), let visible = win.screen?.visibleFrame else { return }
+        let target = Self.diretorFrame(win.frame, in: visible)
+        if target != win.frame { win.setFrame(target, display: true) }
+    }
+
+    /// The smallest window where the Diretor shows its rail and its whole answer: 1 104 × 680 pt, or the opening size
+    /// on a screen too small for that. A larger saved frame is kept.
+    static func diretorMinimum(in visible: NSRect) -> NSSize {
+        let opening = openingSize(in: visible)
+        return NSSize(width: min(opening.width, MiniBoxWindowLayout.grid(TheaterDirectorType.railFrom + 4)),
+                      height: min(opening.height, 680))
+    }
+
+    static func diretorFrame(_ saved: NSRect, in visible: NSRect) -> NSRect {
+        let floor = diretorMinimum(in: visible)
+        let size = NSSize(width: min(visible.width, max(saved.width, floor.width)),
+                          height: min(visible.height, max(saved.height, floor.height)))
+        guard size != saved.size else { return saved }
+        var frame = NSRect(x: saved.midX - size.width / 2, y: saved.midY - size.height / 2, width: size.width, height: size.height)
+        frame.origin.x = min(max(frame.minX, visible.minX), visible.maxX - size.width)
+        frame.origin.y = min(max(frame.minY, visible.minY), visible.maxY - size.height)
+        return frame.integral
     }
 
     /// A comfortable reading window, never a full-screen slab: at most 1320 × 960 pt, smaller on small screens.
@@ -110,6 +156,7 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
         }
         frameBeforeEdgeToEdge = nil
         currentItemID = nil
+        currentController = nil
     }
 
     private func teardownWindow(_ win: NSWindow) {
@@ -117,6 +164,7 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
         win.contentView = nil
         frameBeforeEdgeToEdge = nil
         currentItemID = nil
+        currentController = nil
     }
 }
 

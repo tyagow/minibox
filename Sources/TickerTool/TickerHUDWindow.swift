@@ -103,6 +103,9 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     private var quickPostPanel: TickerQuickPostPanel?
     public let presentationMode: MiniBoxPresentationModeStore
     @ObservationIgnored var fluid: TickerFluidCoordinator!
+    /// The controller Teatro speaks through. The main window's Radar points at the detached Radar's controller, so a
+    /// Teatro opened from either window keeps one reply target, one sent mark and one dictation state. Nil: this one.
+    @ObservationIgnored weak var theaterOwner: TickerHUDController?
     private var expiryTimer: Timer?
     private var frameBeforeGesture: NSRect?
     private var frameBeforeTemporaryExpand: NSRect?

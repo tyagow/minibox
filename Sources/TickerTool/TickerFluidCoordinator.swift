@@ -263,8 +263,7 @@ final class TickerFluidCoordinator {
                 controller: controller,
                 itemID: item.id,
                 onOpenTheater: { [weak controller] in
-                    guard let controller else { return }
-                    TickerTheaterWindowController.shared.open(item: item, controller: controller)
+                    controller?.openTheater(item)
                 },
                 onResizeBegin: { [weak self] in self?.scene.beginResize(role: .lens) },
                 onResize: { [weak self] frame in self?.scene.continueResize(role: .lens, frame: frame) },
@@ -413,11 +412,7 @@ final class TickerFluidCoordinator {
             toggleMaximizeReading()
             return true
         }
-        if mods == [.command, .shift], key == "t",
-           let item = controller.store.items.first(where: { $0.id == controller.state.selectedItemID }) {
-            TickerTheaterWindowController.shared.open(item: item, controller: controller)
-            return true
-        }
+        // ⌘⇧T is the window-level `tickerTheaterShortcut` of the reading view, the same as every Radar window.
         return false
     }
 
