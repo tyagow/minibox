@@ -126,6 +126,17 @@ final class TickerReplyWake {
                              turn: .init(role: .agent, text: result, modelLabel: "Radar"), kind: .wake)
     }
 
+    func question(_ origin: TickerReplyOrigin, recipient: String, id: String, revision: UUID, store: TickerStore) {
+        guard automatic, let thread = origin.threadID, let environment = origin.environmentID else { return }
+        let notice = "Veto Radar has a question. Read ticker_inbox with session_id=\(recipient). Check interaction_id=\(id) and question_revision=\(revision.uuidString). This notice approves nothing."
+        Task { [weak self, weak store] in
+            _ = await self?.send(notice, thread: thread, environment: environment) {
+                guard let state = store?.item(interactionID: id)?.interaction else { return false }
+                return state.questionRevision == revision && state.effectiveStatus.isOpen
+            }
+        }
+    }
+
     private func send(_ notice: String, thread: String, environment: String, pending: () -> Bool) async -> String {
         do {
             let info = try await command(["thread", "show", thread, "--messages", "0", "--json"], nil)

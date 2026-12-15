@@ -1280,6 +1280,22 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
     public var deliveredToAgentAt: Date?
     public var deliveredVia: String?
     public var toSessionID: String?
+    public var toOrigin: TickerReplyOrigin?
+    public var questionRevision = UUID()
+    public var questionDeliveredAt: Date?
+    public var questionEscalatesAt: Date?
+    public var escalatedToHumanAt: Date?
+    var expiryDeliveredAt: Date?
+
+    mutating func beginQuestion(at date: Date) {
+        questionRevision = UUID()
+        questionDeliveredAt = nil
+        escalatedToHumanAt = nil
+        expiryDeliveredAt = nil
+        if toSessionID != nil {
+            questionEscalatesAt = date.addingTimeInterval(min(60, (expiresAt?.timeIntervalSince(date) ?? 120) / 2))
+        }
+    }
     public var wakeRequestedAt: Date?
     public var wakeResult: String?
     /// Generation 5.1: how many wake attempts ran for the current response.
@@ -1372,6 +1388,7 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
         case interactionID, status, templateID, provenance, ownerPrincipalID
         case idempotencyKey, payloadHash, expiresAt, viewedAt
         case actions, blocks, input, response, callbackURL, agentReceipt
+        case questionRevision, questionDeliveredAt, questionEscalatesAt, escalatedToHumanAt, expiryDeliveredAt, toOrigin
         case toSessionID, wakeRequestedAt, wakeResult, wakeAttempts, nextRecoveryAt, redeliveryCount
         case deliveredToAgentAt, deliveredVia, deliveryError, multiTurn, requiresEvidence, threadMessages, handledReplyRecords
         case decisionSheet
@@ -1428,6 +1445,12 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
         }
         self.agentReceipt = decodedReceipt
         self.toSessionID = try c.decodeIfPresent(String.self, forKey: .toSessionID)
+        toOrigin = try c.decodeIfPresent(TickerReplyOrigin.self, forKey: .toOrigin)
+        questionRevision = try c.decodeIfPresent(UUID.self, forKey: .questionRevision) ?? UUID()
+        questionDeliveredAt = try c.decodeIfPresent(Date.self, forKey: .questionDeliveredAt)
+        questionEscalatesAt = try c.decodeIfPresent(Date.self, forKey: .questionEscalatesAt)
+        escalatedToHumanAt = try c.decodeIfPresent(Date.self, forKey: .escalatedToHumanAt)
+        expiryDeliveredAt = try c.decodeIfPresent(Date.self, forKey: .expiryDeliveredAt)
         self.wakeRequestedAt = try c.decodeIfPresent(Date.self, forKey: .wakeRequestedAt)
         self.wakeResult = try c.decodeIfPresent(String.self, forKey: .wakeResult)
         self.wakeAttempts = try c.decodeIfPresent(Int.self, forKey: .wakeAttempts) ?? 0
@@ -1637,6 +1660,9 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
         }
         if let deliveredVia { dict["delivered_via"] = deliveredVia }
         if let toSessionID { dict["to_session_id"] = toSessionID }
+        dict["question_revision"] = questionRevision.uuidString
+        dict["question_delivered_at"] = questionDeliveredAt.map(TickerInteractionRuntime.iso8601String)
+        dict["escalated_to_human_at"] = escalatedToHumanAt.map(TickerInteractionRuntime.iso8601String)
         if let wakeRequestedAt { dict["wake_requested_at"] = TickerInteractionRuntime.iso8601String(from: wakeRequestedAt) }
         if let wakeResult { dict["wake_result"] = wakeResult }
         if wakeAttempts > 0 { dict["wake_attempts"] = wakeAttempts }
@@ -2421,6 +2447,39 @@ public final class TickerResponseBroker {
         inboxWaits[principalID]?.cancel()
     }
 
+    func routeQuestion(_ item: TickerItem, store: TickerStore, resuming: Bool = false) {
+        guard let state = item.interaction, let recipient = state.toSessionID, state.status.isOpen else { return }
+        let revision = state.questionRevision
+        let id = state.interactionID
+        if !resuming {
+            notifyInbox("local:" + recipient)
+            if let origin = state.toOrigin {
+                store.wake.question(origin, recipient: recipient, id: id, revision: revision, store: store)
+            }
+        }
+        Task { [weak self, weak store] in
+            if state.escalatedToHumanAt == nil {
+                let deadline = state.questionEscalatesAt ?? item.createdAt.addingTimeInterval(60)
+                try? await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow)))
+                guard let store, let live = store.item(interactionID: id)?.interaction,
+                      live.questionRevision == revision, live.status.isOpen else { return }
+                if live.effectiveStatus.isOpen, live.escalatedToHumanAt == nil,
+                   let escalated = store.updateItemAndInteraction(interactionID: id, mutate: { card, current in
+                       current.escalatedToHumanAt = Date()
+                       card.isRead = false
+                       card.priority = .urgent
+                   }) {
+                    store.onItemPosted?(escalated, true)
+                }
+            }
+            guard let expiry = state.expiresAt else { return }
+            try? await Task.sleep(for: .seconds(max(0, expiry.timeIntervalSinceNow)))
+            guard let self, let store, let live = store.item(interactionID: id)?.interaction,
+                  live.questionRevision == revision, live.isExpiredNow else { return }
+            self.expireInteraction(interactionID: id, itemID: item.id, ownerPrincipalID: state.ownerPrincipalID, store: store)
+        }
+    }
+
     public func hasSpecificWaiter(for interactionID: String) -> Bool {
         guard let activeWaiters = waiters[interactionID] else { return false }
         return !activeWaiters.isEmpty
@@ -2558,7 +2617,8 @@ public final class TickerResponseBroker {
         store: TickerStore = .shared
     ) -> TickerCommitResult {
         guard let item = store.item(interactionID: interactionID),
-              let interaction = item.interaction, interaction.toSessionID == answeringSession else {
+              let interaction = item.interaction,
+              interaction.toSessionID == answeringSession || (answeringSession == nil && interaction.escalatedToHumanAt != nil) else {
             return .notFound
         }
 
@@ -3129,6 +3189,7 @@ public final class TickerResponseBroker {
                     // A follow-up gives the user more time, never less than the question already had.
                     state.expiresAt = state.expiresAt.map { max($0, now.addingTimeInterval(1_800)) }
                 }
+                state.beginQuestion(at: now)
             }
             finalStatus = state.status
             finalTurns = state.threadMessages.count
@@ -3173,7 +3234,7 @@ public final class TickerResponseBroker {
             )
         }
         if let persistedItem { TickerReader.shared.read(persistedItem) }
-        if effectiveMode == .ask, let recipient = interaction.toSessionID { notifyInbox("local:" + recipient) }
+        if effectiveMode == .ask, let persistedItem { routeQuestion(persistedItem, store: store) }
         return AgentReplyOutcome(
             itemID: item.id,
             interactionID: interactionID,
@@ -3617,6 +3678,7 @@ public final class TickerResponseBroker {
         store: TickerStore
     ) {
         let now = Date()
+        if store.item(interactionID: interactionID)?.interaction?.toSessionID != nil { notifyInbox(ownerPrincipalID) }
         store.updateInteraction(interactionID: interactionID) { state in
             if state.status.isOpen {
                 state.status = .expired

@@ -261,6 +261,9 @@ public final class TickerMCPHandler {
         for item in store.items where item.interaction?.response != nil {
             store.wake.autoWake(item, store: store, broker: broker, resuming: true)
         }
+        for item in store.items where item.interaction?.toSessionID != nil {
+            broker.routeQuestion(item, store: store, resuming: true)
+        }
         config.addAuthTokenRotationObserver { [weak broker] in
             broker?.closeSSEStreams(forPrincipalID: "legacy")
         }
@@ -1040,6 +1043,10 @@ public final class TickerMCPHandler {
               let recipient = item.interaction?.toSessionID, principal.id == "local:" + recipient else {
             return failure("Only the addressed session can answer.", 403, "Forbidden")
         }
+        guard let revision = args["question_revision"] as? String,
+              UUID(uuidString: revision) == item.interaction?.questionRevision else {
+            return failure("Use the current question_revision from ticker_inbox.", 409, "Conflict")
+        }
         let note = Self.nonEmptyString(args["note"])
         if item.interaction?.action(id: action)?.requiresInput == true && note == nil {
             return failure("Supply a note for this action.", 400, "Bad Request")
@@ -1047,7 +1054,8 @@ public final class TickerMCPHandler {
         switch broker.commitResponse(interactionID: id, actionID: action, inputText: note,
                                      responder: recipient, answeringSession: recipient, store: store) {
         case .committed(let response), .alreadyResponded(let response):
-            let payload: [String: Any] = ["interaction_id": id, "response_id": response.id.uuidString, "status": "responded"]
+            let payload: [String: Any] = ["interaction_id": id, "response_id": response.id.uuidString, "status": "responded",
+                                          "responder_kind": response.responderKind, "session_key_required": principalStore.sessionDigest(principal.id) != nil]
             return .json(jsonRPCResult(id: rpcID, result: mcpToolJSONResponse(payload)))
         case .persistenceFailed(let reason):
             return failure(reason, 500, "Internal Server Error")
@@ -1063,7 +1071,9 @@ public final class TickerMCPHandler {
         return store.items.compactMap { item in
             guard item.streamID == nil, let state = item.interaction, state.effectiveStatus.isOpen,
                   let recipient = state.toSessionID, principal.id == "local:" + recipient else { return nil }
+            if waiting && (state.questionDeliveredAt != nil || broker.inboxClaims.contains(state.questionRevision)) { return nil }
             var question: [String: Any] = [
+                "question_revision": state.questionRevision.uuidString,
                 "interaction_id": state.interactionID, "item_id": item.id.uuidString, "text": item.text,
                 "owner_principal_id": state.ownerPrincipalID, "to_session_id": recipient,
                 "actions": state.actions.map { $0.toDictionary() },
@@ -1071,7 +1081,18 @@ public final class TickerMCPHandler {
             ]
             question["full_content"] = item.fullContent
             question["details"] = item.details
+            question["input"] = state.input?.toDictionary()
+            question["expires_at"] = state.expiresAt.map(Self.iso8601String)
             return question
+        }
+    }
+
+    private func expiredQuestions(for principal: TickerAuthenticatedPrincipal) -> [TickerInteractionState] {
+        store.items.compactMap { item in
+            guard let state = item.interaction, state.ownerPrincipalID == principal.id, state.toSessionID != nil,
+                  state.effectiveStatus == .expired, state.expiryDeliveredAt == nil,
+                  !broker.inboxClaims.contains(state.questionRevision) else { return nil }
+            return state
         }
     }
 
@@ -1082,7 +1103,7 @@ public final class TickerMCPHandler {
         let limit = Date().addingTimeInterval(Double(waitMs) / 1000)
         let entries = try? inbox.entries(for: principal)
         let next = entries?.filter { $0.pending && !broker.inboxClaims.contains($0.responseID) }.map(\.readyAt).min()
-        let immediate = entries == nil || !questions(for: principal, waiting: true).isEmpty
+        let immediate = entries == nil || !questions(for: principal, waiting: true).isEmpty || !expiredQuestions(for: principal).isEmpty
         let current = await broker.waitForInbox(principalID: principal.id, until: immediate ? .distantPast : min(next ?? limit, limit))
         if !current {
             let payload: [String: Any] = ["superseded": true, "timed_out": false, "responses": [], "questions_for_you": [], "count": 0]
@@ -1137,17 +1158,26 @@ public final class TickerMCPHandler {
             result["guidance"] = first["guidance"]
         }
         if !Self.hasRemoteIngress(request) { result["diagnostics"] = TickerResponseInboxStore.diagnostics(entries) }
-        let undelivered = page.filter { $0.deliveredAt == nil }
-        let questions = questions(for: principal)
+        let undelivered = page.filter { waiting || $0.deliveredAt == nil }
+        let questions = questions(for: principal, waiting: waiting)
+        let expired = expiredQuestions(for: principal)
+        result["expired_questions"] = expired.map { ["interaction_id": $0.interactionID, "question_revision": $0.questionRevision.uuidString,
+                                                     "status": "expired"] }
         result["questions_for_you"] = questions
-        if waiting { result["timed_out"] = page.isEmpty && questions.isEmpty }
+        if waiting { result["timed_out"] = page.isEmpty && questions.isEmpty && expired.isEmpty }
         if page.isEmpty, let question = questions.first {
-            result["next"] = ["tool": "ticker_answer", "arguments": ["interaction_id": question["interaction_id"]]] as [String: Any]
+            result["next"] = ["tool": "ticker_answer", "arguments": ["interaction_id": question["interaction_id"], "question_revision": question["question_revision"]]] as [String: Any]
             result["guidance"] = "Read questions_for_you and choose an action_id for ticker_answer."
         }
         let via = waiting ? "inbox_wait" : rpcID == nil ? "rest_inbox" : "mcp_inbox"
         let ids = Set(undelivered.map(\.responseID))
-        let claims = waiting ? ids : []
+        let handed = questions.compactMap { question -> (String, UUID)? in
+            guard let id = question["interaction_id"] as? String, let state = store.item(interactionID: id)?.interaction,
+                  state.questionDeliveredAt == nil else { return nil }
+            return (id, state.questionRevision)
+        }
+        let notifications = handed + expired.map { ($0.interactionID, $0.questionRevision) }
+        let claims = (waiting ? ids : []).union(notifications.map { $0.1 })
         broker.inboxClaims.formUnion(claims)
         let failed: @MainActor @Sendable () -> Void = { [broker] in
             broker.inboxClaims.subtract(claims)
@@ -1156,6 +1186,14 @@ public final class TickerMCPHandler {
         let hook: @MainActor @Sendable () -> Void = { [broker, store] in
             broker.inboxClaims.subtract(claims)
             let now = Date()
+            for (id, revision) in notifications {
+                guard store.item(interactionID: id)?.interaction?.questionRevision == revision else { continue }
+                store.updateInteraction(interactionID: id) {
+                    if $0.ownerPrincipalID == principal.id { $0.expiryDeliveredAt = now }
+                    else { $0.questionDeliveredAt = now }
+                }
+            }
+            guard !ids.isEmpty else { return }
             do { try inbox.markDelivered(ids, via: via, at: now, retry: waiting) }
             catch { failed(); return }
             for entry in undelivered {
@@ -1173,7 +1211,7 @@ public final class TickerMCPHandler {
             config.recordMCPActivity(toolName: waiting ? "ticker_wait" : "ticker_inbox", summary: "Read \(page.count) replies", isError: false)
             result = jsonRPCResult(id: rpcID, result: mcpToolJSONResponse(result))
         }
-        return .json(result, onTransportFailed: claims.isEmpty ? nil : failed, onTransportDelivered: ids.isEmpty ? nil : hook)
+        return .json(result, onTransportFailed: claims.isEmpty ? nil : failed, onTransportDelivered: ids.isEmpty && notifications.isEmpty ? nil : hook)
     }
 
     private func routeRESTCommon(
@@ -2270,6 +2308,7 @@ public final class TickerMCPHandler {
         }
         result["interaction_id"] = state.interactionID
         result["item_id"] = item.id.uuidString
+        result["question_revision"] = state.questionRevision.uuidString
         result["response_id"] = state.response?.id.uuidString
         if state.ownerPrincipalID.hasPrefix("local") {
             result["session_key_required"] = principalStore.sessionDigest(state.ownerPrincipalID) != nil
@@ -2290,6 +2329,7 @@ public final class TickerMCPHandler {
         }
         // A waiter can resume after the next turn has already started. Bind guidance to its own answer.
         let state = store.items.first { $0.id == itemID }?.interaction
+        result["question_revision"] = state?.questionRevision.uuidString
         result["response_id"] = outcome.response?.id.uuidString
         if let owner = state?.ownerPrincipalID, owner.hasPrefix("local") {
             result["session_key_required"] = principalStore.sessionDigest(owner) != nil
@@ -2832,6 +2872,14 @@ public final class TickerMCPHandler {
         remoteTailscalePeerIP: String? = nil
     ) -> Result<CreatedInteractionResult, CardCreationError> {
         let recipient = Self.nonEmptyString(arguments["to_session_id"])
+        let target = TickerReplyOrigin(arguments["to_origin"])
+        if arguments["to_origin"] != nil {
+            guard let recipient, let target, target.app == "t3code",
+                  principalStore.originOwner(target).map({ $0 == "local:" + recipient }) ?? true else {
+                return .failure(CardCreationError(message: "Supply the recipient's T3 origin with to_session_id.",
+                                                  summary: "Invalid to_origin", httpStatusCode: 400, httpStatusText: "Bad Request"))
+            }
+        }
         if arguments["to_session_id"] != nil {
             guard let recipient, recipient.wholeMatch(of: /[A-Za-z0-9._-]{1,128}/) != nil,
                   principal.id.hasPrefix("local:"), principal.id != "local:" + recipient else {
@@ -3137,6 +3185,8 @@ public final class TickerMCPHandler {
         )
 
         interaction.toSessionID = recipient
+        interaction.toOrigin = target
+        interaction.beginQuestion(at: Date())
 
         // Validate explicit evidence and hash the original request before moving any headline overflow.
         let overflow = TickerProtocolContract.headlineOverflow(arguments)
@@ -3168,7 +3218,7 @@ public final class TickerMCPHandler {
             ))
         }
 
-        if let recipient { broker.notifyInbox("local:" + recipient) }
+        if recipient != nil { broker.routeQuestion(outcome.item, store: store) }
         if let origin, origin.app == "t3code" { _ = principalStore.originOwner(origin, bindIfNew: principal.id) }
         onIncomingItem?(outcome.item)
 
@@ -4198,6 +4248,10 @@ public final class TickerMCPHandler {
                 "required": ["app"], "properties": ["app": ["type": "string"], "environment_id": ["type": "string"],
                     "thread_id": ["type": "string"], "url": ["type": "string"]]] as [String: Any]
         }
+        if properties["to_session_id"] != nil { properties["to_origin"] = properties["origin"] }
+        if let name = definition["name"] as? String, ["ticker_clear", "ticker_dismiss"].contains(name) {
+            properties["include_pinned"] = ["type": "boolean", "default": false] as [String: Any]
+        }
         schema["properties"] = properties
         var result = definition
         result["inputSchema"] = schema
@@ -4381,7 +4435,8 @@ public final class TickerMCPHandler {
         [
             "name": "ticker_answer",
             "description": TickerProtocolContract.Tool.answer,
-            "inputSchema": ["type": "object", "required": ["interaction_id", "action_id"], "properties": [
+            "inputSchema": ["type": "object", "required": ["interaction_id", "question_revision", "action_id"], "properties": [
+                "question_revision": ["type": "string"],
                 "interaction_id": ["type": "string"], "action_id": ["type": "string"], "note": ["type": "string"]
             ]]
         ],
