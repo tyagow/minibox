@@ -15,6 +15,10 @@ public struct TickerDeliveryFacts: Equatable, Sendable {
     public var receiptDetail: String?
     public var declaredByAgent: Bool
     public var wakeRequestedAt: Date?
+    public var wakeResult: String?
+    public var wakeAttempts: Int
+    public var nextRecoveryAt: Date?
+    public var redeliveryCount: Int
     public var hasLiveListener: Bool
     public var persistenceError: String?
     public var deliveryError: String?
@@ -32,6 +36,10 @@ public struct TickerDeliveryFacts: Equatable, Sendable {
         receiptDetail: String? = nil,
         declaredByAgent: Bool = false,
         wakeRequestedAt: Date? = nil,
+        wakeResult: String? = nil,
+        wakeAttempts: Int = 0,
+        nextRecoveryAt: Date? = nil,
+        redeliveryCount: Int = 0,
         hasLiveListener: Bool = false,
         persistenceError: String? = nil,
         deliveryError: String? = nil
@@ -51,6 +59,11 @@ public struct TickerDeliveryFacts: Equatable, Sendable {
         self.receiptDetail = (trimmedDetail?.isEmpty == false) ? trimmedDetail : nil
         self.declaredByAgent = declaredByAgent
         self.wakeRequestedAt = wakeRequestedAt
+        let trimmedWakeResult = wakeResult?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.wakeResult = (trimmedWakeResult?.isEmpty == false) ? trimmedWakeResult : nil
+        self.wakeAttempts = max(0, wakeAttempts)
+        self.nextRecoveryAt = nextRecoveryAt
+        self.redeliveryCount = max(0, redeliveryCount)
         self.hasLiveListener = hasLiveListener
         let trimmedPersist = persistenceError?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.persistenceError = (trimmedPersist?.isEmpty == false) ? trimmedPersist : nil
@@ -84,6 +97,10 @@ public struct TickerDeliveryFacts: Equatable, Sendable {
             receiptDetail: state.agentReceipt?.detail,
             declaredByAgent: state.agentReceipt?.declaredByAgent ?? false,
             wakeRequestedAt: state.wakeRequestedAt,
+            wakeResult: state.wakeResult,
+            wakeAttempts: state.wakeAttempts,
+            nextRecoveryAt: state.nextRecoveryAt,
+            redeliveryCount: state.redeliveryCount,
             hasLiveListener: hasLiveListener,
             persistenceError: persistenceError,
             deliveryError: state.deliveryError
@@ -91,7 +108,48 @@ public struct TickerDeliveryFacts: Equatable, Sendable {
     }
 }
 
+/// Active session candidate offered in "Enviar a outra sessão ativa".
+public struct TickerRerouteSession: Identifiable, Equatable, Sendable {
+    public let principalID: String
+    public let lastSeen: Date
+    public var id: String { principalID }
+
+    public init(principalID: String, lastSeen: Date) {
+        self.principalID = principalID
+        self.lastSeen = lastSeen
+    }
+
+    /// Plain display name for a session principal (`local:codex-2` → `codex-2`).
+    public var displayName: String {
+        if principalID.hasPrefix("local:") {
+            let stripped = String(principalID.dropFirst(6)).trimmingCharacters(in: .whitespacesAndNewlines)
+            return stripped.isEmpty ? principalID : stripped
+        }
+        return principalID
+    }
+}
+
+/// Honest UI result of attempting to reroute an answer to another live session.
+public struct TickerRerouteFeedback: Equatable, Sendable {
+    public let succeeded: Bool
+    public let message: String
+
+    public init(succeeded: Bool, message: String) {
+        self.succeeded = succeeded
+        self.message = message
+    }
+
+    public static func evaluate(succeeded: Bool, targetPrincipalID: String) -> Self {
+        let label = TickerRerouteSession(principalID: targetPrincipalID, lastSeen: .distantPast).displayName
+        if succeeded {
+            return Self(succeeded: true, message: "Reenviado para \(label)")
+        }
+        return Self(succeeded: false, message: "Não consegui reenviar")
+    }
+}
+
 /// Exact timestamps recorded for each reached milestone of a delivery lifecycle.
+/// Unknown timestamps remain `nil` and render as `"—"`; never reconstructed from later receipts.
 public struct TickerDeliveryTimestamps: Equatable, Sendable {
     public var sentAt: Date?
     public var queuedAt: Date?
@@ -120,11 +178,12 @@ public struct TickerDeliveryTimestamps: Equatable, Sendable {
     }
 }
 
-/// One step on the 5-step delivery track: Enviado → Na fila → Entregue → Recebido → Feito.
+/// One step on the delivery track: Enviado → Na fila → [Chamando] → Entregue → Recebido → Feito/Falhou.
 public struct TickerDeliveryStep: Identifiable, Equatable, Sendable {
     public enum Kind: String, CaseIterable, Equatable, Hashable, Sendable {
         case sent
         case queued
+        case waking
         case delivered
         case received
         case finished
@@ -159,7 +218,8 @@ public struct TickerDeliveryStep: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Generation-5 single delivery phase per interactive card answer (docs/specs/2026-12-14-veto-2way-protocol-v5.md §3.1).
+/// Generation-5.1 single honest delivery phase evaluator shared by bar, Radar, Theater, composer and AI layer
+/// (docs/specs/2026-12-14-veto-2way-protocol-v5.md §4.1 and §4.8).
 public enum TickerDeliveryPhase: String, CaseIterable, Equatable, Hashable, Sendable {
     case pending
     case expired
@@ -173,11 +233,16 @@ public enum TickerDeliveryPhase: String, CaseIterable, Equatable, Hashable, Send
     case completed
     case failed
 
+    /// Placeholder rendered whenever a reached or current milestone has no recorded timestamp.
+    public static let unknownTimePlaceholder = "—"
+
     /// Complete evaluated view-model returned by `TickerDeliveryPhase.evaluate`.
     public struct Evaluation: Equatable, Sendable {
         public let phase: TickerDeliveryPhase
         public let tone: MiniBoxTheme.DeliveryTone
         public let text: String
+        /// Concise status label derived from the exact same evaluation (for bar, rows, filters and AI layer).
+        public let shortLabel: String
         public let steps: [TickerDeliveryStep]
         public let timestamps: TickerDeliveryTimestamps
         public let symbolName: String
@@ -186,11 +251,13 @@ public enum TickerDeliveryPhase: String, CaseIterable, Equatable, Hashable, Send
         public let needsPeriodicRefresh: Bool
         public let refreshInterval: TimeInterval
         public let transportNote: String?
+        public let nextRecoveryAt: Date?
 
         public init(
             phase: TickerDeliveryPhase,
             tone: MiniBoxTheme.DeliveryTone,
             text: String,
+            shortLabel: String = "",
             steps: [TickerDeliveryStep],
             timestamps: TickerDeliveryTimestamps,
             symbolName: String,
@@ -198,11 +265,13 @@ public enum TickerDeliveryPhase: String, CaseIterable, Equatable, Hashable, Send
             needsEscalation: Bool,
             needsPeriodicRefresh: Bool,
             refreshInterval: TimeInterval,
-            transportNote: String? = nil
+            transportNote: String? = nil,
+            nextRecoveryAt: Date? = nil
         ) {
             self.phase = phase
             self.tone = tone
             self.text = text
+            self.shortLabel = shortLabel.isEmpty ? text : shortLabel
             self.steps = steps
             self.timestamps = timestamps
             self.symbolName = symbolName
@@ -211,16 +280,52 @@ public enum TickerDeliveryPhase: String, CaseIterable, Equatable, Hashable, Send
             self.needsPeriodicRefresh = needsPeriodicRefresh
             self.refreshInterval = refreshInterval
             self.transportNote = transportNote
+            self.nextRecoveryAt = nextRecoveryAt
         }
     }
 
     /// Seconds immediately after persisting an answer during which it reads "Enviado · HH:mm:ss".
     public static let sentWindow: TimeInterval = 3
-    /// Seconds after a post-deadline manual wake during which it shows "Chamando a IA no T3" before re-escalating.
+    /// Seconds after a post-deadline manual wake during which it shows active wake feedback before re-escalating.
     public static let manualWakeWindow: TimeInterval = 15
 
-    /// Pure derivation of the delivery phase, pt-BR sentence, exact step timestamps, and contrast-verified tone.
-    /// The phrase "Não entregue" is emitted ONLY when `facts.persistenceError` is present (answer failed to persist).
+    /// Convenience entrypoint for evaluating a `TickerInteractionState` directly.
+    public static func evaluate(
+        state: TickerInteractionState,
+        sender: String? = nil,
+        hasLiveListener: Bool = false,
+        now: Date = Date(),
+        escalateAfter: TimeInterval = 60,
+        timeZone: TimeZone = .current
+    ) -> Evaluation {
+        evaluate(
+            TickerDeliveryFacts(state: state, hasLiveListener: hasLiveListener, sender: sender),
+            now: now,
+            escalateAfter: escalateAfter,
+            timeZone: timeZone
+        )
+    }
+
+    /// Filters broker live sessions into reroute candidates, excluding blank IDs and the card's own owner.
+    public static func rerouteTargets(
+        from sessions: [(principalID: String, lastSeen: Date)],
+        excludingOwner ownerPrincipalID: String? = nil
+    ) -> [TickerRerouteSession] {
+        let excluded = ownerPrincipalID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return sessions.compactMap { entry in
+            let cleaned = entry.principalID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty else { return nil }
+            if let excluded, !excluded.isEmpty, cleaned == excluded { return nil }
+            return TickerRerouteSession(principalID: cleaned, lastSeen: entry.lastSeen)
+        }
+    }
+
+    /// Pure derivation of the delivery phase, pt-BR sentence, concise shortLabel, exact step timestamps, and contrast-verified tone.
+    /// - "Não entregue" is emitted ONLY when `facts.persistenceError` is present (answer failed to persist).
+    /// - `delivered` (handed off to a listener without agent receipt) is ALWAYS calm `.queued`, NEVER green `.live`,
+    ///   and still escalates after `escalateAfter` seconds (default 60 s).
+    /// - Only `receiptPhase == .received && declaredByAgent` turns green (`.live`).
+    /// - Unknown timestamps remain `nil` and render as `"—"`; never reconstructed from later receipts or `now`.
     public static func evaluate(
         _ facts: TickerDeliveryFacts,
         now: Date = Date(),
@@ -229,10 +334,12 @@ public enum TickerDeliveryPhase: String, CaseIterable, Equatable, Hashable, Send
     ) -> Evaluation {
         // 1. Persistence failure: the only case where the answer was not safely stored.
         if let persistErr = facts.persistenceError {
-            let stamps = TickerDeliveryTimestamps(failedAt: now)
+            let stamps = TickerDeliveryTimestamps()
             let steps = buildSteps(
                 phase: .failed,
                 persistenceFailed: true,
+                wakeResult: nil,
+                hasWakeStep: false,
                 timestamps: stamps,
                 timeZone: timeZone
             )
@@ -240,6 +347,7 @@ public enum TickerDeliveryPhase: String, CaseIterable, Equatable, Hashable, Send
                 phase: .failed,
                 tone: .failed,
                 text: "Não entregue · \(persistErr)",
+                shortLabel: "Falhou",
                 steps: steps,
                 timestamps: stamps,
                 symbolName: MiniBoxTheme.DeliveryTone.failed.symbolName,
@@ -259,6 +367,7 @@ public enum TickerDeliveryPhase: String, CaseIterable, Equatable, Hashable, Send
                         phase: .expired,
                         tone: .info,
                         text: "Esta pergunta expirou. Você ainda pode escrever para \(facts.sender)",
+                        shortLabel: "Expirada",
                         steps: [],
                         timestamps: TickerDeliveryTimestamps(),
                         symbolName: "clock.badge.exclamationmark",
@@ -274,6 +383,7 @@ public enum TickerDeliveryPhase: String, CaseIterable, Equatable, Hashable, Send
                         phase: .pending,
                         tone: .live,
                         text: "\(facts.sender) espera sua resposta agora\(until)",
+                        shortLabel: "Sua decisão",
                         steps: [],
                         timestamps: TickerDeliveryTimestamps(),
                         symbolName: "dot.radiowaves.left.and.right",
@@ -287,6 +397,7 @@ public enum TickerDeliveryPhase: String, CaseIterable, Equatable, Hashable, Send
                     phase: .pending,
                     tone: .info,
                     text: "\(facts.sender) recebe sua resposta quando voltar\(until)",
+                    shortLabel: "Sua decisão",
                     steps: [],
                     timestamps: TickerDeliveryTimestamps(),
                     symbolName: "clock",
@@ -300,6 +411,7 @@ public enum TickerDeliveryPhase: String, CaseIterable, Equatable, Hashable, Send
                     phase: .expired,
                     tone: .info,
                     text: "Esta pergunta expirou. Você ainda pode escrever para \(facts.sender)",
+                    shortLabel: "Expirada",
                     steps: [],
                     timestamps: TickerDeliveryTimestamps(),
                     symbolName: "clock.badge.exclamationmark",
@@ -313,6 +425,7 @@ public enum TickerDeliveryPhase: String, CaseIterable, Equatable, Hashable, Send
                     phase: .cancelled,
                     tone: .info,
                     text: "\(facts.sender) encerrou esta pergunta",
+                    shortLabel: "Encerrada",
                     steps: [],
                     timestamps: TickerDeliveryTimestamps(),
                     symbolName: "xmark.circle",
@@ -327,36 +440,45 @@ public enum TickerDeliveryPhase: String, CaseIterable, Equatable, Hashable, Send
         }
 
         // 3. Stored answer lifecycle.
-        let sentAt = facts.respondedAt ?? now
+        // Never invent timestamps when unknown.
+        let sentAt = facts.respondedAt
         let queuedAt = sentAt
-        let deadline = max(0, escalateAfter)
-        let elapsed = max(0, now.timeIntervalSince(sentAt))
+        let normalizedWakeResult = facts.wakeResult?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let hasWakeStep = facts.wakeRequestedAt != nil || (normalizedWakeResult?.isEmpty == false) || facts.wakeAttempts > 0
 
         // 3a. Agent reported completion.
         if facts.receiptPhase == .completed {
-            let doneAt = facts.receiptAt ?? facts.deliveredAt ?? sentAt
-            let deliveredAt = facts.deliveredAt ?? doneAt
             let stamps = TickerDeliveryTimestamps(
                 sentAt: sentAt,
                 queuedAt: queuedAt,
                 wakingAt: facts.wakeRequestedAt,
-                deliveredAt: deliveredAt,
-                receivedAt: facts.receiptAt ?? deliveredAt,
-                completedAt: doneAt
+                deliveredAt: facts.deliveredAt,
+                receivedAt: nil,
+                completedAt: facts.receiptAt
             )
             let text: String
             if let detail = facts.receiptDetail {
                 text = "Feito · \(detail)"
             } else if facts.asksForContext {
                 text = "Feito · \(facts.sender) respondeu"
-            } else {
+            } else if let doneAt = facts.receiptAt {
                 text = "Feito · \(clock(doneAt, timeZone: timeZone))"
+            } else {
+                text = "Feito · \(unknownTimePlaceholder)"
             }
             return Evaluation(
                 phase: .completed,
                 tone: .done,
                 text: text,
-                steps: buildSteps(phase: .completed, persistenceFailed: false, timestamps: stamps, timeZone: timeZone),
+                shortLabel: "Feito",
+                steps: buildSteps(
+                    phase: .completed,
+                    persistenceFailed: false,
+                    wakeResult: normalizedWakeResult,
+                    hasWakeStep: hasWakeStep,
+                    timestamps: stamps,
+                    timeZone: timeZone
+                ),
                 timestamps: stamps,
                 symbolName: MiniBoxTheme.DeliveryTone.done.symbolName,
                 showsTrack: true,
@@ -368,27 +490,35 @@ public enum TickerDeliveryPhase: String, CaseIterable, Equatable, Hashable, Send
 
         // 3b. Agent reported failure.
         if facts.receiptPhase == .failed {
-            let failedAt = facts.receiptAt ?? now
-            let deliveredAt = facts.deliveredAt ?? failedAt
             let stamps = TickerDeliveryTimestamps(
                 sentAt: sentAt,
                 queuedAt: queuedAt,
                 wakingAt: facts.wakeRequestedAt,
-                deliveredAt: deliveredAt,
-                receivedAt: facts.declaredByAgent ? (facts.receiptAt ?? deliveredAt) : facts.deliveredAt,
-                failedAt: failedAt
+                deliveredAt: facts.deliveredAt,
+                receivedAt: nil,
+                failedAt: facts.receiptAt
             )
             let text: String
             if let detail = facts.receiptDetail {
                 text = "Falhou · \(detail)"
-            } else {
+            } else if let failedAt = facts.receiptAt {
                 text = "Falhou · \(clock(failedAt, timeZone: timeZone))"
+            } else {
+                text = "Falhou · \(unknownTimePlaceholder)"
             }
             return Evaluation(
                 phase: .failed,
                 tone: .failed,
                 text: text,
-                steps: buildSteps(phase: .failed, persistenceFailed: false, timestamps: stamps, timeZone: timeZone),
+                shortLabel: "Falhou",
+                steps: buildSteps(
+                    phase: .failed,
+                    persistenceFailed: false,
+                    wakeResult: normalizedWakeResult,
+                    hasWakeStep: hasWakeStep,
+                    timestamps: stamps,
+                    timeZone: timeZone
+                ),
                 timestamps: stamps,
                 symbolName: MiniBoxTheme.DeliveryTone.failed.symbolName,
                 showsTrack: true,
@@ -398,23 +528,30 @@ public enum TickerDeliveryPhase: String, CaseIterable, Equatable, Hashable, Send
             )
         }
 
-        // 3c. Agent explicitly confirmed reading the answer.
+        // 3c. Agent explicitly confirmed reading the answer (ONLY case where an answer turns green).
         if facts.receiptPhase == .received && facts.declaredByAgent {
-            let receivedAt = facts.receiptAt ?? facts.deliveredAt ?? sentAt
-            let deliveredAt = facts.deliveredAt ?? receivedAt
             let stamps = TickerDeliveryTimestamps(
                 sentAt: sentAt,
                 queuedAt: queuedAt,
                 wakingAt: facts.wakeRequestedAt,
-                deliveredAt: deliveredAt,
-                receivedAt: receivedAt
+                deliveredAt: facts.deliveredAt,
+                receivedAt: facts.receiptAt
             )
+            let timeText = facts.receiptAt.map { clock($0, timeZone: timeZone) } ?? unknownTimePlaceholder
             let detailSuffix = facts.receiptDetail.map { " · \($0)" } ?? ""
             return Evaluation(
                 phase: .received,
                 tone: .live,
-                text: "\(facts.sender) confirmou leitura · \(clock(receivedAt, timeZone: timeZone))\(detailSuffix)",
-                steps: buildSteps(phase: .received, persistenceFailed: false, timestamps: stamps, timeZone: timeZone),
+                text: "\(facts.sender) confirmou leitura · \(timeText)\(detailSuffix)",
+                shortLabel: "Recebido",
+                steps: buildSteps(
+                    phase: .received,
+                    persistenceFailed: false,
+                    wakeResult: normalizedWakeResult,
+                    hasWakeStep: hasWakeStep,
+                    timestamps: stamps,
+                    timeZone: timeZone
+                ),
                 timestamps: stamps,
                 symbolName: MiniBoxTheme.DeliveryTone.live.symbolName,
                 showsTrack: true,
@@ -424,7 +561,84 @@ public enum TickerDeliveryPhase: String, CaseIterable, Equatable, Hashable, Send
             )
         }
 
-        // 3d. Transport proved delivery; waiting for explicit agent receipt.
+        // Below this line, no declaredByAgent receipt exists yet.
+        // Recovery, redelivery, and 60 s escalation continue even after listener hand-off.
+        let deadline = max(0, escalateAfter)
+        let elapsedAnchor = sentAt ?? facts.deliveredAt
+        let elapsed: TimeInterval? = elapsedAnchor.map { max(0, now.timeIntervalSince($0)) }
+        let isOverdue = elapsed.map { $0 >= deadline } ?? false
+
+        let upcomingRecovery: Date? = {
+            guard let next = facts.nextRecoveryAt, next >= now else { return nil }
+            return next
+        }()
+        let recoverySuffix = upcomingRecovery.map { " · nova tentativa às \(clock($0, timeZone: timeZone))" } ?? ""
+        let redeliverySuffix: String = {
+            guard facts.redeliveryCount > 0 else { return "" }
+            return facts.redeliveryCount == 1 ? " · 1 reenvio" : " · \(facts.redeliveryCount) reenvios"
+        }()
+
+        // Post-deadline manual wake only shows active wake feedback when wakeResult is "started" or "queued".
+        let isPostDeadlineActiveWake: Bool
+        if let wakeAt = facts.wakeRequestedAt,
+           let anchor = elapsedAnchor,
+           isOverdue,
+           normalizedWakeResult == "started" || normalizedWakeResult == "queued",
+           wakeAt >= anchor.addingTimeInterval(deadline),
+           now.timeIntervalSince(wakeAt) < manualWakeWindow {
+            isPostDeadlineActiveWake = true
+        } else {
+            isPostDeadlineActiveWake = false
+        }
+
+        // 3d. Past escalation deadline without agent receipt (INCLUDING after hand-off to a listener).
+        if isOverdue && !isPostDeadlineActiveWake {
+            let stamps = TickerDeliveryTimestamps(
+                sentAt: sentAt,
+                queuedAt: queuedAt,
+                wakingAt: facts.wakeRequestedAt,
+                deliveredAt: facts.deliveredAt
+            )
+            let text: String
+            let shortLabel: String
+            if let deliveredAt = facts.deliveredAt {
+                let viaSuffix = formattedVia(facts.deliveredVia).map { " · via \($0)" } ?? ""
+                let pendingAge = relativeAgo(since: deliveredAt, now: now)
+                let wakeNote = overdueWakeSuffix(for: normalizedWakeResult)
+                text = "Entregue ao ouvinte · leitura não confirmada \(pendingAge)\(viaSuffix)\(redeliverySuffix)\(wakeNote)\(recoverySuffix)"
+                shortLabel = "Entregue ao ouvinte · sem confirmação"
+            } else {
+                let agePart = sentAt.map { " \(relativeAgo(since: $0, now: now))" } ?? ""
+                let wakeNote = overdueWakeSuffix(for: normalizedWakeResult)
+                text = "Ninguém buscou\(agePart)\(wakeNote) · sua resposta está guardada\(recoverySuffix)"
+                shortLabel = "Ninguém buscou"
+            }
+            return Evaluation(
+                phase: .unclaimed,
+                tone: .attention,
+                text: text,
+                shortLabel: shortLabel,
+                steps: buildSteps(
+                    phase: .unclaimed,
+                    persistenceFailed: false,
+                    wakeResult: normalizedWakeResult,
+                    hasWakeStep: hasWakeStep,
+                    timestamps: stamps,
+                    timeZone: timeZone
+                ),
+                timestamps: stamps,
+                symbolName: MiniBoxTheme.DeliveryTone.attention.symbolName,
+                showsTrack: true,
+                needsEscalation: true,
+                needsPeriodicRefresh: true,
+                refreshInterval: upcomingRecovery != nil ? 1 : 5,
+                transportNote: facts.deliveryError,
+                nextRecoveryAt: upcomingRecovery
+            )
+        }
+
+        // 3e. Handed off to a listener/transport, receipt still pending (< escalation deadline).
+        // Calm queued tone — NEVER green.
         if let deliveredAt = facts.deliveredAt {
             let stamps = TickerDeliveryTimestamps(
                 sentAt: sentAt,
@@ -432,112 +646,206 @@ public enum TickerDeliveryPhase: String, CaseIterable, Equatable, Hashable, Send
                 wakingAt: facts.wakeRequestedAt,
                 deliveredAt: deliveredAt
             )
+            let pendingAge = relativeAgo(since: deliveredAt, now: now)
             let viaSuffix = formattedVia(facts.deliveredVia).map { " · via \($0)" } ?? ""
+            let text = "Entregue ao ouvinte · leitura pendente \(pendingAge)\(viaSuffix)\(redeliverySuffix)\(recoverySuffix)"
             return Evaluation(
                 phase: .delivered,
-                tone: .live,
-                text: "Entregue a \(facts.sender) · \(clock(deliveredAt, timeZone: timeZone))\(viaSuffix)",
-                steps: buildSteps(phase: .delivered, persistenceFailed: false, timestamps: stamps, timeZone: timeZone),
-                timestamps: stamps,
-                symbolName: MiniBoxTheme.DeliveryTone.live.symbolName,
-                showsTrack: true,
-                needsEscalation: false,
-                needsPeriodicRefresh: false,
-                refreshInterval: 0
-            )
-        }
-
-        // 3e. Stored safely, not yet delivered to the agent.
-        // Manual post-deadline wake shows `waking` briefly so the user gets immediate feedback after clicking.
-        let isPostDeadlineManualWake: Bool
-        if let wakeAt = facts.wakeRequestedAt,
-           elapsed >= deadline,
-           wakeAt >= sentAt.addingTimeInterval(deadline),
-           now.timeIntervalSince(wakeAt) < manualWakeWindow {
-            isPostDeadlineManualWake = true
-        } else {
-            isPostDeadlineManualWake = false
-        }
-
-        if let wakeAt = facts.wakeRequestedAt, elapsed < deadline || isPostDeadlineManualWake {
-            let stamps = TickerDeliveryTimestamps(
-                sentAt: sentAt,
-                queuedAt: wakeAt,
-                wakingAt: wakeAt
-            )
-            let wakeElapsed = max(0, Int(now.timeIntervalSince(wakeAt)))
-            let text = wakeElapsed < 1
-                ? "Chamando a IA no T3"
-                : "Chamando a IA no T3 · \(relativeAgo(since: wakeAt, now: now))"
-            return Evaluation(
-                phase: .waking,
                 tone: .queued,
                 text: text,
-                steps: buildSteps(phase: .waking, persistenceFailed: false, timestamps: stamps, timeZone: timeZone),
+                shortLabel: "Entregue ao ouvinte · leitura pendente",
+                steps: buildSteps(
+                    phase: .delivered,
+                    persistenceFailed: false,
+                    wakeResult: normalizedWakeResult,
+                    hasWakeStep: hasWakeStep,
+                    timestamps: stamps,
+                    timeZone: timeZone
+                ),
                 timestamps: stamps,
-                symbolName: "paperplane.circle.fill",
+                symbolName: "tray.and.arrow.down.fill",
                 showsTrack: true,
                 needsEscalation: false,
                 needsPeriodicRefresh: true,
                 refreshInterval: 1,
-                transportNote: facts.deliveryError
+                transportNote: facts.deliveryError,
+                nextRecoveryAt: upcomingRecovery
             )
         }
 
-        // 3f. Past escalation deadline without delivery: unclaimed (attention tone + recovery actions).
-        if elapsed >= deadline {
+        // 3f. Wake result explicitly recorded (only "started" reads "Chamando no T3").
+        if let wakeResult = normalizedWakeResult, !wakeResult.isEmpty {
             let stamps = TickerDeliveryTimestamps(
                 sentAt: sentAt,
-                queuedAt: sentAt,
+                queuedAt: queuedAt,
                 wakingAt: facts.wakeRequestedAt
             )
-            return Evaluation(
-                phase: .unclaimed,
-                tone: .attention,
-                text: "Ninguém buscou \(relativeAgo(since: sentAt, now: now)) · sua resposta está guardada",
-                steps: buildSteps(phase: .unclaimed, persistenceFailed: false, timestamps: stamps, timeZone: timeZone),
-                timestamps: stamps,
-                symbolName: MiniBoxTheme.DeliveryTone.attention.symbolName,
-                showsTrack: true,
-                needsEscalation: true,
-                needsPeriodicRefresh: true,
-                refreshInterval: 5,
-                transportNote: facts.deliveryError
-            )
+            let wakeAgeSuffix: String = {
+                guard let wakeAt = facts.wakeRequestedAt, Int(now.timeIntervalSince(wakeAt)) >= 1 else { return "" }
+                return " · \(relativeAgo(since: wakeAt, now: now))"
+            }()
+            let attemptSuffix = facts.wakeAttempts > 1 ? " · tentativa \(facts.wakeAttempts)" : ""
+
+            switch wakeResult {
+            case "started":
+                let text = "Chamando no T3\(wakeAgeSuffix)\(attemptSuffix)\(recoverySuffix)"
+                return Evaluation(
+                    phase: .waking,
+                    tone: .queued,
+                    text: text,
+                    shortLabel: "Chamando no T3",
+                    steps: buildSteps(
+                        phase: .waking,
+                        persistenceFailed: false,
+                        wakeResult: wakeResult,
+                        hasWakeStep: true,
+                        timestamps: stamps,
+                        timeZone: timeZone
+                    ),
+                    timestamps: stamps,
+                    symbolName: "paperplane.circle.fill",
+                    showsTrack: true,
+                    needsEscalation: false,
+                    needsPeriodicRefresh: true,
+                    refreshInterval: 1,
+                    transportNote: facts.deliveryError,
+                    nextRecoveryAt: upcomingRecovery
+                )
+
+            case "queued":
+                let text = "IA ocupada · aviso na fila do T3\(wakeAgeSuffix)\(attemptSuffix)\(recoverySuffix)"
+                return Evaluation(
+                    phase: .waking,
+                    tone: .queued,
+                    text: text,
+                    shortLabel: "IA ocupada · aviso na fila do T3",
+                    steps: buildSteps(
+                        phase: .waking,
+                        persistenceFailed: false,
+                        wakeResult: wakeResult,
+                        hasWakeStep: true,
+                        timestamps: stamps,
+                        timeZone: timeZone
+                    ),
+                    timestamps: stamps,
+                    symbolName: MiniBoxTheme.DeliveryTone.queued.symbolName,
+                    showsTrack: true,
+                    needsEscalation: false,
+                    needsPeriodicRefresh: true,
+                    refreshInterval: 1,
+                    transportNote: facts.deliveryError,
+                    nextRecoveryAt: upcomingRecovery
+                )
+
+            case "refused_pending_request":
+                let text = "Aviso recusado no T3 · há pedido pendente na conversa · resposta guardada\(recoverySuffix)"
+                return Evaluation(
+                    phase: .waking,
+                    tone: .attention,
+                    text: text,
+                    shortLabel: "Aviso recusado no T3",
+                    steps: buildSteps(
+                        phase: .waking,
+                        persistenceFailed: false,
+                        wakeResult: wakeResult,
+                        hasWakeStep: true,
+                        timestamps: stamps,
+                        timeZone: timeZone
+                    ),
+                    timestamps: stamps,
+                    symbolName: MiniBoxTheme.DeliveryTone.attention.symbolName,
+                    showsTrack: true,
+                    needsEscalation: true,
+                    needsPeriodicRefresh: true,
+                    refreshInterval: upcomingRecovery != nil ? 1 : 5,
+                    transportNote: facts.deliveryError,
+                    nextRecoveryAt: upcomingRecovery
+                )
+
+            default:
+                // "failed" or any unrecognized wake result reads plainly as failed in attention tone.
+                let text = "Falha ao chamar no T3 · resposta guardada\(recoverySuffix)"
+                return Evaluation(
+                    phase: .waking,
+                    tone: .attention,
+                    text: text,
+                    shortLabel: "Falha ao chamar no T3",
+                    steps: buildSteps(
+                        phase: .waking,
+                        persistenceFailed: false,
+                        wakeResult: wakeResult,
+                        hasWakeStep: true,
+                        timestamps: stamps,
+                        timeZone: timeZone
+                    ),
+                    timestamps: stamps,
+                    symbolName: MiniBoxTheme.DeliveryTone.attention.symbolName,
+                    showsTrack: true,
+                    needsEscalation: true,
+                    needsPeriodicRefresh: true,
+                    refreshInterval: upcomingRecovery != nil ? 1 : 5,
+                    transportNote: facts.deliveryError,
+                    nextRecoveryAt: upcomingRecovery
+                )
+            }
         }
 
-        // 3g. Just stored (< 3 s): immediate confirmation.
-        if elapsed < min(sentWindow, deadline) {
-            let stamps = TickerDeliveryTimestamps(sentAt: sentAt)
+        // 3g. Just stored (< 3 s): immediate confirmation when respondedAt is known.
+        if let sentAt, let elapsed, elapsed < min(sentWindow, deadline) {
+            let stamps = TickerDeliveryTimestamps(sentAt: sentAt, wakingAt: facts.wakeRequestedAt)
             return Evaluation(
                 phase: .sent,
                 tone: .info,
-                text: "Enviado · \(clock(sentAt, timeZone: timeZone))",
-                steps: buildSteps(phase: .sent, persistenceFailed: false, timestamps: stamps, timeZone: timeZone),
+                text: "Enviado · \(clock(sentAt, timeZone: timeZone))\(recoverySuffix)",
+                shortLabel: "Enviado",
+                steps: buildSteps(
+                    phase: .sent,
+                    persistenceFailed: false,
+                    wakeResult: nil,
+                    hasWakeStep: hasWakeStep,
+                    timestamps: stamps,
+                    timeZone: timeZone
+                ),
                 timestamps: stamps,
                 symbolName: "paperplane.fill",
                 showsTrack: true,
                 needsEscalation: false,
                 needsPeriodicRefresh: true,
                 refreshInterval: 1,
-                transportNote: facts.deliveryError
+                transportNote: facts.deliveryError,
+                nextRecoveryAt: upcomingRecovery
             )
         }
 
         // 3h. Stored and waiting calmly in the queue (< deadline).
-        let stamps = TickerDeliveryTimestamps(sentAt: sentAt, queuedAt: sentAt)
+        // Honest wording: "leitura ainda não confirmada" (never "a IA ainda não leu").
+        let stamps = TickerDeliveryTimestamps(
+            sentAt: sentAt,
+            queuedAt: queuedAt,
+            wakingAt: facts.wakeRequestedAt
+        )
+        let ageSuffix = sentAt.map { " · \(relativeAgo(since: $0, now: now))" } ?? ""
         return Evaluation(
             phase: .queued,
             tone: .queued,
-            text: "Na fila · guardada, a IA ainda não leu · \(relativeAgo(since: sentAt, now: now))",
-            steps: buildSteps(phase: .queued, persistenceFailed: false, timestamps: stamps, timeZone: timeZone),
+            text: "Na fila · guardada, leitura ainda não confirmada\(ageSuffix)\(recoverySuffix)",
+            shortLabel: "Na fila · leitura pendente",
+            steps: buildSteps(
+                phase: .queued,
+                persistenceFailed: false,
+                wakeResult: nil,
+                hasWakeStep: hasWakeStep,
+                timestamps: stamps,
+                timeZone: timeZone
+            ),
             timestamps: stamps,
             symbolName: MiniBoxTheme.DeliveryTone.queued.symbolName,
             showsTrack: true,
             needsEscalation: false,
-            needsPeriodicRefresh: true,
+            needsPeriodicRefresh: sentAt != nil || upcomingRecovery != nil,
             refreshInterval: 1,
-            transportNote: facts.deliveryError
+            transportNote: facts.deliveryError,
+            nextRecoveryAt: upcomingRecovery
         )
     }
 
@@ -591,39 +899,88 @@ public enum TickerDeliveryPhase: String, CaseIterable, Equatable, Hashable, Send
         return "em \(seconds / 3600) h"
     }
 
-    // MARK: - 5-Step Track Builder
+    // MARK: - Helpers
+
+    private static func overdueWakeSuffix(for normalizedWakeResult: String?) -> String {
+        switch normalizedWakeResult {
+        case "refused_pending_request":
+            return " · aviso recusado no T3 (pedido pendente)"
+        case "failed":
+            return " · falha ao chamar no T3"
+        case "queued":
+            return " · IA ocupada (aviso na fila do T3)"
+        default:
+            return ""
+        }
+    }
+
+    private static func wakingStepLabel(for normalizedWakeResult: String?) -> String {
+        switch normalizedWakeResult {
+        case "started":
+            return "Chamando"
+        case "queued":
+            return "Fila T3"
+        case "refused_pending_request":
+            return "Recusado"
+        case "failed":
+            return "Falha T3"
+        default:
+            return "T3"
+        }
+    }
+
+    // MARK: - Step Track Builder
 
     private static func buildSteps(
         phase: TickerDeliveryPhase,
         persistenceFailed: Bool,
+        wakeResult: String?,
+        hasWakeStep: Bool,
         timestamps: TickerDeliveryTimestamps,
         timeZone: TimeZone
     ) -> [TickerDeliveryStep] {
-        let currentIndex: Int
+        let currentKind: TickerDeliveryStep.Kind
         switch phase {
         case .sent:
-            currentIndex = 0
-        case .queued, .waking, .unclaimed:
-            currentIndex = 1
+            currentKind = .sent
+        case .queued:
+            currentKind = .queued
+        case .waking:
+            currentKind = hasWakeStep ? .waking : .queued
+        case .unclaimed:
+            if timestamps.deliveredAt != nil {
+                currentKind = .delivered
+            } else if hasWakeStep {
+                currentKind = .waking
+            } else {
+                currentKind = .queued
+            }
         case .delivered:
-            currentIndex = 2
+            currentKind = .delivered
         case .received:
-            currentIndex = 3
+            currentKind = .received
         case .completed:
-            currentIndex = 4
+            currentKind = .finished
         case .failed:
-            currentIndex = persistenceFailed ? 0 : 4
+            currentKind = persistenceFailed ? .sent : .finished
         case .pending, .expired, .cancelled:
             return []
         }
 
-        let specs: [(kind: TickerDeliveryStep.Kind, label: String, date: Date?)] = [
+        var specs: [(kind: TickerDeliveryStep.Kind, label: String, date: Date?)] = [
             (.sent, "Enviado", persistenceFailed ? nil : timestamps.sentAt),
             (.queued, "Na fila", timestamps.queuedAt),
+        ]
+        if hasWakeStep {
+            specs.append((.waking, wakingStepLabel(for: wakeResult), timestamps.wakingAt))
+        }
+        specs.append(contentsOf: [
             (.delivered, "Entregue", timestamps.deliveredAt),
             (.received, "Recebido", timestamps.receivedAt),
             (.finished, phase == .failed ? "Falhou" : "Feito", phase == .failed ? timestamps.failedAt : timestamps.completedAt),
-        ]
+        ])
+
+        let currentIndex = specs.firstIndex(where: { $0.kind == currentKind }) ?? 0
 
         return specs.enumerated().map { index, spec in
             let stepState: TickerDeliveryStep.State
@@ -635,12 +992,15 @@ public enum TickerDeliveryPhase: String, CaseIterable, Equatable, Hashable, Send
                 stepState = .upcoming
             }
             let effectiveDate = stepState == .upcoming ? nil : spec.date
+            let formattedTime: String? = stepState == .upcoming
+                ? nil
+                : (effectiveDate.map { clock($0, timeZone: timeZone) } ?? unknownTimePlaceholder)
             return TickerDeliveryStep(
                 id: spec.kind,
                 label: spec.label,
                 state: stepState,
                 timestamp: effectiveDate,
-                formattedTime: effectiveDate.map { clock($0, timeZone: timeZone) }
+                formattedTime: formattedTime
             )
         }
     }
