@@ -99,7 +99,7 @@ struct StudioThumbnailPlaceholder: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var isFailed = false
 
-    static let period: Double = 1.8
+    nonisolated static let period: Double = 1.8
 
     var body: some View {
         ZStack {
