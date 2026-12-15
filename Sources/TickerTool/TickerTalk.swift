@@ -358,7 +358,7 @@ struct TickerConversationView: View {
             }
             .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             .padding(.horizontal, metrics.space(12)).padding(.vertical, metrics.space(8))
-            .background(line.isShared ? RadarGlass.amber.opacity(0.16) : .white.opacity(0.1), in: RoundedRectangle(cornerRadius: metrics.corner(16), style: .continuous))
+            .background(line.isShared ? RadarGlass.amber.opacity(0.16) : .white.opacity(0.1), in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous))
         }
         .padding(.leading, metrics.space(44)).frame(maxWidth: .infinity, alignment: .trailing)
     }

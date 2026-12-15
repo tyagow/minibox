@@ -116,8 +116,8 @@ public struct CaptureModePicker: View {
 
     private enum Palette {
         // SnapShot signature crystal blue (#74CBE8, WCAG > 9:1 on dark glass)
-        static let accentBlue = Color(red: 0.455, green: 0.796, blue: 0.910)
-        static let glassBacking = Color(red: 0.055, green: 0.062, blue: 0.082).opacity(0.92)
+        static let accentBlue = MiniBoxTheme.PlaceAccent.snapshot.color
+        static let glassBacking = MiniBoxTheme.Obsidian.glass.opacity(0.92)
         static let topSheen = LinearGradient(
             stops: [
                 .init(color: Color.white.opacity(0.085), location: 0.0),

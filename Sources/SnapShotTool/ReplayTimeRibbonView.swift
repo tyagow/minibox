@@ -190,11 +190,11 @@ public struct ReplayTimelineRulerTrack: View {
             )
             context.fill(
                 Path(roundedRect: cutoutRect, cornerRadius: 2.5),
-                with: .color(Color(red: 0.169, green: 0.118, blue: 0.047).opacity(0.88))
+                with: .color(MiniBoxTheme.actionToken(for: .warning).backgroundColor.opacity(0.88))
             )
             context.stroke(
                 Path(roundedRect: cutoutRect, cornerRadius: 2.5),
-                with: .color(Color(red: 0.988, green: 0.827, blue: 0.302).opacity(0.45)),
+                with: .color(MiniBoxTheme.actionToken(for: .warning).foregroundColor.opacity(0.45)),
                 style: StrokeStyle(lineWidth: 0.75, dash: [2.5, 2.0])
             )
         }
@@ -323,11 +323,11 @@ public struct ReplayCompactTimeRibbonView: View {
         .padding(.top, metrics.space(8))
         .padding(.bottom, metrics.space(7))
         .background(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
+            RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous)
                 .fill(CinemaDarkroomPalette.ribbonGlass)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
+            RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous)
                 .strokeBorder(CinemaDarkroomPalette.glassRim, lineWidth: 1)
                 .allowsHitTesting(false)
         )

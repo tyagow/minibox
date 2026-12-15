@@ -110,7 +110,7 @@ extension ChatView {
                 title: "Buscando a transcrição do YouTube…",
                 subtitle: videoID,
                 symbolName: "play.rectangle.fill",
-                accent: Color(red: 0.92, green: 0.24, blue: 0.22)
+                accent: MiniBoxTheme.signalRed
             )
             let origin = session
             Task { @MainActor in

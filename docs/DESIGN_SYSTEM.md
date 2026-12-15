@@ -37,7 +37,7 @@ color, radius or spring literal (§7).
 | `MiniBoxTheme.GlassShell` | `Sources/MiniBoxCore/MiniBoxTheme.swift:542` | The main window's crystal glass |
 | `MiniBoxTheme.VetoGlass`, `MiniBoxWindowShell`, `MiniBoxWindowShellHost` | `Sources/MiniBoxCore/MiniBoxWindowShell.swift:10`, `:85`, `:144` | The navy glass of every window outside the main one (§6.4) |
 | `MiniBoxAppearance`, `MiniBoxGlassBackdrop`, `MiniBoxTransparency` | `Sources/MiniBoxCore/MiniBoxAppearance.swift:97`, `:178`, `:6` | The one transparency setting (Vidro, Fosco, Sólido) and the backdrop every surface draws (§6.5) |
-| `MiniBoxTheme.PlaceAccent`, `MiniBoxTheme.Motion`, `MiniBoxFloatingPanelLayout` | `Sources/MiniBoxCore/MiniBoxDesignTokens.swift` | Place colors, springs, floating-panel placement |
+| `MiniBoxTheme.PlaceAccent`, `MiniBoxTheme.Motion`, `MiniBoxTheaterGlass`, `MiniBoxFloatingPanelLayout` | `Sources/MiniBoxCore/MiniBoxDesignTokens.swift` | Place colors, springs, the opaque Teatro stage glass, floating-panel placement |
 | `MiniBoxScaleMetrics` | `Sources/MiniBoxSharedCore/MiniBoxDisplayScale.swift:27` | Text scale and density |
 | `MainGlassPalette` | `Sources/MiniBoxApp/MainWindowView.swift:85` | The glass bar and place pills (host only) |
 | `RadarGlass` (= `MiniBoxTheme.VetoGlass`), `TickerHUDPalette` | `Sources/TickerTool/TickerHUDWindow.swift:1050`, `:1053` | Radar list and popovers |
@@ -87,6 +87,7 @@ Use `MiniBoxGlassAwareFill(solid:glass:)` so one view is solid in a standalone w
 | `PlaceAccent.chat` (`prismAccent`) | `#BBAAFF` | Chat and Estúdio (you ask) |
 | `PlaceAccent.snapshot` | `#73CCE8` | SnapShot and Replay |
 | `signalGreen` / `signalAmber` / `signalRed` | `#2EBF6B` / `#F2A324` / `#E6423D` | Status only, never under white text |
+| `signalCritical` | `#FA473D` | A critical state the Radar writes on its navy glass (metric value, callout, chart over its threshold): 4.6:1 on `VetoGlass.row`, where `signalRed` gives 3.9:1 |
 | `actionToken(for:)` | `STYLE_GUIDE.md` §2 | Every button fill + ink pair (WCAG-checked) |
 
 A found word, a selected row and a focus ring use the place accent: text in the accent on a 16–17% wash of it.
@@ -298,8 +299,8 @@ Add a file to the test's `guarded` list once it is moved onto tokens.
   everywhere.
 - Color literals (`Color(red:`, `NSColor(srgbRed:`, `SRGB(r:` …), `cornerRadius: <number>` and springs (`.spring(`, `.bouncy` …)
   are counted per file outside `MiniBoxTheme.swift`, `MiniBoxDesignTokens.swift` and `MiniBoxWindowShell.swift`. The counts
-  (2026-12-14: 148 colors in 28 files, 159 radii in 25, 75 springs in 27) can only go down: a file over its number fails, and a
-  file under it fails until its number is lowered.
+  (2026-12-14: 148 colors in 28 files, 159 radii in 25, 75 springs in 27; 2026-12-15 W16A: 56 colors in 15 files, 19 radii in
+  8) can only go down: a file over its number fails, and a file under it fails until its number is lowered.
 - Native control styles (`.bordered`, `.borderedProminent`, `.switch`, `.roundedBorder`, `.menu`/`.segmented` pickers,
   `Stepper`, `.borderlessButton` menus) are counted per file in `nativeControls`, and `Button("…")` without a style in its
   own chain in `unstyledButtons`. 2026-12-15: 12 native styles in 5 files (Ajustes, Disk Sweep, two views shown nowhere),
@@ -338,3 +339,15 @@ and **24** different springs in 33 uses. Each line below is a place where one th
 **Consolidated in this change** (value-identical): the 8 Obsidian sRGB copies in `ChatStyle` now point at `MiniBoxTheme.Obsidian.RGB`;
 `ChatStyle.hairline`/`hover` point at `Obsidian.line`/`hover`; `prismAccent` is `PlaceAccent.chat`; the Chat list, rows, undo bar and buttons
 use `MiniBoxTheme.Radius` instead of 7, 9, 10 and 12.
+
+**Consolidated on 2026-12-15 (W16A)**: colors 140 → 56, radii 145 → 19 in the ratchet. One corner family per surface: every card
+in the Radar list, reader, presentation, dynamic card and passive decision is `Radius.card` (12; it was 9, 10, 12, 14 and 16 side
+by side), every button, row and field inside them `Radius.control` (8; it was 7, 7.5, 8 and 9), the Radar panel `Radius.panel`
+(16; was 17), the Radar pane and the Foco chips `Radius.floating` (22; was 21 and 22), and the reader's question field a
+capsule. Ajustes cards (10, 12, 14) are `Radius.card`, its controls (7, 8) `Radius.control`. The SnapShot sheet and toolbar,
+the Replay ribbon (15 → 16) and the Audio Brief HUD (legacy `radiusSM` 7 → `Radius.control`) follow the same scale. Colors that
+copied a token now name it (Obsidian surfaces and inks, `actionToken` inks, `PlaceAccent`); near-equal pairs were unified: the
+Radar's three status ambers and the Audio Brief amber are `signalAmber`, its two greens `signalGreen`, its four reds
+`signalCritical`, the SnapShot cyans `PlaceAccent.snapshot`, the Center's tool colors the four Chat mode colors
+(`PrismChatMode.color`, now public). What is left is either the Estúdio and the Radar rail (they wait on decisions), a named
+palette (annotation colors, the Radar accent swatches, the Replay darkroom), or a value used once with no token near it.

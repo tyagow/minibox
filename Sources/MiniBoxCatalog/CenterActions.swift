@@ -18,13 +18,13 @@ extension MiniBoxCatalog {
              "dot.radiowaves.left.and.right", MiniBoxTheme.PlaceAccent.radar.color),
             ("prism", "prism", "Chat vazio", "Não lê nada do seu Mac", "c", "bubble.left.fill", chat),
             ("prism", PrismMiniApp.anonymousActionID, "Chat anônimo", "Some quando você fecha", "a",
-             "theatermasks.fill", Color(red: 0.46, green: 0.77, blue: 1)),
+             "theatermasks.fill", PrismChatMode.web.color),
             ("prism", PrismMiniApp.diagramActionID, "Diagrama", copied ? "Desenha o que você copiou" : "Nada copiado. Você escreve", "d",
              "point.3.connected.trianglepath.dotted", Color(red: 0.95, green: 0.62, blue: 0.86)),
             ("prism", PrismMiniApp.voiceChatActionID, "Voz", copied ? "Fale sobre o que você copiou" : "Fale o que quiser", "v",
-             "mic.fill", Color(red: 1, green: 0.80, blue: 0.38)),
+             "mic.fill", PrismChatMode.fast.color),
             ("prism", PrismMiniApp.selectionActionID, "Explicar a seleção", "Lê o texto marcado na tela", "e",
-             "text.viewfinder", Color(red: 0.42, green: 0.88, blue: 0.74)),
+             "text.viewfinder", PrismChatMode.deep.color),
             ("snapshot", "snapshot", "Capturar a tela", "Marque uma área", "s",
              "camera.viewfinder", MiniBoxTheme.PlaceAccent.snapshot.color)
         ]
@@ -54,9 +54,9 @@ extension MiniBoxCatalog {
         guard let open else { return [] }
         let specs: [(app: String, id: String, place: String, title: String, detail: String, key: Character, symbol: String, color: Color)] = [
             ("prism", studioPlaceID, "studio", "Estúdio", "Crie e refaça imagens", "i", "wand.and.stars",
-             Color(red: 0.82, green: 0.66, blue: 1)),
+             PrismChatMode.visual.color),
             ("snapshot", replayPlaceID, "replay", "Replay", "Volte no tempo na sua tela", "p", "clock.arrow.circlepath",
-             Color(red: 0.40, green: 0.86, blue: 0.80))
+             PrismChatMode.deep.color)
         ]
         return specs.compactMap { spec in
             guard registry.isEnabled(spec.app) else { return nil }

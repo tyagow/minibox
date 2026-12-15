@@ -80,7 +80,7 @@ public struct MiniBoxToolDock: View {
         .padding(isFramed ? metrics.space(4) : 0)
         .background {
             if isFramed {
-                shape(4).fill(Color(red: 0.095, green: 0.102, blue: 0.128)).overlay(shape(4).strokeBorder(.white.opacity(0.11)))
+                shape(4).fill(MiniBoxTheme.Obsidian.raised).overlay(shape(4).strokeBorder(MiniBoxTheme.Obsidian.lineStrong))
             }
         }
         .fixedSize()

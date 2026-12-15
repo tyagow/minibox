@@ -931,12 +931,12 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         let x = min(bounds.maxX - 124, badgeRect.maxX + 8)
         let y = x > badgeRect.maxX ? badgeY : badgeRect.maxY + 4
         comparisonRect = CGRect(x: x, y: min(bounds.maxY - 32, y), width: 116, height: 26)
-        NSColor(calibratedWhite: 0.075, alpha: 0.98).setFill()
+        MiniBoxTheme.Obsidian.RGB.elevated.nsColor.withAlphaComponent(0.98).setFill()
         NSBezierPath(roundedRect: comparisonRect, xRadius: 9, yRadius: 9).fill()
         for (i, label) in ["Antes", "Depois"].enumerated() {
             let rect = CGRect(x: x + 2 + CGFloat(i) * 56, y: comparisonRect.minY + 2, width: 56, height: 22)
             if comparing == (i == 0) {
-                NSColor(white: 1, alpha: 0.14).setFill()
+                NSColor(MiniBoxTheme.hudHover).setFill()
                 NSBezierPath(roundedRect: rect, xRadius: 7, yRadius: 7).fill()
             }
             let text = NSAttributedString(string: label, attributes: attrs)
@@ -1817,7 +1817,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                     title: "Auto-enquadramento aplicado",
                     subtitle: "\(framed.matchedElements) elemento\(framed.matchedElements == 1 ? "" : "s") · margem \(Int(framed.paddingApplied)) pt",
                     symbolName: "viewfinder.rectangular",
-                    accent: Color(red: 0.44, green: 0.86, blue: 1.0),
+                    accent: MiniBoxTheme.PlaceAccent.snapshot.color,
                     duration: 1.8
                 )
             } else {

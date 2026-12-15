@@ -220,9 +220,9 @@ struct TickerPassiveDecisionAdapterView: View {
         }
         .padding(metrics.space(12))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(warning.backgroundColor.opacity(0.55), in: RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous))
+        .background(warning.backgroundColor.opacity(0.55), in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
+            RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
                 .strokeBorder(warning.borderColor, lineWidth: 0.75)
                 .allowsHitTesting(false)
         )
@@ -337,8 +337,8 @@ struct TickerPassiveDecisionAdapterView: View {
                 .foregroundStyle(token.foregroundColor)
                 .padding(.horizontal, metrics.space(10))
                 .frame(minHeight: metrics.space(28))
-                .background(token.backgroundColor, in: RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
+                .background(token.backgroundColor, in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                     .strokeBorder(token.borderColor, lineWidth: 0.75).allowsHitTesting(false))
                 .contentShape(Rectangle())
         }
@@ -356,8 +356,8 @@ struct TickerPassiveDecisionAdapterView: View {
                 .foregroundStyle(token.foregroundColor)
                 .padding(.horizontal, metrics.space(11))
                 .frame(minHeight: metrics.space(30))
-                .background(token.backgroundColor, in: RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
+                .background(token.backgroundColor, in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                     .strokeBorder(token.borderColor, lineWidth: 0.75).allowsHitTesting(false))
                 .contentShape(Rectangle())
         }

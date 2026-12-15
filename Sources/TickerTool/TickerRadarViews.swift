@@ -8,7 +8,7 @@ private struct RadarPanel: ViewModifier {
 
     func body(content: Content) -> some View {
         if glass {
-            let shape = RoundedRectangle(cornerRadius: metrics.corner(17), style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous)
             content.padding(metrics.space(18))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RadarGlass.surface, in: shape)
@@ -23,7 +23,7 @@ private struct RadarPanel: ViewModifier {
 extension View {
     @ViewBuilder func radarPane(_ enabled: Bool) -> some View {
         if enabled {
-            let shape = RoundedRectangle(cornerRadius: 21, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.floating, style: .continuous)
             background { MiniBoxGlassBackdrop(.window, blurs: false).clipShape(shape) }.clipShape(shape)
                 .overlay(shape.strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 0.5).allowsHitTesting(false))
         } else { self }
@@ -101,7 +101,7 @@ struct TickerColumnsView: View {
                         TickerFilteredSection(controller: controller, palette: palette, items: cut, compact: true)
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: metrics.corner(12), style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous))
                 .padding(.horizontal, metrics.space(6)).padding(.bottom, metrics.space(9))
             }
         }

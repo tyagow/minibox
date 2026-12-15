@@ -17,6 +17,11 @@ public enum MiniBoxTheme {
     public static let signalAmber = signalAmberSRGB.color
     public static let signalAmberSRGB = SRGB(r: 0.95, g: 0.64, b: 0.14)
     public static let signalRed = Color(red: 0.90, green: 0.26, blue: 0.24)
+    /// The red of a critical state the Radar writes on its navy glass (#FA473D): a critical metric value, a critical
+    /// callout, a chart value over its threshold. Brighter than `signalRed` so the text keeps 4.6:1 on `VetoGlass.row`
+    /// (`signalRed` gives 3.9:1). It replaces four reds that differed by a few percent (2026-12-15).
+    public static let signalCriticalSRGB = SRGB(r: 0.98, g: 0.28, b: 0.24)
+    public static let signalCritical = signalCriticalSRGB.color
 
     /// Neutral surfaces (adapt cleanly to macOS Light & Dark appearances)
     public static let canvasBackground = Color(nsColor: .windowBackgroundColor)

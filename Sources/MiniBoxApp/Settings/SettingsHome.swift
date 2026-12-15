@@ -93,8 +93,8 @@ struct SettingsHome: View {
         .font(scale.font(.body))
         .padding(.horizontal, 10)
         .frame(width: 200 * min(scale.text, 1.3), height: max(28, 28 * scale.text))
-        .background(SettingsGlass.card, in: RoundedRectangle(cornerRadius: 7))
-        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(isSearching ? SettingsLook.ink.opacity(0.5) : SettingsLook.edge))
+        .background(SettingsGlass.card, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control))
+        .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control).strokeBorder(isSearching ? SettingsLook.ink.opacity(0.5) : SettingsLook.edge))
     }
 
     // MARK: Panes
@@ -151,7 +151,7 @@ struct SettingsHome: View {
                     .help("Vai para a próxima coisa que falta")
             }
             .padding(.leading, scale.space(10)).padding(scale.space(6))
-            .background(token.backgroundColor, in: RoundedRectangle(cornerRadius: 10))
+            .background(token.backgroundColor, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card))
             .padding(scale.space(8))
         }
     }
@@ -214,8 +214,8 @@ struct SettingsHome: View {
                         .buttonStyle(SettingsButtonStyle(kind: .normal))
                 }
                 .padding(.leading, 14).padding(6)
-                .background(SettingsLook.raised, in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(SettingsLook.edge))
+                .background(SettingsLook.raised, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card))
+                .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card).strokeBorder(SettingsLook.edge))
                 .shadow(color: .black.opacity(0.4), radius: 14, y: 5)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .id(ObjectIdentifier(offered))
@@ -248,8 +248,8 @@ private struct PaneRow: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, scale.space(10)).padding(.vertical, scale.space(6))
-            .background(fill, in: RoundedRectangle(cornerRadius: 8))
-            .contentShape(RoundedRectangle(cornerRadius: 8))
+            .background(fill, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control))
+            .contentShape(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control))
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
@@ -312,8 +312,8 @@ private struct SettingGroupView: View {
     private func cards(_ clis: [MiniBoxCLI]) -> some View {
         ForEach(clis) { cli in
             AIProviderCard(context: context, cli: cli)
-                .background(SettingsGlass.card, in: RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(SettingsGlass.rim)).id("ai-cli-" + cli.id)
+                .background(SettingsGlass.card, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card))
+                .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card).strokeBorder(SettingsGlass.rim)).id("ai-cli-" + cli.id)
         }
     }
 
@@ -348,9 +348,9 @@ private struct SettingGroupView: View {
                     }
                 }
             }
-            .background(SettingsGlass.card, in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(SettingsGlass.rim))
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .background(SettingsGlass.card, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card))
+            .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card).strokeBorder(SettingsGlass.rim))
+            .clipShape(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card))
         }
     }
 

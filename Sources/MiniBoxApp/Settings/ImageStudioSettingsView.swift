@@ -175,7 +175,7 @@ private struct ImageProviderRow: View {
             }
         }
         .padding(scale.space(12))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(SettingsLook.edge))
+        .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card).strokeBorder(SettingsLook.edge))
         .buttonStyle(SettingsButtonStyle(kind: .normal))
         .onChange(of: source) { if check.state == .success { check.state = .idle } }
     }
@@ -244,7 +244,7 @@ private struct ImageProviderRow: View {
         SecureField(title, text: text, prompt: Text(title).foregroundStyle(SettingsLook.muted))
             .textFieldStyle(.plain).padding(.horizontal, scale.space(10))
             .frame(minHeight: 30 * scale.text)
-            .background(SettingsLook.raised, in: RoundedRectangle(cornerRadius: 7))
+            .background(SettingsLook.raised, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control))
             .onSubmit { if ready { save() } }
     }
 

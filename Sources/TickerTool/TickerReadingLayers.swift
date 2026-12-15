@@ -227,7 +227,7 @@ struct TickerReadingLayers: View {
                     .font(metrics.font(15, weight: .medium))
                     .frame(minHeight: max(roomy ? 42 : 31, 30 * metrics.text))
                     .padding(.horizontal, 8)
-                    .background(.white.opacity(proof == line || hover == line ? 0.09 : 0), in: RoundedRectangle(cornerRadius: 12))
+                    .background(.white.opacity(proof == line || hover == line ? 0.09 : 0), in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card)))
                     .contentShape(Rectangle())
                 }
                 .onHover { hover = $0 ? line : nil }
@@ -289,7 +289,7 @@ struct TickerReadingLayers: View {
             .font(metrics.font(12, weight: .medium))
             .frame(minHeight: max(roomy && metrics.text <= 1.1 ? 38 : 30, metrics.controlHeight(27)))
             .padding(.horizontal, 8)
-            .background(.white.opacity(selected ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 12))
+            .background(.white.opacity(selected ? 0.08 : 0), in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card)))
             .contentShape(Rectangle())
         }
         .miniBoxTooltip("\(summary.isEmpty ? chapter.title : summary)  ·  Enter para abrir  ·  J e K para navegar", side: .bottom)
@@ -312,7 +312,7 @@ struct TickerReadingLayers: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(roomy ? 16 : 12).background(RadarGlass.amber.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
+        .padding(roomy ? 16 : 12).background(RadarGlass.amber.opacity(0.09), in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card)))
     }
 
     private var guided: some View {
@@ -367,7 +367,7 @@ struct TickerReadingLayers: View {
                         Spacer()
                         Image(systemName: "arrow.right")
                     }
-                    .padding(roomy ? 16 : 12).background(RadarGlass.smoke, in: RoundedRectangle(cornerRadius: 16))
+                    .padding(roomy ? 16 : 12).background(RadarGlass.smoke, in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card)))
                 }
                 .miniBoxTooltip("Avançar · → ou espaço", side: .bottom)
             }
@@ -408,7 +408,7 @@ struct TickerReadingLayers: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16).padding(.vertical, roomy ? 16 : 9)
-                    .background(RadarGlass.smoke, in: RoundedRectangle(cornerRadius: 14))
+                    .background(RadarGlass.smoke, in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card)))
                 }
             }
             .task(id: key) { await paths.draw(item) }
@@ -446,7 +446,7 @@ struct TickerReadingLayers: View {
                 }
                 if proof == nil {
                     TickerReadingPassage(markdown: index.passage(answer.line, in: source))
-                        .padding(12).background(RadarGlass.smoke, in: RoundedRectangle(cornerRadius: 14))
+                        .padding(12).background(RadarGlass.smoke, in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card)))
                 }
             } else if reader.asking.contains(key) {
                 Text("Procurando o trecho…").foregroundStyle(RadarGlass.tertiary)
@@ -475,7 +475,7 @@ struct TickerReadingLayers: View {
                             Spacer()
                             Image(systemName: "text.quote").foregroundStyle(RadarGlass.metric)
                         }
-                        .padding(12).background(RadarGlass.smoke, in: RoundedRectangle(cornerRadius: 12))
+                        .padding(12).background(RadarGlass.smoke, in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card)))
                     }
                 }
             }
@@ -493,8 +493,8 @@ struct TickerReadingLayers: View {
             }
             TickerReadingPassage(markdown: index.passage(line, in: chapter))
         }
-        .padding(12).background(RadarGlass.amber.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(RadarGlass.amber.opacity(0.48)))
+        .padding(12).background(RadarGlass.amber.opacity(0.12), in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card)))
+        .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card)).strokeBorder(RadarGlass.amber.opacity(0.48)))
     }
 }
 
@@ -539,8 +539,8 @@ struct TickerPrivateQuestion: View {
         .disabled(busy)
         .buttonStyle(.plain).font(metrics.font(14))
         .padding(6).padding(.leading, 8)
-        .background(RadarGlass.smoke, in: RoundedRectangle(cornerRadius: 22))
-        .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(RadarGlass.hairline))
+        .background(RadarGlass.smoke, in: Capsule(style: .continuous))
+        .overlay(Capsule(style: .continuous).strokeBorder(RadarGlass.hairline))
         .onAppear { focused = true }
         .onDisappear { if voice.state.isListening { voice.stopListening(commitFinal: false) } }
     }
@@ -563,7 +563,7 @@ struct TickerReadingPassage: View {
                 .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled).padding(12)
-                .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 14))
+                .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card)))
         } else {
             MiniBoxMarkdownView(markdown: markdown, accent: RadarGlass.amber, isGlass: true)
         }

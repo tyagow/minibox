@@ -350,8 +350,9 @@ struct ChatIconButton: View {
 }
 
 extension PrismChatMode {
-    /// Each mode has one light color. The dock, the field border and the send button share it.
-    var color: Color {
+    /// Each mode has one light color. The dock, the field border and the send button share it, and the Center's tools
+    /// that open the Chat wear the same four (CenterActions), so one tool has one color everywhere.
+    public var color: Color {
         switch self {
         case .fast: return Color(red: 1.0, green: 0.80, blue: 0.38)
         case .web: return Color(red: 0.46, green: 0.77, blue: 1.0)

@@ -663,11 +663,11 @@ struct AudioBriefPlayerHUDView: View {
         }
         .padding(11)
         .background(
-            RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
+            RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                 .fill(Color.white.opacity(0.06))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
+            RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                 .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7)
         )
     }
@@ -700,7 +700,7 @@ struct AudioBriefPlayerHUDView: View {
                     .padding(.horizontal, 11)
                     .padding(.vertical, 6)
                     .background(
-                        RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
+                        RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                             .fill(AudioBriefTheme.accent)
                     )
                 }
@@ -713,7 +713,7 @@ struct AudioBriefPlayerHUDView: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .background(
-                            RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
+                            RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                                 .fill(Color.white.opacity(0.10))
                         )
                 }
@@ -724,11 +724,11 @@ struct AudioBriefPlayerHUDView: View {
         }
         .padding(11)
         .background(
-            RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
+            RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                 .fill(AudioBriefTheme.accent.opacity(0.10))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
+            RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                 .strokeBorder(AudioBriefTheme.accent.opacity(0.28), lineWidth: 0.8)
         )
     }
@@ -971,11 +971,11 @@ struct AudioBriefPlayerHUDView: View {
             .frame(height: 110)
             .padding(9)
             .background(
-                RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
+                RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                     .fill(Color.black.opacity(0.28))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
+                RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                     .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.7)
             )
         }

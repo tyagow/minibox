@@ -121,8 +121,8 @@ struct MobileSettingsView: View {
         }
         .padding(scale.space(14))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(SettingsLook.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 0.75))
+        .background(SettingsLook.card, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 0.75))
     }
 
     private func stepRow(_ number: String, _ text: String) -> some View {
@@ -218,7 +218,7 @@ struct MobileSettingsView: View {
                     } label: {
                         Text("Revogar").padding(.horizontal, 12).frame(minHeight: 30)
                             .foregroundStyle(token.foregroundColor)
-                            .background(token.backgroundColor, in: RoundedRectangle(cornerRadius: 7))
+                            .background(token.backgroundColor, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control))
                     }.buttonStyle(.plain).accessibilityLabel("Revogar \(device.name)")
                 }
             }
@@ -256,7 +256,7 @@ struct MobileSettingsView: View {
                 }
             }
             .padding(8)
-            .background(SettingsLook.card, in: RoundedRectangle(cornerRadius: 7))
+            .background(SettingsLook.card, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control))
         }
     }
 
@@ -264,7 +264,7 @@ struct MobileSettingsView: View {
         VStack(spacing: 10) {
             if let image = qr(Data(session.link.utf8)) {
                 Image(nsImage: image).interpolation(.none).resizable().scaledToFit().frame(width: 228, height: 228)
-                    .padding(14).background(Color.white, in: RoundedRectangle(cornerRadius: 12))
+                    .padding(14).background(Color.white, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card))
                     .accessibilityLabel("QR Code de pareamento")
             }
             Text("Aponte a câmera do app Veto no iPhone e confira este código:")
@@ -298,7 +298,7 @@ struct MobileSettingsView: View {
             copyRow("Código", session.manualCode)
         }
         .padding(8)
-        .background(SettingsLook.card, in: RoundedRectangle(cornerRadius: 7))
+        .background(SettingsLook.card, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control))
     }
 
     private func copyRow(_ label: String, _ value: String) -> some View {

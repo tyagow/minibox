@@ -11,7 +11,8 @@ import Testing
 struct WindowAndChatCraftTests {
     @Test("Glass shell palette: dark-ink badges, and a smoked veil light enough for the desktop to glow through")
     func glassPaletteHexTokens() {
-        #expect(MainGlassPalette.darkroomSRGB.hex == "#050507")
+        // The pressed bar button is Obsidian void (#07080B), not a third near-black (#050507 until 2026-12-15).
+        #expect(MainGlassPalette.darkroomSRGB == MiniBoxTheme.Obsidian.RGB.void)
         #expect(MainGlassPalette.darkInkSRGB.hex == "#071013")
         #expect(MainGlassPalette.veilOpacity == MiniBoxTheme.GlassShell.tintOpacity)
         #expect((0.0...0.10).contains(MainGlassPalette.veilOpacity))
