@@ -17,6 +17,12 @@ Formato de cada entrada: `### O que mudou` com itens `- `, e `### Como testar` c
 
 ### O que mudou
 
+### Como testar
+
+## Build 520 · 15/12/2026 14:13
+
+### O que mudou
+
 - Radar, modo Foco: o topo agora é uma linha só, como no desenho escolhido. À esquerda fica o nome da seção ("Precisa de você", ou "Vale saber" quando só há novidades), depois "1 de 3" com as setas, e os modos do Radar na mesma altura. Saiu a frase "Um item por vez · ← → para passar, Return para abrir"; as teclas aparecem ao passar o mouse sobre o nome e sobre "1 de 3".
 - Radar, modo Foco: em janela pequena ou com letra grande, os botões de modo não ficam mais em cima do canto do cartão da frente.
 - Radar, modo Foco: os cartões dos lados somem suavemente por baixo do cartão da frente. Antes, a borda deles aparecia através do vidro do cartão da frente, como um segundo quadro.
