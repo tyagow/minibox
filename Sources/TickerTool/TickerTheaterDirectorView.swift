@@ -48,6 +48,11 @@ struct TickerTheaterDirectorView: View {
     let onAskAgent: (String) -> Void
     /// What happened to the last answer sent from this stage. The card says it in words.
     var sendState: TheaterSendState = .idle
+    /// "Itens do Radar", when the user chose it: it takes ROTEIRO's place in the left column (one column, never two).
+    var itemsPanel: AnyView?
+    /// The first-question click waiting in its undo window: the card shows "Enviando… Desfazer" in place of its buttons.
+    var firstQuestionWaiting: TickerPendingChoice?
+    var onUndo: () -> Void = {}
     @State private var visited: Set<Int> = [0]
     @State private var dismissedFirstQuestion = false
     @FocusState private var focused: Bool
@@ -113,7 +118,16 @@ struct TickerTheaterDirectorView: View {
     /// The five questions, and under them the conversation when there is one. The column always ends
     /// at the dock: the rows spread over its height, and a short window gets the compact rows.
     @ViewBuilder private var leftColumn: some View {
-        if let conversation {
+        if let itemsPanel {
+            VStack(alignment: .leading, spacing: metrics.space(16)) {
+                itemsPanel.frame(maxHeight: .infinity)
+                if let conversation {
+                    conversation
+                        .frame(maxHeight: .infinity)
+                        .theaterLayer(TheaterLayer.conversation)
+                }
+            }
+        } else if let conversation {
             VStack(alignment: .leading, spacing: metrics.space(16)) {
                 rail(.compact)
                 conversation
@@ -218,7 +232,7 @@ struct TickerTheaterDirectorView: View {
     }
 
     private var cutCard: some View {
-        DirectorCutCard(cut: live.cut, sendState: sendState, onSeeAll: onSeeAll,
+        DirectorCutCard(cut: live.cut, sendState: sendState, waiting: firstQuestionWaiting, onUndo: onUndo, onSeeAll: onSeeAll,
                         onAsk: live.cut.firstQuestion.isEmpty ? nil : { onAskAgent(askText) },
                         onDismiss: { withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.fade) { dismissedFirstQuestion = true } })
     }
@@ -976,6 +990,9 @@ private struct DirectorCutCard: View {
     @Environment(\.miniboxScale) private var metrics
     let cut: TheaterDirectorScript.Cut
     let sendState: TheaterSendState
+    /// The click waits in its undo window: the buttons give their place to "Enviando… Desfazer".
+    var waiting: TickerPendingChoice?
+    var onUndo: () -> Void = {}
     let onSeeAll: () -> Void
     let onAsk: (() -> Void)?
     let onDismiss: () -> Void
@@ -996,12 +1013,17 @@ private struct DirectorCutCard: View {
             if let onAsk, !cut.firstQuestion.isEmpty {
                 Text(cut.firstQuestion).font(metrics.font(18)).foregroundStyle(RadarGlass.primary)
                     .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: metrics.space(10)) {
-                    DirectorButton(title: sendState == .sending ? "Enviando…" : cut.firstQuestionAction, primary: true, action: onAsk)
-                        .disabled(sendState == .sending)
-                    DirectorButton(title: "Não precisa", primary: false, action: onDismiss)
+                if let waiting {
+                    TickerUndoChoiceBar(choice: waiting, large: true, onUndo: onUndo)
+                        .transition(.opacity)
+                } else {
+                    HStack(spacing: metrics.space(10)) {
+                        DirectorButton(title: sendState == .sending ? "Enviando…" : cut.firstQuestionAction, primary: true, action: onAsk)
+                            .disabled(sendState == .sending)
+                        DirectorButton(title: "Não precisa", primary: false, action: onDismiss)
+                    }
+                    TheaterSendLine(state: sendState, idle: "Envia para o agente. “Não precisa” fecha sem enviar nada.")
                 }
-                TheaterSendLine(state: sendState, idle: "Envia para o agente. “Não precisa” fecha sem enviar nada.")
             }
         }
         .padding(metrics.space(18))
