@@ -48,6 +48,14 @@ struct TickerTheaterDirectorView: View {
     let onAskAgent: (String) -> Void
     /// What happened to the last answer sent from this stage. The card says it in words.
     var sendState: TheaterSendState = .idle
+    /// "Itens do Radar", when the user chose it: it takes ROTEIRO's place in the left column (one column, never two).
+    var itemsPanel: AnyView?
+    /// The first-question click waiting in its undo window: the card shows "Enviando… Desfazer" in place of its suggestion.
+    var firstQuestionWaiting: TickerPendingChoice?
+    /// Whether the cut card suggests a question to the agent: only on a report with nothing pending, so the
+    /// suggestion never competes with the card's own answers.
+    var suggestsQuestion = true
+    var onUndo: () -> Void = {}
     @State private var visited: Set<Int> = [0]
     @State private var dismissedFirstQuestion = false
     @FocusState private var focused: Bool
@@ -113,7 +121,16 @@ struct TickerTheaterDirectorView: View {
     /// The five questions, and under them the conversation when there is one. The column always ends
     /// at the dock: the rows spread over its height, and a short window gets the compact rows.
     @ViewBuilder private var leftColumn: some View {
-        if let conversation {
+        if let itemsPanel {
+            VStack(alignment: .leading, spacing: metrics.space(16)) {
+                itemsPanel.frame(maxHeight: .infinity)
+                if let conversation {
+                    conversation
+                        .frame(maxHeight: .infinity)
+                        .theaterLayer(TheaterLayer.conversation)
+                }
+            }
+        } else if let conversation {
             VStack(alignment: .leading, spacing: metrics.space(16)) {
                 rail(.compact)
                 conversation
@@ -218,15 +235,13 @@ struct TickerTheaterDirectorView: View {
     }
 
     private var cutCard: some View {
-        DirectorCutCard(cut: live.cut, sendState: sendState, onSeeAll: onSeeAll,
-                        onAsk: live.cut.firstQuestion.isEmpty ? nil : { onAskAgent(askText) },
+        DirectorCutCard(cut: live.cut, sendState: sendState, waiting: firstQuestionWaiting, onUndo: onUndo, onSeeAll: onSeeAll,
+                        onAsk: live.cut.firstQuestion.isEmpty || !suggestsQuestion ? nil : { onAskAgent(askText) },
                         onDismiss: { withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.fade) { dismissedFirstQuestion = true } })
     }
 
-    /// What goes to the agent when the user presses the AI's first-question button: the button and the question he saw.
-    private var askText: String {
-        TheaterDecisionReply.firstQuestion(action: live.cut.firstQuestionAction, question: live.cut.firstQuestion)
-    }
+    /// What goes to the agent when the user presses the suggestion: the question he read, nothing else.
+    private var askText: String { TheaterDecisionReply.firstQuestion(live.cut.firstQuestion) }
 }
 
 /// The named parts of the Theater, so a test can check that no two of them overlap after an opening.
@@ -941,8 +956,11 @@ private struct DirectorDecisionList: View {
                     Text("linha \(decision.line)").font(metrics.font(.callout)).monospacedDigit().foregroundStyle(RadarGlass.tertiary)
                 }
             }
-            Text("Os botões ficam fixos embaixo até você responder.")
-                .font(metrics.font(15)).foregroundStyle(RadarGlass.tertiary)
+            // Only a report that asks something has buttons below; "nothing asked" says nothing about them.
+            if !decisions.isEmpty {
+                Text("Os botões ficam fixos embaixo até você responder.")
+                    .font(metrics.font(15)).foregroundStyle(RadarGlass.tertiary)
+            }
         }
     }
 }
@@ -971,11 +989,14 @@ private struct DirectorNext: View {
     }
 }
 
-/// What the private AI left out, and the one question it would ask first.
+/// What the private AI left out, and one quiet suggestion: the question the reader would send the agent first.
 private struct DirectorCutCard: View {
     @Environment(\.miniboxScale) private var metrics
     let cut: TheaterDirectorScript.Cut
     let sendState: TheaterSendState
+    /// The click waits in its undo window: the buttons give their place to "Enviando… Desfazer".
+    var waiting: TickerPendingChoice?
+    var onUndo: () -> Void = {}
     let onSeeAll: () -> Void
     let onAsk: (() -> Void)?
     let onDismiss: () -> Void
@@ -994,14 +1015,13 @@ private struct DirectorCutCard: View {
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction(named: "Ver o relatório inteiro", onSeeAll)
             if let onAsk, !cut.firstQuestion.isEmpty {
-                Text(cut.firstQuestion).font(metrics.font(18)).foregroundStyle(RadarGlass.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: metrics.space(10)) {
-                    DirectorButton(title: sendState == .sending ? "Enviando…" : cut.firstQuestionAction, primary: true, action: onAsk)
-                        .disabled(sendState == .sending)
-                    DirectorButton(title: "Não precisa", primary: false, action: onDismiss)
+                if let waiting {
+                    TickerUndoChoiceBar(choice: waiting, large: true, onUndo: onUndo)
+                        .transition(.opacity)
+                } else {
+                    suggestion(onAsk)
+                    if sendState != .idle { TheaterSendLine(state: sendState, idle: "") }
                 }
-                TheaterSendLine(state: sendState, idle: "Envia para o agente. “Não precisa” fecha sem enviar nada.")
             }
         }
         .padding(metrics.space(18))
@@ -1009,6 +1029,36 @@ private struct DirectorCutCard: View {
         .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous).fill(MiniBoxTheaterGlass.card))
         .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous)
             .strokeBorder(violet.opacity(0.35), lineWidth: 1))
+    }
+
+    /// One line, one click: "Perguntar ao agente: “…”" sends exactly the quoted question. The ✕ hides it.
+    private func suggestion(_ onAsk: @escaping () -> Void) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: metrics.space(8)) {
+            Button(action: onAsk) {
+                Text("\(Text(TheaterDirectorScript.Cut.askLabel + ":").foregroundStyle(RadarGlass.metric).fontWeight(.semibold)) “\(cut.firstQuestion)”")
+                    .foregroundStyle(RadarGlass.primary)
+                    .font(metrics.font(16))
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .contentShape(Rectangle())
+                    .miniBoxFocusRing(cornerRadius: metrics.corner(MiniBoxTheme.Radius.small))
+            }
+            .buttonStyle(.plain)
+            .disabled(sendState == .sending)
+            .accessibilityLabel(TheaterDirectorScript.Cut.askLabel + ": " + cut.firstQuestion)
+            .accessibilityHint("Envia só esta pergunta ao agente. Dá 4 segundos para desfazer.")
+            Spacer(minLength: 0)
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(metrics.font(12, weight: .semibold))
+                    .foregroundStyle(RadarGlass.secondary)
+                    .frame(width: metrics.space(24), height: metrics.space(24))
+                    .contentShape(Rectangle())
+                    .miniBoxFocusRing(cornerRadius: metrics.corner(MiniBoxTheme.Radius.small))
+            }
+            .buttonStyle(.plain)
+            .miniBoxIconLabel(name: "Esconder sugestão")
+        }
     }
 }
 
@@ -1186,9 +1236,9 @@ enum TheaterDecisionReply {
         decisions.compactMap { d in chosen[d.id].map { "\(d.id + 1). \(d.question) \($0)" } }.joined(separator: "\n")
     }
 
-    static func firstQuestion(action: String, question: String) -> String {
-        let label = action.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (label.isEmpty ? "" : label + ": ") + question
+    /// The suggested question goes out as written: no button name in front of it.
+    static func firstQuestion(_ question: String) -> String {
+        question.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     static func caption(count: Int, chosen: Int, canSend: Bool, sender: String) -> String {

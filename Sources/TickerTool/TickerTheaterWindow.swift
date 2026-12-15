@@ -12,7 +12,9 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
     static let shared = TickerTheaterWindowController()
 
     private var window: NSWindow?
-    private var currentItemID: UUID?
+    /// The item on stage. The Teatro's own list and ↑ / ↓ switch it in place; the window stays where it is.
+    private var navigator: TickerTheaterNavigator?
+    private var currentItemID: UUID? { navigator?.itemID }
     private weak var currentController: TickerHUDController?
     private var frameBeforeEdgeToEdge: NSRect?
 
@@ -27,12 +29,17 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
             MiniBoxWindowPolicy.shared.show(existing)
             return
         }
-        currentItemID = item.id
+        let navigator = TickerTheaterNavigator(itemID: item.id)
+        navigator.onChange = { [weak self, weak controller] id in
+            guard let item = controller?.store.items.first(where: { $0.id == id }) else { return }
+            self?.window?.title = "Teatro · \(item.source)"
+        }
+        self.navigator = navigator
         currentController = controller
         frameBeforeEdgeToEdge = nil
 
-        let root = TickerTheaterStageView(
-            itemID: item.id,
+        let root = TickerTheaterRoot(
+            navigator: navigator,
             controller: controller,
             onToggleNativeFullScreen: { [weak self] in
                 self?.toggleEdgeToEdgeFill()
@@ -41,7 +48,6 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
                 self?.close()
             }
         )
-        .id(item.id)
         .environment(\.miniboxScale, controller.config.displayScale.metrics)
         .environment(\.colorScheme, .dark)
 
@@ -153,7 +159,7 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
             win.contentView = nil
         }
         frameBeforeEdgeToEdge = nil
-        currentItemID = nil
+        navigator = nil
         currentController = nil
     }
 
@@ -161,8 +167,22 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
         win.orderOut(nil)
         win.contentView = nil
         frameBeforeEdgeToEdge = nil
-        currentItemID = nil
+        navigator = nil
         currentController = nil
+    }
+}
+
+/// The Teatro window's content: the stage of the item the navigator holds. A switch rebuilds only the stage.
+struct TickerTheaterRoot: View {
+    let navigator: TickerTheaterNavigator
+    let controller: TickerHUDController
+    let onToggleNativeFullScreen: () -> Void
+    let onClose: () -> Void
+
+    var body: some View {
+        TickerTheaterStageView(itemID: navigator.itemID, controller: controller,
+                               onToggleNativeFullScreen: onToggleNativeFullScreen, onClose: onClose, navigator: navigator)
+            .id(navigator.itemID)
     }
 }
 
@@ -175,6 +195,8 @@ struct TickerTheaterStageView: View {
     /// Where the reading starts. Tests and pictures open a given question.
     var startDepth: TheaterReadingDepth = .gist
     var startQuestion = 0
+    /// Which item is on stage. The window's navigator switches it in place; without one the list only shows.
+    var navigator: TickerTheaterNavigator?
 
     @State private var sceneHistory: VisualSceneReframeHistory?
     @State private var compiledKey: String = ""
@@ -190,6 +212,14 @@ struct TickerTheaterStageView: View {
     @State private var started = false
     /// The reply box rests as one slim line on the Diretor view; it opens on click, while a draft exists, or when a reply arrives.
     @State private var composerOpen = false
+    /// The stage's width, so the top bar knows whether the column (ROTEIRO or Itens do Radar) is on screen.
+    @State private var stageWidth: CGFloat = 0
+    /// "Itens do Radar" in place of ROTEIRO. Nil reads the remembered choice (TickerTheaterMap.openKey).
+    @State private var itemsChoice: Bool?
+    /// OK on a report without a navigator (pictures and tests).
+    @State private var localOK: Date?
+    /// The suggested question went to the agent: the cut card stops suggesting it, so a second click cannot repeat it.
+    @State private var firstQuestionSent = false
 
     private static let talkEnd = "theater-talk-end"
 
@@ -232,6 +262,85 @@ struct TickerTheaterStageView: View {
         // Esc closes the Teatro only after the large viewer and this card's undo window (TickerEscapeOrder).
         .onExitCommand(perform: onClose)
         .tickerEscapeOrder(controller, onlyItemID: itemID)
+        // The Radar's keys: ↑ ↓ (J K) switch the item, E or ⌫ archives, ⌘Z undoes it, Return is OK on a report.
+        .tickerTheaterKeys { command in handle(command) }
+        .background(GeometryReader { proxy in
+            Color.clear
+                .onAppear { stageWidth = proxy.size.width }
+                .onChange(of: proxy.size.width) { _, width in stageWidth = width }
+        })
+    }
+
+    // MARK: Itens do Radar, OK and Arquivar
+
+    private var itemsOpen: Bool { itemsChoice ?? TickerTheaterMap.isOpen(controller.defaults) }
+
+    private func toggleItems() {
+        let open = !itemsOpen
+        TickerTheaterMap.setOpen(open, in: controller.defaults)
+        withAnimation(MiniBoxTheme.Motion.settle) { itemsChoice = open }
+    }
+
+    private func select(_ id: UUID) {
+        guard id != itemID else { return }
+        navigator?.select(id)
+    }
+
+    /// The column that holds ROTEIRO is on screen: the Diretor from 1 100 pt, "Tudo" while its canvas keeps 1 280 pt.
+    private func hasColumn(_ item: TickerItem) -> Bool {
+        guard readsReport(item) else { return false }
+        if depth != .all { return stageWidth >= TheaterDirectorType.railFrom }
+        let side = TheaterOpeningLayout.showsSideConversation(isVisible: isChatRailVisible(for: item), asked: conversationAsked,
+                                                              width: stageWidth)
+        return stageWidth - (side ? TheaterOpeningLayout.sideConversationWidth + 1 : 0) >= 1_280
+    }
+
+    private func itemsPanel(_ entries: [TickerTheaterMapEntry]) -> AnyView {
+        AnyView(TickerTheaterMapList(entries: entries, currentID: itemID, onSelect: select))
+    }
+
+    private func reportBarShown(_ item: TickerItem) -> Bool {
+        controller.store.items.contains { $0.id == item.id }
+            && TickerTheaterReportActions.applies(to: item, waiting: controller.choiceUndo.pending[item.id] != nil)
+    }
+
+    private func acknowledgedAt(_ item: TickerItem) -> Date? { navigator?.acknowledged[item.id] ?? localOK }
+
+    private func ok(_ item: TickerItem) {
+        if let navigator { controller.theaterOK(item, navigator: navigator) } else {
+            if !item.isRead { controller.store.markRead(id: item.id) }
+            localOK = Date()
+        }
+    }
+
+    /// The Radar's archive. The next item takes the stage; with nothing left the Teatro closes.
+    private func archive(_ item: TickerItem) {
+        if let navigator {
+            if controller.theaterArchive(item, navigator: navigator) == nil { onClose() }
+        } else {
+            controller.archiveItem(item)
+            onClose()
+        }
+    }
+
+    private func handle(_ command: TickerTheaterKeys.Command) -> Bool {
+        let current = item
+        switch command {
+        case .next, .previous:
+            guard let navigator else { return false }
+            return navigator.step(command == .next ? 1 : -1, in: controller.theaterMap(current: itemID))
+        case .ok:
+            guard let current, reportBarShown(current), acknowledgedAt(current) == nil else { return false }
+            ok(current)
+            return true
+        case .archive:
+            guard let current, controller.store.items.contains(where: { $0.id == current.id }) else { return false }
+            archive(current)
+            return true
+        case .undoArchive:
+            guard let navigator else { return controller.undoArchive() }
+            return controller.theaterUndoArchive(navigator: navigator)
+        }
     }
 
     private func stage(for item: TickerItem) -> some View {
@@ -245,9 +354,10 @@ struct TickerTheaterStageView: View {
             : []
         let parsedMock = item.visual?.visualMock
         let sandboxMock = parsedMock.flatMap(TickerReadingView.sandboxMock(from:))
+        let entries = controller.theaterMap(current: item.id)
 
         return VStack(spacing: 0) {
-            theaterTopBar(for: item)
+            theaterTopBar(for: item, entries: entries)
                 .zIndex(20)
                 .theaterLayer(TheaterLayer.topBar)
             Rectangle().fill(MiniBoxTheaterGlass.hairline).frame(height: 1)
@@ -260,9 +370,9 @@ struct TickerTheaterStageView: View {
                 } else if !localLinks.isEmpty {
                     localPrototypeTheaterBody(item: item, links: localLinks)
                 } else if depth == .all {
-                    livingCanvasTheaterBody(item: item, draft: draft)
+                    livingCanvasTheaterBody(item: item, draft: draft, entries: entries)
                 } else {
-                    directorTheaterBody(item: item, draft: draft)
+                    directorTheaterBody(item: item, draft: draft, entries: entries)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -278,21 +388,28 @@ struct TickerTheaterStageView: View {
                         .transition(.opacity)
                         .theaterLayer(TheaterLayer.band)
                 }
-                Group {
-                    if isComposerSlim(item: item, draft: draft) {
-                        slimComposer(item: item, draft: draft)
-                    } else {
-                        TickerDock(
-                            controller: controller,
-                            palette: palette,
-                            item: item,
-                            draft: draft,
-                            progressiveHoverComposer: false
-                        )
+                HStack(alignment: .bottom, spacing: metrics.space(12)) {
+                    Group {
+                        if isComposerSlim(item: item, draft: draft) {
+                            slimComposer(item: item, draft: draft)
+                        } else {
+                            TickerDock(
+                                controller: controller,
+                                palette: palette,
+                                item: item,
+                                draft: draft,
+                                progressiveHoverComposer: false
+                            )
+                        }
+                    }
+                    .transition(.opacity)
+                    .theaterLayer(TheaterLayer.composer)
+                    // A report asks nothing: OK and Arquivar sit where an answer would.
+                    if reportBarShown(item) {
+                        TickerTheaterReportBar(acknowledgedAt: acknowledgedAt(item), onOK: { ok(item) }, onArchive: { archive(item) })
+                            .transition(.opacity)
                     }
                 }
-                .transition(.opacity)
-                .theaterLayer(TheaterLayer.composer)
             }
             .padding(.horizontal, metrics.space(22))
             .padding(.vertical, metrics.space(12))
@@ -344,9 +461,20 @@ struct TickerTheaterStageView: View {
         return controller.reader.director(item).map { base.applying($0, source: body) } ?? base
     }
 
-    private func directorTheaterBody(item: TickerItem, draft: TickerDecisionSession.Draft) -> some View {
+    /// The AI's decision dock shows for a report's own questions, until they are answered.
+    private func showsDecisionDock(_ item: TickerItem) -> Bool {
+        !directorScript(for: item).decisions.isEmpty && !TickerTheaterDock.hasOwnAnswers(item)
+            && TickerTheaterAnswerState.evaluate(item.interaction, sender: item.source) == nil
+    }
+
+    private func waiting(_ item: TickerItem, _ kind: String) -> TickerPendingChoice? {
+        controller.choiceUndo.pending[item.id].flatMap { $0.actionID == kind ? $0 : nil }
+    }
+
+    private func directorTheaterBody(item: TickerItem, draft: TickerDecisionSession.Draft,
+                                     entries: [TickerTheaterMapEntry]) -> some View {
         let script = directorScript(for: item)
-        let answered = TickerTheaterAnswerState.evaluate(item.interaction, sender: item.source) != nil
+        let dockWaiting = waiting(item, TickerTheaterWords.decisions)
         return HStack(spacing: 0) {
             VStack(spacing: 0) {
                 TickerTheaterDirectorView(
@@ -356,13 +484,30 @@ struct TickerTheaterStageView: View {
                     isDirecting: controller.reader.isDirecting(item),
                     conversation: isChatRailVisible(for: item) ? AnyView(conversationCard(item: item)) : nil,
                     onSeeAll: { depth = .all },
-                    onAskAgent: { text in send(text, about: item) },
-                    sendState: theaterSend
+                    onAskAgent: { text in
+                        send(text, label: TheaterDirectorScript.Cut.askLabel, kind: TickerTheaterWords.firstQuestion, about: item) {
+                            firstQuestionSent = true
+                        }
+                    },
+                    sendState: theaterSend,
+                    itemsPanel: itemsOpen && entries.count > 1 ? itemsPanel(entries) : nil,
+                    firstQuestionWaiting: waiting(item, TickerTheaterWords.firstQuestion),
+                    suggestsQuestion: TickerTheaterDock.suggestsFirstQuestion(item, decisionDock: showsDecisionDock(item),
+                                                                             alreadySent: firstQuestionSent),
+                    onUndo: { controller.choiceUndo.cancel(item.id) }
                 )
-                if !script.decisions.isEmpty, !answered {
+                if let dockWaiting {
+                    // The click on the dock's send: "Enviando… Desfazer" in the dock's place, Esc cancels it.
+                    TickerUndoChoiceBar(choice: dockWaiting, large: true) { controller.choiceUndo.cancel(item.id) }
+                        .padding(.horizontal, metrics.space(22))
+                        .padding(.bottom, metrics.space(16))
+                        .transition(.opacity)
+                        .theaterLayer(TheaterLayer.dock)
+                } else if showsDecisionDock(item) {
                     TickerTheaterDecisionDock(decisions: script.decisions, sender: item.source, canSend: item.canReachSender,
                                               chosen: $chosen, sendState: theaterSend) { text in
-                        if send(text, about: item) { chosen = [:] }
+                        let label = script.decisions.compactMap { chosen[$0.id] }.joined(separator: " · ")
+                        send(text, label: label, kind: TickerTheaterWords.decisions, about: item) { chosen = [:] }
                     }
                     .padding(.horizontal, metrics.space(22))
                     .padding(.bottom, metrics.space(16))
@@ -376,9 +521,11 @@ struct TickerTheaterStageView: View {
 
     private func isComposerSlim(item: TickerItem, draft: TickerDecisionSession.Draft) -> Bool {
         let director = readsReport(item) && depth != .all
+        // A choice in its undo window is busy too: the dock that shows it never folds away.
+        let waitsInDock = controller.choiceUndo.pending[item.id].map { !$0.actionID.hasPrefix("theater.") } ?? false
         let busy = !draft.inputText.isEmpty || draft.pendingInputActionID != nil || draft.preparedActionID != nil
-            || draft.isSendingRemote || controller.decisionVoice.state.isListening || controller.sentID == item.id
-        return TheaterComposer.isSlim(isDirector: director, decisionsInDock: !directorScript(for: item).decisions.isEmpty,
+            || draft.isSendingRemote || controller.decisionVoice.state.isListening || controller.sentID == item.id || waitsInDock
+        return TheaterComposer.isSlim(isDirector: director, decisionsInDock: showsDecisionDock(item),
                                       canAnswer: item.isAnswerablePendingInteraction, isOpen: composerOpen, isBusy: busy)
     }
 
@@ -406,14 +553,17 @@ struct TickerTheaterStageView: View {
         .accessibilityLabel("Abrir a caixa de resposta")
     }
 
-    /// A stage button is the user's click: it sends now and the answer band takes over with the receipt.
+    /// A stage button is the user's click. It waits 4 s in the Radar's undo window ("Enviando… Desfazer", Esc
+    /// cancels), then sends once; the answer band takes over with the receipt. `onSent` runs only after a saved send.
     @discardableResult
-    private func send(_ text: String, about item: TickerItem) -> Bool {
+    private func send(_ text: String, label: String, kind: String, about item: TickerItem,
+                      onSent: (() -> Void)? = nil) -> Bool {
         guard item.canReachSender, theaterSend != .sending else { return false }
-        theaterSend = .sending
-        let saved = controller.askSender(text, about: item)
-        theaterSend = saved ? .idle : .failed("Tente de novo.")
-        return saved
+        theaterSend = .idle
+        return controller.scheduleWords(text, label: label, actionID: kind, about: item) { saved in
+            theaterSend = saved ? .idle : .failed("Tente de novo.")
+            if saved { onSent?() }
+        }
     }
 
     /// Puts words in the reply box addressed to the agent. Sending stays the user's click.
@@ -422,8 +572,10 @@ struct TickerTheaterStageView: View {
         if item.canReachSender { controller.talkTarget = .worker }
     }
 
-    private func theaterTopBar(for item: TickerItem) -> some View {
-        HStack(spacing: metrics.space(10)) {
+    private func theaterTopBar(for item: TickerItem, entries: [TickerTheaterMapEntry]) -> some View {
+        let column = hasColumn(item)
+        let many = entries.count > 1
+        return HStack(spacing: metrics.space(10)) {
             // Clear space for native macOS traffic lights in fullSizeContentView titlebar.
             Color.clear.frame(width: 66, height: 1)
             Circle()
@@ -432,13 +584,23 @@ struct TickerTheaterStageView: View {
             Text("Teatro · \(item.source)").lineLimit(1)
                 .font(metrics.font(13, weight: .semibold))
                 .foregroundStyle(palette.secondaryText)
+                .layoutPriority(-1)
             // The report's real age, kept current while the window stays open.
             TimelineView(.periodic(from: .now, by: 30)) { context in
                 Text("· " + TheaterAge.format(item.createdAt, now: context.date)).lineLimit(1)
                     .font(metrics.font(12, weight: .medium))
                     .foregroundStyle(palette.tertiaryText)
             }
+            .layoutPriority(-1)
+            // "Itens do Radar" collapsed to dots, whenever the list is not open in the column.
+            if many, !(itemsOpen && column) {
+                TickerTheaterMapDots(entries: entries, currentID: item.id, onSelect: select)
+            }
             Spacer(minLength: 0)
+            if many, column {
+                MiniBoxBarButton(icon: "list.bullet.rectangle", itemsOpen ? "Mostrar o roteiro (↑ ↓ trocam o item)" : "Itens do Radar (↑ ↓)",
+                                 color: RadarGlass.amber, isOn: itemsOpen, action: toggleItems)
+            }
             if readsReport(item) {
                 depthControl
                 speakButton(for: item)
@@ -453,11 +615,9 @@ struct TickerTheaterStageView: View {
             MiniBoxBarButton(icon: "arrow.up.left.and.arrow.down.right", "Alternar tela cheia",
                              keycap: "⌘⇧F", action: onToggleNativeFullScreen)
                 .keyboardShortcut("f", modifiers: [.command, .shift])
-            if controller.store.items.contains(where: { $0.id == item.id }) {
-                MiniBoxBarButton(icon: "archivebox", "Arquivar e fechar o Teatro") {
-                    controller.archiveItem(item)
-                    onClose()
-                }
+            // A report has its Arquivar beside OK, at the bottom: one place for it.
+            if controller.store.items.contains(where: { $0.id == item.id }), !reportBarShown(item) {
+                MiniBoxBarButton(icon: "archivebox", "Arquivar e passar ao próximo", keycap: "E") { archive(item) }
             }
             MiniBoxBarButton(icon: "xmark", "Fechar o Teatro", keycap: "Esc", action: onClose)
         }
@@ -754,7 +914,8 @@ struct TickerTheaterStageView: View {
 
     private func livingCanvasTheaterBody(
         item: TickerItem,
-        draft: TickerDecisionSession.Draft
+        draft: TickerDecisionSession.Draft,
+        entries: [TickerTheaterMapEntry]
     ) -> some View {
         let current = sceneHistory?.current ?? VisualSceneCompiler.compileTier0(
             title: controller.engine.cleanLayer1Title(for: item, followsThread: false),
@@ -769,12 +930,19 @@ struct TickerTheaterStageView: View {
             GeometryReader { viewport in
                 HStack(alignment: .top, spacing: 0) {
                     if viewport.size.width >= 1_280 {
-                        ScrollView(.vertical) {
-                            DirectorRail(script: directorScript(for: item), index: questionIndex, visited: [], isDirecting: false) { i in
-                                questionIndex = i
-                                withAnimation(MiniBoxTheme.Motion.settle) { depth = .deep }
+                        Group {
+                            if itemsOpen, entries.count > 1 {
+                                itemsPanel(entries)
+                                    .padding(.leading, metrics.space(22)).padding(.vertical, metrics.space(22))
+                            } else {
+                                ScrollView(.vertical) {
+                                    DirectorRail(script: directorScript(for: item), index: questionIndex, visited: [], isDirecting: false) { i in
+                                        questionIndex = i
+                                        withAnimation(MiniBoxTheme.Motion.settle) { depth = .deep }
+                                    }
+                                    .padding(.leading, metrics.space(22)).padding(.vertical, metrics.space(22))
+                                }
                             }
-                            .padding(.leading, metrics.space(22)).padding(.vertical, metrics.space(22))
                         }
                         .frame(width: TheaterDirectorType.railWidth(viewport.size.width) * 0.9)
                     }

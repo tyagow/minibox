@@ -128,7 +128,8 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     }
     /// The only geometry that survives a restart.
     private var savedFrame: NSRect? { defaults.string(forKey: Self.frameKey).map(NSRectFromString) }
-    private let defaults: UserDefaults
+    /// The Radar's own preferences; the Teatro keeps its remembered toggles here too (minibox.ticker.*).
+    let defaults: UserDefaults
     /// The view and its options, kept for this place only.
     var layout: TickerRadarLayout { didSet { if layout != oldValue { layout.save(place, to: defaults) } } }
     /// Optional explicit AI model chosen in the Radar card composer (`nil` = private M5 Max / local Mac).

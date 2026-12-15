@@ -248,3 +248,29 @@ extension TickerHUDController {
         else { didRespond(to: item.id) }
     }
 }
+
+/// The Teatro's own answer buttons send words, not an action id: the decision dock under the stage and the AI's
+/// first-question button. They take the same undo window as every other click, so a click never looks like nothing.
+enum TickerTheaterWords {
+    static let decisions = "theater.decisions"
+    static let firstQuestion = "theater.first-question"
+}
+
+extension TickerHUDController {
+    /// The click on a Teatro stage button: "Enviando “…”… Desfazer" for `TickerChoiceUndo.window`, then the same
+    /// `askSender` the reply box uses, once. Desfazer or Esc ends it with nothing sent. Returns true when the click now
+    /// waits (or another choice of this card already waits); false when the sender cannot receive.
+    @discardableResult
+    func scheduleWords(_ words: String, label: String, actionID: String, about item: TickerItem,
+                       onSent: (@MainActor (Bool) -> Void)? = nil) -> Bool {
+        guard item.canReachSender, !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        guard choiceUndo.pending[item.id] == nil else { return true }
+        let choice = TickerPendingChoice(itemID: item.id, actionID: actionID, label: label, variantID: nil, variantLetter: nil,
+                                         previousVariantID: nil, startedAt: choiceUndo.now(), duration: TickerChoiceUndo.window)
+        choiceUndo.schedule(choice) { [weak self] in
+            let saved = self?.askSender(words, about: item) ?? false
+            onSent?(saved)
+        }
+        return true
+    }
+}
