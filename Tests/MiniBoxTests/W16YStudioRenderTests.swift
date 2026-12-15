@@ -6,8 +6,11 @@ import Testing
 
 /// W16Y (2026-12-15): pictures of the Estúdio in five situations, for the owner's before/after review. Invented pictures
 /// only (synthetic gradients and hills from `ImageStudioPreviewTests.scene`), invented chat text. The PNGs are written
-/// only when `W16Y_RENDER_DIR` is set; without it the test only proves the five situations draw.
-@MainActor @Suite("W16Y · Estúdio renders", .serialized)
+/// only when `W16Y_RENDER_DIR` is set, and the test runs only then: five full-window renders beside the suite's real
+/// WebKit page made `ChatViewerHTMLZoomTests.realPagePinch` drift 5–23 pt (also on the untouched base), so the suite
+/// skips them. The geometry is covered by `W16YStudioLayoutTests` and `ImageStudioChatDockLayoutTests`.
+@MainActor @Suite("W16Y · Estúdio renders", .serialized,
+                  .enabled(if: !(ProcessInfo.processInfo.environment["W16Y_RENDER_DIR"] ?? "").isEmpty))
 struct W16YStudioRenderTests {
     static func studio(_ defaults: UserDefaults) -> ChatImageStudioState {
         let state = ChatImageStudioState(store: MiniBoxImageProviderStore(defaults: defaults, secretStorage: InMemoryMiniBoxImageSecretStorage(),
@@ -66,7 +69,7 @@ struct W16YStudioRenderTests {
         }
     }
 
-    @Test("Five Estúdio situations draw, and their pictures go to W16Y_RENDER_DIR when it is set")
+    @Test("Five Estúdio situations draw, and their pictures go to W16Y_RENDER_DIR")
     func renders() async throws {
         let dir = ProcessInfo.processInfo.environment["W16Y_RENDER_DIR"].flatMap { $0.isEmpty ? nil : $0 }
         for scene in Scene.allCases {
