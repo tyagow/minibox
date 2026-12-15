@@ -23,7 +23,10 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
         },
         problems: { [unowned self] in self.settingsNavigation.problemCount }
     )
-    private lazy var main = MainWindowController(navigation: navigation) { [unowned self] in mainView }
+    private lazy var main = MainWindowController(navigation: navigation, routeKey: { [unowned self] event, window in
+        MainRadarKeys.route(event, in: window, place: navigation.place,
+                            radar: (registry.app(withID: "ticker") as? TickerMiniApp)?.mainRadar)
+    }) { [unowned self] in mainView }
     private lazy var statusMenu = StatusMenuController(registry: registry, commands: commands)
     /// The news, and mini-apps of other people that have a view but no place in the rail.
     private var otherWindows: [String: NSWindow] = [:]

@@ -229,7 +229,9 @@ struct TickerTheaterStageView: View {
         }
         // The one window glass: Vidro, Fosco or Sólido, as chosen in Ajustes › Estilo e tema.
         .miniBoxWindowShell(.system)
+        // Esc closes the Teatro only after the large viewer and this card's undo window (TickerEscapeOrder).
         .onExitCommand(perform: onClose)
+        .tickerEscapeOrder(controller, onlyItemID: itemID)
     }
 
     private func stage(for item: TickerItem) -> some View {

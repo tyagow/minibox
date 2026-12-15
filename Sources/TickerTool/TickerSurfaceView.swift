@@ -169,6 +169,8 @@ private struct TickerSurfaceContent: View {
         .background(TickerHostWindowBinder(box: host))
         // ⌘⇧T opens Teatro from anywhere in this window; in the main window the glass bar shows the Teatro icon.
         .tickerTheaterShortcut(controller)
+        // Esc: the large viewer first, then a choice in its undo window, then this window's own Esc.
+        .tickerEscapeOrder(controller)
         .miniBoxPlaceTool(floating ? nil : controller.theaterPlaceTool)
         .background {
             // ⌘⇧A has one path per surface: the floating panel's performKeyEquivalent, Modo Livre's
