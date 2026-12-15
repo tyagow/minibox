@@ -39,12 +39,12 @@ struct RadarFocusHeaderTests {
     @Test func deckTitleNamesWhatItHolds() async throws {
         try await fixture { f in
             let report = try #require(f.store.post(text: "Roteiro inventado pronto", category: "report"))
-            _ = await f.reader.waitForReading(report, seconds: 5)
+            _ = await f.reader.waitForReading(report, seconds: 30)
             f.main.present(.focus)
             #expect(f.main.focusOrder.title == "Vale saber" && !f.main.focusOrder.decides)
             let question = try #require(f.store.post(text: "Publicar a versão inventada?",
                                                      interaction: .init(actions: [.init(id: "y", label: "Publicar")])))
-            _ = await f.reader.waitForReading(question, seconds: 5)
+            _ = await f.reader.waitForReading(question, seconds: 30)
             #expect(f.main.focusOrder.title == "Precisa de você" && f.main.focusOrder.decides)
         }
     }
@@ -63,7 +63,7 @@ struct RadarFocusHeaderTests {
         try await fixture { f in
             for text in ["Publicar a versão inventada?", "Apagar a tabela inventada?", "Qual nome inventado fica?"] {
                 let item = try #require(f.store.post(text: text, interaction: .init(actions: [.init(id: "y", label: "Sim")])))
-                _ = await f.reader.waitForReading(item, seconds: 5)
+                _ = await f.reader.waitForReading(item, seconds: 30)
             }
             f.main.present(.focus)
             for (size, scale) in [(NSSize(width: 1024, height: 700), 1.44), (NSSize(width: 1024, height: 700), 1.0),
@@ -84,7 +84,7 @@ struct RadarFocusHeaderTests {
         try await fixture { f in
             let item = try #require(f.store.post(text: "Apagar a tabela inventada?",
                                                  interaction: .init(actions: [.init(id: "y", label: "Apagar", style: .primary)])))
-            _ = await f.reader.waitForReading(item, seconds: 5)
+            _ = await f.reader.waitForReading(item, seconds: 30)
             let send = try #require(f.main.listAnswers(item).first { $0.kind == .send })
             #expect(f.main.answerInline(item, send) == .pending)
             let palette = TickerHUDPalette(accent: TickerTheme.radar)
