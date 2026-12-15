@@ -251,42 +251,7 @@ struct ImageStudioSlimLibrary: View {
             }
             if !library.items.isEmpty {
             Capsule(style: .circular).fill(StudioDusk.hairline).frame(width: 26, height: 1).padding(.vertical, 2)
-            ScrollViewReader { reader in
-                ScrollView(.vertical) {
-                    LazyVStack(spacing: 8) {
-                        ForEach(visible) { item in
-                            // A selection made in the floating library stays visible on the strip.
-                            LibraryThumb(item: item, library: library, isOpen: item.id == state.selectedVersion?.id,
-                                         isSelected: state.librarySelection.isMultiple && state.librarySelection.ids.contains(item.id),
-                                         compact: true,
-                                         onClick: { withAnimation(StudioDusk.spring(reduceMotion)) { state.open(item) } },
-                                         menu: {
-                                             Button("Abrir") { state.open(item) }
-                                             Button(item.favorite ? "Tirar das favoritas" : "Favoritar") { library.setFavorite(item.id, !item.favorite) }
-                                             Button("Mostrar no Finder") { NSWorkspace.shared.activateFileViewerSelecting([library.imageURL(item)]) }
-                                             Divider()
-                                             Button("Apagar", role: .destructive) { state.delete([item.id]) }
-                                         })
-                                .frame(width: 44, height: 44)
-                                .id(item.id)
-                        }
-                    }
-                    .padding(.vertical, 6)
-                }
-                .scrollIndicators(.never)
-                // Both ends fade, so a thumbnail is never cut square at the edge.
-                .mask {
-                    VStack(spacing: 0) {
-                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 10)
-                        Color.black
-                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 18)
-                    }
-                }
-                .onChange(of: state.selectedVersionID) { _, id in
-                    guard let id, visible.contains(where: { $0.id == id }) else { return }
-                    withAnimation(StudioDusk.spring(reduceMotion)) { reader.scrollTo(id) }
-                }
-            }
+            thumbnailStrip(visible)
             if state.librarySelection.isMultiple { selectionActions.transition(.move(edge: .bottom).combined(with: .opacity)) }
             }
         }
@@ -309,6 +274,46 @@ struct ImageStudioSlimLibrary: View {
         .onAppear { library.loadIfNeeded() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Biblioteca, \(library.items.count) imagens")
+    }
+
+    /// The scrolling thumbnails. Its own builder, so Swift 6.1 type-checks `body` in time.
+    private func thumbnailStrip(_ visible: [ImageStudioLibraryItem]) -> some View {
+        ScrollViewReader { reader in
+            ScrollView(.vertical) {
+                LazyVStack(spacing: 8) {
+                    ForEach(visible) { item in
+                        // A selection made in the floating library stays visible on the strip.
+                        LibraryThumb(item: item, library: library, isOpen: item.id == state.selectedVersion?.id,
+                                     isSelected: state.librarySelection.isMultiple && state.librarySelection.ids.contains(item.id),
+                                     compact: true,
+                                     onClick: { withAnimation(StudioDusk.spring(reduceMotion)) { state.open(item) } },
+                                     menu: {
+                                         Button("Abrir") { state.open(item) }
+                                         Button(item.favorite ? "Tirar das favoritas" : "Favoritar") { library.setFavorite(item.id, !item.favorite) }
+                                         Button("Mostrar no Finder") { NSWorkspace.shared.activateFileViewerSelecting([library.imageURL(item)]) }
+                                         Divider()
+                                         Button("Apagar", role: .destructive) { state.delete([item.id]) }
+                                     })
+                            .frame(width: 44, height: 44)
+                            .id(item.id)
+                    }
+                }
+                .padding(.vertical, 6)
+            }
+            .scrollIndicators(.never)
+            // Both ends fade, so a thumbnail is never cut square at the edge.
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 10)
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 18)
+                }
+            }
+            .onChange(of: state.selectedVersionID) { _, id in
+                guard let id, visible.contains(where: { $0.id == id }) else { return }
+                withAnimation(StudioDusk.spring(reduceMotion)) { reader.scrollTo(id) }
+            }
+        }
     }
 
     /// The selection bar of the full library, stacked: how many, export, delete, deselect.
