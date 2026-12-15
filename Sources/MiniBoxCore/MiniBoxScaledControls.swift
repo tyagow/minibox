@@ -73,11 +73,16 @@ private struct MiniBoxPushButtonFace: View {
             .font(metrics.font(geometry.font, weight: role == .secondary ? .medium : .semibold))
             .lineLimit(1)
             // A push button never truncates its words: the field beside it gives up the room (like the AppKit button).
+            // A full-width button in a narrow column shrinks its words a little before it would cut them.
+            .minimumScaleFactor(fillsWidth ? 0.85 : 1)
             .fixedSize(horizontal: !fillsWidth, vertical: false)
             .foregroundStyle(token.foregroundColor)
             .padding(.horizontal, geometry.padding * metrics.text)
             .frame(maxWidth: fillsWidth ? .infinity : nil)
             .frame(minWidth: height, minHeight: height)
+            // `minWidth` alone let a parent squeeze the face to one square while its words stayed whole and spilled out
+            // (the Estúdio composer's Editar, beside a field with layout priority). The face keeps its words' width.
+            .fixedSize(horizontal: !fillsWidth, vertical: false)
             .background(token.backgroundColor, in: shape)
             .overlay(shape.strokeBorder(token.borderColor, lineWidth: 0.75))
             .overlay(shape.fill(Color.white.opacity(configuration.isPressed ? 0.10 : isHovering && isEnabled ? 0.06 : 0)))
@@ -297,16 +302,24 @@ public struct MiniBoxSegmentedPicker<Value: Hashable>: View {
     @Binding private var selection: Value
     private let options: [Value]
     private let label: (Value) -> String
+    private let fillsWidth: Bool
+    private let baseHeight: CGFloat
 
-    public init(_ title: String, selection: Binding<Value>, options: [Value], label: @escaping (Value) -> String) {
+    /// - Parameters:
+    ///   - fillsWidth: stretch the track to the width offered and give every segment the same width (an inspector's tabs).
+    ///     The words shrink to 80% before they would be cut.
+    ///   - height: the height at 1.0×; 24 is the native segmented control, 28–30 a primary switcher (STYLE_GUIDE §6.3).
+    public init(_ title: String, selection: Binding<Value>, options: [Value], fillsWidth: Bool = false, height: CGFloat = 24, label: @escaping (Value) -> String) {
         self.title = title
         _selection = selection
         self.options = options
         self.label = label
+        self.fillsWidth = fillsWidth
+        self.baseHeight = height
     }
 
     public var body: some View {
-        let height = 24 * metrics.text
+        let height = baseHeight * metrics.text
         let token = MiniBoxTheme.actionToken(for: .secondary)
         let outer = RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control * metrics.text, style: .continuous)
         let inner = RoundedRectangle(cornerRadius: (MiniBoxTheme.Radius.control - 2) * metrics.text, style: .continuous)
@@ -319,10 +332,11 @@ public struct MiniBoxSegmentedPicker<Value: Hashable>: View {
                     Text(label(option))
                         .font(metrics.font(.body, weight: chosen ? .semibold : .regular))
                         .lineLimit(1)
-                        .fixedSize()
+                        .minimumScaleFactor(fillsWidth ? 0.8 : 1)
+                        .fixedSize(horizontal: !fillsWidth, vertical: false)
                         .foregroundStyle(chosen ? token.foregroundColor : MiniBoxTheme.Obsidian.muted)
-                        .padding(.horizontal, 9 * metrics.text)
-                        .frame(minHeight: height - 4)
+                        .padding(.horizontal, (fillsWidth ? 4 : 9) * metrics.text)
+                        .frame(maxWidth: fillsWidth ? .infinity : nil, minHeight: height - 4)
                         .background { if chosen { inner.fill(token.backgroundColor).overlay(inner.strokeBorder(token.borderColor, lineWidth: 0.75)) } }
                         // Each segment is its own button; its ring sits on its own edge, inside the track.
                         .miniBoxFocusRing(cornerRadius: (MiniBoxTheme.Radius.control - 2) * metrics.text, outset: 0)
@@ -333,10 +347,10 @@ public struct MiniBoxSegmentedPicker<Value: Hashable>: View {
             }
         }
         .padding(2)
-        .frame(minHeight: height)
+        .frame(maxWidth: fillsWidth ? .infinity : nil, minHeight: height)
         .background(MiniBoxTheme.Obsidian.pressed, in: outer)
         .overlay(outer.strokeBorder(MiniBoxTheme.Obsidian.lineStrong, lineWidth: 0.75))
-        .fixedSize()
+        .fixedSize(horizontal: !fillsWidth, vertical: true)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
     }

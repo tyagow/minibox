@@ -331,7 +331,7 @@ struct DesignSystemShellGuardTests {
         "Sources/PrismTool/ChatImageStudioView.swift": 6,
         "Sources/PrismTool/ImageStudioCanvas.swift": 1,
         "Sources/PrismTool/ImageStudioSidebar.swift": 10,
-        "Sources/PrismTool/ImageStudioTheme.swift": 4,
+        "Sources/PrismTool/ImageStudioTheme.swift": 3,
     ]
 
     /// Fixed font sizes left on 2026-12-15. Outside the Estúdio (it waits on its redesign), each
@@ -341,11 +341,11 @@ struct DesignSystemShellGuardTests {
         "Sources/MiniBoxCore/MiniBoxModelCatalog.swift": 1,
         "Sources/MiniBoxCore/ToastHUD.swift": 1,
         "Sources/PrismTool/AudioBriefPlayerHUD.swift": 3,
-        "Sources/PrismTool/ChatImageStudioView.swift": 16,
+        "Sources/PrismTool/ChatImageStudioView.swift": 15,
         "Sources/PrismTool/ImageStudioCanvas.swift": 6,
-        "Sources/PrismTool/ImageStudioProViews.swift": 5,
+        "Sources/PrismTool/ImageStudioProViews.swift": 4,
         "Sources/PrismTool/ImageStudioSidebar.swift": 7,
-        "Sources/PrismTool/ImageStudioTheme.swift": 6,
+        "Sources/PrismTool/ImageStudioTheme.swift": 3,
         "Sources/SnapShotTool/FloatingToolbarView.swift": 2,
         "Sources/SnapShotTool/PinnedImageWindow.swift": 1,
         "Sources/SnapShotTool/ReplayTimeRibbonView.swift": 1,
@@ -372,7 +372,7 @@ struct DesignSystemShellGuardTests {
         "Sources/MiniBoxApp/Settings/ImageStudioSettingsView.swift": 2,
         "Sources/MiniBoxApp/Settings/SettingDetails.swift": 1,
         "Sources/MiniBoxCore/MiniBoxContextViews.swift": 6,
-        "Sources/MiniBoxCore/MiniBoxScaleControls.swift": 3,
+        "Sources/MiniBoxCore/MiniBoxScaleControls.swift": 1,
         "Sources/MiniBoxCore/MiniBoxVisualMockSandbox.swift": 2,
         "Sources/PrismTool/ChatComposer.swift": 2,
         "Sources/PrismTool/ChatImageStudioView.swift": 4,

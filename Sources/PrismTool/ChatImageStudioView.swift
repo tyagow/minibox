@@ -1313,7 +1313,7 @@ struct ChatImageStudioView: View {
         let layout = ImageStudioCanvasLayout.make(canvas: canvas, imageAspect: aspect,
                                                   showsRail: version != nil, showsStrip: opening == nil && state.versions.count > 1,
                                                   showsTools: version != nil,
-                                                  inspector: inspectorColumn ? ImageStudioCanvasLayout.inspectorWidth : 0)
+                                                  inspector: inspectorColumn ? ImageStudioCanvasLayout.inspectorWidth(text: metrics.text) : 0)
         return ZStack(alignment: .topLeading) {
             if let version {
                 ImageStudioHeroView(state: state, version: version, size: layout.hero.size)
@@ -1365,7 +1365,7 @@ struct ChatImageStudioView: View {
                     .offset(x: panel.minX, y: panel.minY)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             } else if inspectorFloats {
-                let width = min(ImageStudioCanvasLayout.inspectorWidth, max(220, layout.heroArea.width - 24))
+                let width = min(ImageStudioCanvasLayout.inspectorWidth(text: metrics.text), max(220, layout.heroArea.width - 24))
                 ImageStudioInspector(state: state, session: session, onConfigure: onConfigure) {
                     withAnimation(StudioDusk.motion(reduceMotion)) { state.pro.isInspectorOpen = false }
                 }
@@ -1374,7 +1374,7 @@ struct ChatImageStudioView: View {
                 .transition(.move(edge: .trailing).combined(with: .opacity))
             }
             if let strip = layout.strip {
-                ImageStudioVersionStrip(state: state, cache: state.library?.thumbnails ?? Self.memoryThumbnails, compact: strip.width < 560)
+                ImageStudioVersionStrip(state: state, cache: state.library?.thumbnails ?? Self.memoryThumbnails)
                     .frame(maxWidth: strip.width)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(width: strip.width, height: strip.height)
@@ -1578,17 +1578,17 @@ struct ChatImageStudioView: View {
                     withAnimation(StudioDusk.motion(reduceMotion)) { state.cancelCrop() }
                 }
                 .keyboardShortcut(.cancelAction)
-                Button { applyCrop() } label: { Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)) }
-                    .buttonStyle(StudioCapsuleButtonStyle(primary: true))
+                Button { applyCrop() } label: { Image(systemName: "checkmark").font(metrics.iconFont(13, weight: .bold)) }
+                    .buttonStyle(.miniBoxPrimary).controlSize(.large)
                     .keyboardShortcut(.defaultAction)
                     .disabled(state.isApplyingEdit)
                     .miniBoxIconLabel(name: "Aplicar", shortcut: "Enter", side: .bottom)
             } else {
                 Button("Cancelar") { withAnimation(StudioDusk.motion(reduceMotion)) { state.cancelCrop() } }
-                    .buttonStyle(StudioCapsuleButtonStyle(primary: false))
+                    .buttonStyle(.miniBoxSecondary).controlSize(.large)
                     .keyboardShortcut(.cancelAction)
                 Button("Aplicar") { applyCrop() }
-                    .buttonStyle(StudioCapsuleButtonStyle(primary: true))
+                    .buttonStyle(.miniBoxPrimary).controlSize(.large)
                     .keyboardShortcut(.defaultAction)
                     .disabled(state.isApplyingEdit)
             }
@@ -1706,7 +1706,7 @@ struct ChatImageStudioView: View {
                 Text(width > 0 ? "× \(Int((width * ratio).rounded())) px" : "px").font(.system(size: 12)).foregroundStyle(StudioDusk.muted)
                 Spacer(minLength: 0)
                 Button("Aplicar") { run(.resize(CGSize(width: width, height: (width * ratio).rounded()))) }
-                    .buttonStyle(StudioCapsuleButtonStyle(primary: true, height: 32))
+                    .buttonStyle(.miniBoxPrimary).controlSize(.large)
                     .disabled(width < 1 || width > 16_384)
             }
         }
@@ -1728,13 +1728,13 @@ struct ChatImageStudioView: View {
                 }
             }
             HStack(spacing: 8) {
-                Button("Salvar como…") { saveAs() }.buttonStyle(StudioCapsuleButtonStyle(primary: false, height: 32))
+                Button("Salvar como…") { saveAs() }.buttonStyle(.miniBoxSecondary).controlSize(.large)
                 Spacer(minLength: 0)
                 Button("Salvar") {
                     pop = nil
                     state.exportSelected()
                 }
-                .buttonStyle(StudioCapsuleButtonStyle(primary: true, height: 32))
+                .buttonStyle(.miniBoxPrimary).controlSize(.large)
                 .keyboardShortcut(.defaultAction)
             }
             .padding(.top, 4)
@@ -1800,16 +1800,16 @@ struct ChatImageStudioView: View {
             Text("Descreva abaixo, solte um arquivo ou abra da Biblioteca.")
                 .font(metrics.font(13.5)).foregroundStyle(StudioDusk.muted).multilineTextAlignment(.center)
             HStack(spacing: 10) {
-                Button { Task { await state.openLatestCapture() } } label: { Label("Última captura", systemImage: "viewfinder") }
-                    .buttonStyle(StudioCapsuleButtonStyle(primary: false, height: 36))
+                Button("Última captura") { Task { await state.openLatestCapture() } }
+                    .buttonStyle(.miniBoxSecondary).controlSize(.large)
                 Button {
                     let panel = NSOpenPanel()
                     panel.allowedContentTypes = [.image]
                     panel.allowsMultipleSelection = true
                     panel.canChooseDirectories = false
                     if panel.runModal() == .OK { state.importImages(panel.urls) }
-                } label: { Label("Escolher imagem", systemImage: "folder") }
-                    .buttonStyle(StudioCapsuleButtonStyle(primary: false, height: 36))
+                } label: { Text("Escolher imagem") }
+                    .buttonStyle(.miniBoxSecondary).controlSize(.large)
             }
             .padding(.top, 6)
             .disabled(state.isGenerating)
@@ -1846,7 +1846,7 @@ struct ChatImageStudioView: View {
             }
             Spacer(minLength: 6)
             Button("Cancelar") { state.cancel() }
-                .buttonStyle(StudioCapsuleButtonStyle(primary: false, height: 30))
+                .buttonStyle(.miniBoxSecondary).controlSize(.large)
                 .keyboardShortcut(.cancelAction)
         }
         .padding(.leading, 16).padding(.trailing, 8).frame(height: 50)
@@ -1859,7 +1859,7 @@ struct ChatImageStudioView: View {
             Text(message).font(metrics.font(12.5)).foregroundStyle(StudioDusk.ink).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             if state.providerNeedingKey != nil {
-                Button("Conectar", action: onConfigure).buttonStyle(StudioCapsuleButtonStyle(primary: true, height: 30))
+                Button("Conectar", action: onConfigure).buttonStyle(.miniBoxPrimary).controlSize(.large)
             }
             StudioToolButton(symbol: "xmark", name: "Fechar o aviso", tooltipSide: .top, size: 30) {
                 state.dismissError()
@@ -1879,7 +1879,7 @@ struct ChatImageStudioView: View {
             Slider(value: $state.maskBrushRadius, in: 6...90).frame(width: 140).controlSize(.small).tint(StudioDusk.coral)
                 .accessibilityLabel("Tamanho do pincel")
             Button("Limpar") { state.clearMask() }
-                .buttonStyle(StudioCapsuleButtonStyle(primary: false, height: 28))
+                .buttonStyle(.miniBoxSecondary).controlSize(.large)
                 .disabled(!state.hasMask)
         }
         .padding(.leading, 16).padding(.trailing, 8).frame(height: 44)
@@ -1909,11 +1909,11 @@ struct ChatImageStudioView: View {
                     .popover(isPresented: popBinding(.lens), arrowEdge: .bottom) { lensOptions }
                 StudioMenuPill(title: state.light == .natural ? "Luz" : state.light.title, name: "Luz") { toggle(.light) }
                     .popover(isPresented: popBinding(.light), arrowEdge: .bottom) { lightOptions }
-                StudioMenuPill(title: ImageStudioCatalog.ratioLabel(state.aspectRatio), symbol: "aspectratio", name: "Proporção") { toggle(.ratio) }
+                StudioMenuPill(title: ImageStudioCatalog.ratioLabel(state.aspectRatio), name: "Proporção") { toggle(.ratio) }
                     .popover(isPresented: popBinding(.ratio), arrowEdge: .bottom) { ratioOptions }
             case .medium:
                 enginePill(title: ImageStudioCatalog.shortName(state.selectedModel), kind: .direction)
-                StudioMenuPill(title: ImageStudioCatalog.ratioLabel(state.aspectRatio), symbol: "aspectratio", name: "Proporção") { toggle(.ratio) }
+                StudioMenuPill(title: ImageStudioCatalog.ratioLabel(state.aspectRatio), name: "Proporção") { toggle(.ratio) }
                     .popover(isPresented: popBinding(.ratio), arrowEdge: .bottom) { ratioOptions }
             case .compact:
                 enginePill(title: ImageStudioCatalog.shortName(state.selectedModel), kind: .direction)
@@ -1921,7 +1921,7 @@ struct ChatImageStudioView: View {
             StudioToolButton(symbol: "sparkles", name: "Atalhos criativos", tooltipSide: .top, isOn: pop == .presets) { toggle(.presets) }
                 .popover(isPresented: popBinding(.presets), arrowEdge: .bottom) { presetOptions }
             Button(state.selectedVersion == nil ? "Criar" : "Editar", action: send)
-                .buttonStyle(StudioCapsuleButtonStyle(primary: true, height: 38))
+                .buttonStyle(.miniBoxPrimary).controlSize(.large)
                 .disabled(!canSend)
                 .keyboardShortcut(.return, modifiers: .command)
                 .miniBoxTooltip("Criar com \(ImageStudioCatalog.dialName(state.selectedModel)) · ⌘↩")
@@ -1977,7 +1977,7 @@ struct ChatImageStudioView: View {
                             pop = nil
                             onConfigure()
                         }
-                        .buttonStyle(StudioCapsuleButtonStyle(primary: false, height: 26))
+                        .buttonStyle(.miniBoxSecondary)
                     }
                 }
             }

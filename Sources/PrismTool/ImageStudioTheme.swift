@@ -185,62 +185,64 @@ struct StudioToolButton: View {
     }
 }
 
-/// A capsule chip: a filter, an aspect, a format.
+/// A choice among a few (a format, a size): words only, on the drawn segment face. The chosen one is the secondary
+/// action fill with a lit rim, never a white blob; corners are `Radius.control`, the height grows with the text.
 struct StudioChip: View {
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let title: String
-    var symbol: String?
     var isOn = false
     var height: CGFloat = 28
     let action: () -> Void
     @State private var isHovering = false
 
     var body: some View {
+        let token = MiniBoxTheme.actionToken(for: .secondary)
+        let radius = MiniBoxTheme.Radius.control * metrics.text
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         Button(action: action) {
-            HStack(spacing: 5) {
-                if let symbol { Image(systemName: symbol).font(.system(size: 11, weight: .semibold)) }
-                Text(title).font(metrics.font(12, weight: isOn ? .semibold : .medium)).lineLimit(1)
-            }
-            .fixedSize()
-            .foregroundStyle(isOn ? StudioDusk.pearlInk : isHovering ? StudioDusk.ink : StudioDusk.muted)
-            .padding(.horizontal, 12)
-            .frame(minHeight: height)
-            .background(Capsule(style: .circular).fill(isOn ? AnyShapeStyle(StudioDusk.pearl) : AnyShapeStyle(isHovering ? StudioDusk.hover : StudioDusk.ghost)))
-            .overlay(Capsule(style: .circular).strokeBorder(Color.white.opacity(isOn ? 0 : 0.10), lineWidth: 0.75))
-            .contentShape(Capsule(style: .circular))
+            Text(title).font(metrics.font(12, weight: isOn ? .semibold : .medium)).lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(isOn ? token.foregroundColor : isHovering ? StudioDusk.ink : StudioDusk.muted)
+                .padding(.horizontal, 10 * metrics.text)
+                .frame(minHeight: height * metrics.text)
+                .background(shape.fill(isOn ? AnyShapeStyle(token.backgroundColor) : AnyShapeStyle(isHovering ? StudioDusk.hover : StudioDusk.ghost)))
+                .overlay(shape.strokeBorder(isOn ? MiniBoxTheme.Obsidian.lineStrong : StudioDusk.hairline, lineWidth: 0.75))
+                .miniBoxFocusRing(cornerRadius: radius)
+                .contentShape(shape)
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
-        .animation(StudioDusk.spring(reduceMotion, response: 0.24), value: isOn)
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.pop, value: isOn)
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
 
-/// The pearl primary button and its translucent sibling.
-struct StudioCapsuleButtonStyle: ButtonStyle {
+/// An icon tool beside text buttons (the inspector, the version strip): the drawn push button face
+/// (`.miniBoxSecondary`, `Radius.control`), square, as tall as a large push button (30 pt at 1.0×), with its name
+/// and shortcut on hover. On shows the glyph in the accent.
+struct StudioIconButton: View {
     @Environment(\.miniboxScale) private var metrics
-    @Environment(\.isEnabled) private var isEnabled
-    var primary = true
-    var height: CGFloat = 34
+    let symbol: String
+    let name: String
+    var shortcut: String? = nil
+    var side: Edge = .bottom
+    var isOn = false
+    var tint: Color = StudioDusk.accent
+    let action: () -> Void
 
-    private var lit: Bool { primary && isEnabled }
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(metrics.font(12.5, weight: .semibold))
-            .lineLimit(1)
-            .fixedSize()
-            // A primary button that waits for input turns into calm glass, never a washed-out gray pill.
-            .foregroundStyle(lit ? StudioDusk.pearlInk : isEnabled ? StudioDusk.ink : StudioDusk.muted)
-            .padding(.horizontal, 16)
-            .frame(minHeight: height)
-            .background(Capsule(style: .circular).fill(lit ? AnyShapeStyle(StudioDusk.pearl) : AnyShapeStyle(StudioDusk.ghost)))
-            .overlay(Capsule(style: .circular).strokeBorder(Color.white.opacity(lit ? 0.5 : 0.16), lineWidth: 0.75))
-            .shadow(color: lit ? .white.opacity(0.18) : .clear, radius: 10)
-            .opacity(isEnabled ? (configuration.isPressed ? 0.82 : 1) : primary ? 1 : 0.5)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .contentShape(Capsule(style: .circular))
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(metrics.iconFont(12.5, weight: .semibold))
+                .foregroundStyle(isOn ? tint : StudioDusk.ink)
+                // The large push button pads 14 pt on each side: a 2 pt frame makes it exactly as wide as tall.
+                .frame(width: 2 * metrics.text)
+        }
+        .buttonStyle(.miniBoxSecondary)
+        .controlSize(.large)
+        .miniBoxIconLabel(name: name, shortcut: shortcut, side: side)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
 
@@ -248,27 +250,28 @@ struct StudioCapsuleButtonStyle: ButtonStyle {
 struct StudioMenuPill: View {
     @Environment(\.miniboxScale) private var metrics
     let title: String
-    var symbol: String?
     var dot: Color?
     let name: String
     let action: () -> Void
     @State private var isHovering = false
 
     var body: some View {
+        let radius = MiniBoxTheme.Radius.control * metrics.text
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         Button(action: action) {
             HStack(spacing: 6) {
                 if let dot { Circle().fill(dot).frame(width: 6, height: 6) }
-                if let symbol { Image(systemName: symbol).font(.system(size: 11, weight: .semibold)) }
                 Text(title).font(metrics.font(12, weight: .medium)).lineLimit(1)
-                Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .bold)).foregroundStyle(StudioDusk.faint)
+                Image(systemName: "chevron.down").font(metrics.font(8.5, weight: .bold)).foregroundStyle(StudioDusk.faint)
             }
             .fixedSize()
             .foregroundStyle(isHovering ? StudioDusk.ink : StudioDusk.muted)
-            .padding(.horizontal, 12)
-            .frame(height: 34)
-            .background(Capsule(style: .circular).fill(isHovering ? StudioDusk.hover : StudioDusk.ghost))
-            .overlay(Capsule(style: .circular).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.75))
-            .contentShape(Capsule(style: .circular))
+            .padding(.horizontal, 10 * metrics.text)
+            .frame(height: min(30 * metrics.text, 38))
+            .background(shape.fill(isHovering ? StudioDusk.hover : StudioDusk.ghost))
+            .overlay(shape.strokeBorder(StudioDusk.hairline, lineWidth: 0.75))
+            .miniBoxFocusRing(cornerRadius: radius)
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }

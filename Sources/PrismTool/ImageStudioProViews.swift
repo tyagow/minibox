@@ -277,19 +277,12 @@ struct ImageStudioInspector: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 4) {
-                // Four equal tabs, icon over the name, so the row always fits the panel.
-                HStack(spacing: 2) {
-                    ForEach(ImageStudioInspectorTab.allCases) { tab in
-                        InspectorTabButton(tab: tab, isOn: state.pro.inspectorTab == tab) {
-                            withAnimation(StudioDusk.motion(reduceMotion)) { state.pro.inspectorTab = tab }
-                        }
-                    }
-                }
-                .padding(3)
-                .background(Capsule(style: .continuous).fill(StudioDusk.inset))
+            HStack(spacing: 6) {
+                // Four short words on one drawn segmented control of equal widths: read at a glance, no hover needed.
+                MiniBoxSegmentedPicker("Painel", selection: Bindable(state.pro).inspectorTab, options: ImageStudioInspectorTab.allCases,
+                                       fillsWidth: true, height: 30) { $0.title }
                 if let onClose {
-                    StudioToolButton(symbol: "xmark", name: "Fechar o painel", tooltipSide: .bottom, size: 28, action: onClose)
+                    StudioIconButton(symbol: "xmark", name: "Fechar o painel", action: onClose)
                 }
             }
             .padding(.horizontal, 10).padding(.top, 10).padding(.bottom, 8)
@@ -305,6 +298,8 @@ struct ImageStudioInspector: View {
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // Every text button here is a large drawn push button: 30 pt at 1.0×, growing with the text.
+                .controlSize(.large)
             }
         }
         // Nothing inside may draw past the panel, over the picture or the rail.
@@ -317,15 +312,21 @@ struct ImageStudioInspector: View {
 
     @ViewBuilder private var selectionTab: some View {
         let pro = state.pro
-        statusLine(symbol: pro.isFindingSubject ? "hourglass" : state.hasSelection ? "checkmark.circle.fill" : "circle.dashed",
-                   title: pro.isFindingSubject ? "Procurando o objeto…" : state.selectionSummary ?? "Nada selecionado",
-                   detail: pro.tool.editsSelection ? pro.tool.hint : "M seleção mágica · L laço · B pincel · E borracha")
-        FlowWrapRow(spacing: 6) {
-            Button { state.selectSubject() } label: { Label("Objeto principal", systemImage: "person.crop.rectangle") }
-                .buttonStyle(StudioCapsuleButtonStyle(primary: !state.hasSelection, height: 30))
+        HStack(alignment: .top, spacing: 8) {
+            statusLine(symbol: pro.isFindingSubject ? "hourglass" : state.hasSelection ? "checkmark.circle.fill" : "circle.dashed",
+                       title: pro.isFindingSubject ? "Procurando o objeto…" : state.selectionSummary ?? "Nada selecionado",
+                       detail: pro.tool.editsSelection ? pro.tool.hint : "M seleção mágica · L laço · B pincel · E borracha")
+            Spacer(minLength: 0)
+            StudioIconButton(symbol: "xmark.circle", name: "Limpar a seleção", side: .leading) { state.clearSelection() }
+                .disabled(!state.hasMask)
+        }
+        // One primary at a time: find the object while nothing is selected, then act on the selection.
+        buttonGrid {
+            Button("Objeto principal") { state.selectSubject() }
+                .buttonStyle(Self.gridStyle(state.hasSelection ? .secondary : .primary))
                 .disabled(pro.isFindingSubject)
-            Button { state.removeBackground() } label: { Label("Remover fundo", systemImage: "person.and.background.dotted") }
-                .buttonStyle(StudioCapsuleButtonStyle(primary: false, height: 30))
+            Button("Remover fundo") { state.removeBackground() }
+                .buttonStyle(Self.gridStyle(.secondary))
                 .disabled(state.isApplyingEdit)
         }
         if pro.tool == .magic {
@@ -336,33 +337,31 @@ struct ImageStudioInspector: View {
             slider("Dureza", value: Bindable(pro).brushHardness, range: 0...1, label: "\(Int(pro.brushHardness * 100))%")
         }
         sectionTitle("Borda")
-        FlowWrapRow(spacing: 6) {
-            StudioChip(title: "Inverter", symbol: "circle.lefthalf.filled") { state.invertSelection() }
-            StudioChip(title: "Refinar", symbol: "scribble.variable") { state.refineSelection() }
+        buttonGrid {
+            Button("Inverter") { state.invertSelection() }
+                .buttonStyle(Self.gridStyle(.secondary))
+            Button("Refinar") { state.refineSelection() }
+                .buttonStyle(Self.gridStyle(.secondary))
                 .disabled(!state.hasSelection)
-            StudioChip(title: "Limpar", symbol: "xmark.circle") { state.clearSelection() }
-                .disabled(!state.hasMask)
         }
-        HStack(spacing: 6) {
-            slider("Suavizar", value: Bindable(pro).featherRadius, range: 1...40, label: "\(Int(pro.featherRadius)) px")
+        slider("Suavizar", value: Bindable(pro).featherRadius, range: 1...40, label: "\(Int(pro.featherRadius)) px") {
             Button("Aplicar") { state.featherSelection() }
-                .buttonStyle(StudioCapsuleButtonStyle(primary: false, height: 28))
+                .buttonStyle(.miniBoxSecondary)
                 .disabled(!state.hasSelection)
         }
-        HStack(spacing: 6) {
-            slider("Expandir · contrair", value: Bindable(pro).expandAmount, range: 1...40, label: "\(Int(pro.expandAmount)) px")
-            StudioToolButton(symbol: "minus", name: "Contrair a seleção", tooltipSide: .bottom, size: 28) { state.growSelection(false) }
+        slider("Expandir · contrair", value: Bindable(pro).expandAmount, range: 1...40, label: "\(Int(pro.expandAmount)) px") {
+            StudioIconButton(symbol: "minus", name: "Contrair a seleção") { state.growSelection(false) }
                 .disabled(!state.hasSelection)
-            StudioToolButton(symbol: "plus", name: "Expandir a seleção", tooltipSide: .bottom, size: 28) { state.growSelection(true) }
+            StudioIconButton(symbol: "plus", name: "Expandir a seleção") { state.growSelection(true) }
                 .disabled(!state.hasSelection)
         }
         sectionTitle("Com a seleção")
-        FlowWrapRow(spacing: 6) {
-            Button { state.pro.inspectorTab = .ai } label: { Label("Ações de IA", systemImage: "sparkles") }
-                .buttonStyle(StudioCapsuleButtonStyle(primary: state.hasSelection, height: 30))
+        buttonGrid {
+            Button("Ações de IA") { state.pro.inspectorTab = .ai }
+                .buttonStyle(Self.gridStyle(state.hasSelection ? .primary : .secondary))
                 .disabled(!state.hasMask)
-            Button { Task { await state.isolateSelection() } } label: { Label("Isolar", systemImage: "square.on.square.dashed") }
-                .buttonStyle(StudioCapsuleButtonStyle(primary: false, height: 30))
+            Button("Isolar") { Task { await state.isolateSelection() } }
+                .buttonStyle(Self.gridStyle(.secondary))
                 .disabled(!state.hasSelection || state.isApplyingEdit)
         }
     }
@@ -395,18 +394,13 @@ struct ImageStudioInspector: View {
                 actionButton(action, route: route, blocker: blocker, running: running)
             }
             if action == .expand {
-                FlowWrapRow(spacing: 4) {
-                    ForEach([ImageStudioCropAspect.sixteenNine, .nineSixteen, .square, .fourFive, .threeTwo]) { aspect in
-                        StudioChip(title: aspect.title, isOn: state.pro.expandAspect == aspect, height: 24) { state.pro.expandAspect = aspect }
-                    }
-                }
+                MiniBoxSegmentedPicker("Proporção", selection: Bindable(state.pro).expandAspect,
+                                       options: [ImageStudioCropAspect.sixteenNine, .nineSixteen, .square, .fourFive, .threeTwo],
+                                       fillsWidth: true, height: 28) { $0.title }
             }
             if action == .relight {
-                FlowWrapRow(spacing: 4) {
-                    ForEach(ImageStudioLight.allCases.filter { $0 != .natural }) { light in
-                        StudioChip(title: light.title, isOn: state.light == light, height: 24) { state.light = light }
-                    }
-                }
+                MiniBoxMenuPicker("Luz", selection: $state.light, options: ImageStudioLight.allCases) { $0.title }
+                    .foregroundStyle(StudioDusk.muted)
             }
             routeLine(route)
         }
@@ -424,13 +418,14 @@ struct ImageStudioInspector: View {
             ProgressView().controlSize(.small).tint(StudioDusk.accent).frame(width: 30)
         } else if case .needsProvider(let suggested) = route {
             Button("Conectar \(suggested.provider.shortName)", action: onConfigure)
-                .buttonStyle(StudioCapsuleButtonStyle(primary: false, height: 28))
+                .buttonStyle(.miniBoxSecondary)
         } else if action.needsSelection, !state.hasMask {
             Button("Selecionar") { state.selectTool(.magic) }
-                .buttonStyle(StudioCapsuleButtonStyle(primary: false, height: 28))
+                .buttonStyle(.miniBoxSecondary)
         } else {
+            // Six rows, six actions: all secondary, so no row shouts over the others.
             Button("Fazer") { state.runAIAction(action, session: session) }
-                .buttonStyle(StudioCapsuleButtonStyle(primary: true, height: 28))
+                .buttonStyle(.miniBoxSecondary)
                 .disabled(blocker != nil || state.isGenerating)
         }
     }
@@ -456,23 +451,23 @@ struct ImageStudioInspector: View {
 
     @ViewBuilder private var adjustTab: some View {
         sectionTitle("Recorte e giro")
-        FlowWrapRow(spacing: 4) {
-            ForEach([ImageStudioCropAspect.square, .fourFive, .nineSixteen, .sixteenNine, .threeTwo]) { aspect in
-                StudioChip(title: aspect.title, isOn: state.cropRect != nil && state.cropAspect == aspect, height: 26) {
-                    if state.cropRect == nil { state.selectTool(.crop) }
-                    state.setCropAspect(aspect)
-                }
-            }
-        }
+        // Choosing a proportion starts the crop; none is chosen while no crop is open.
+        MiniBoxSegmentedPicker("Recorte", selection: Binding<ImageStudioCropAspect?>(
+            get: { state.cropRect != nil ? state.cropAspect : nil },
+            set: { aspect in
+                guard let aspect else { return }
+                if state.cropRect == nil { state.selectTool(.crop) }
+                state.setCropAspect(aspect)
+            }), options: [ImageStudioCropAspect.square, .fourFive, .nineSixteen, .sixteenNine, .threeTwo].map(Optional.some),
+            fillsWidth: true, height: 28) { $0?.title ?? "" }
         HStack(spacing: 6) {
-            StudioToolButton(symbol: "rotate.left", name: "Girar 90° à esquerda", tooltipSide: .bottom, size: 30) {
+            StudioIconButton(symbol: "rotate.left", name: "Girar 90° à esquerda") {
                 Task { await state.applyLocalEdit(.rotate(clockwise: false)) }
             }
-            StudioToolButton(symbol: "rotate.right", name: "Girar 90° à direita", tooltipSide: .bottom, size: 30) {
+            StudioIconButton(symbol: "rotate.right", name: "Girar 90° à direita", shortcut: "⌘R") {
                 Task { await state.applyLocalEdit(.rotate(clockwise: true)) }
             }
-            StudioToolButton(symbol: "arrow.left.and.right.righttriangle.left.righttriangle.right", name: "Espelhar na horizontal",
-                             tooltipSide: .bottom, size: 30) {
+            StudioIconButton(symbol: "arrow.left.and.right.righttriangle.left.righttriangle.right", name: "Espelhar na horizontal") {
                 Task { await state.applyLocalEdit(.flip(horizontal: true)) }
             }
         }
@@ -481,13 +476,12 @@ struct ImageStudioInspector: View {
             slider(control.title, value: adjustmentBinding(control), range: control.range,
                    label: control.label(state.pro.adjustments[keyPath: control.keyPath]))
         }
-        HStack(spacing: 8) {
+        buttonGrid {
             Button("Redefinir") { state.resetAdjustments() }
-                .buttonStyle(StudioCapsuleButtonStyle(primary: false, height: 30))
+                .buttonStyle(Self.gridStyle(.secondary))
                 .disabled(state.pro.adjustments.isIdentity)
-            Spacer(minLength: 0)
-            Button("Aplicar como versão") { Task { await state.applyAdjustments() } }
-                .buttonStyle(StudioCapsuleButtonStyle(primary: true, height: 30))
+            Button("Nova versão") { Task { await state.applyAdjustments() } }
+                .buttonStyle(Self.gridStyle(.primary))
                 .disabled(state.pro.adjustments.isIdentity || state.isApplyingEdit)
         }
     }
@@ -505,9 +499,9 @@ struct ImageStudioInspector: View {
     @ViewBuilder private var layersTab: some View {
         let chain = state.layerChain
         HStack(spacing: 6) {
-            StudioToolButton(symbol: "arrow.uturn.backward", name: "Desfazer", shortcut: "⌘Z", tooltipSide: .bottom, size: 30) { state.undo() }
+            StudioIconButton(symbol: "arrow.uturn.backward", name: "Desfazer", shortcut: "⌘Z") { state.undo() }
                 .disabled(!state.pro.canUndo)
-            StudioToolButton(symbol: "arrow.uturn.forward", name: "Refazer", shortcut: "⇧⌘Z", tooltipSide: .bottom, size: 30) { state.redo() }
+            StudioIconButton(symbol: "arrow.uturn.forward", name: "Refazer", shortcut: "⇧⌘Z") { state.redo() }
                 .disabled(!state.pro.canRedo)
             Text("\(state.pro.history.undoSteps.count) passos para trás")
                 .font(metrics.font(11)).foregroundStyle(StudioDusk.faint)
@@ -519,8 +513,8 @@ struct ImageStudioInspector: View {
             layerRow(version, isBase: version.id == chain.first?.id)
         }
         if state.isLayerMix {
-            Button { Task { await state.flattenLayers() } } label: { Label("Mesclar em nova versão", systemImage: "square.stack.3d.down.forward") }
-                .buttonStyle(StudioCapsuleButtonStyle(primary: true, height: 30))
+            Button("Mesclar em nova versão") { Task { await state.flattenLayers() } }
+                .buttonStyle(Self.gridStyle(.primary))
         }
     }
 
@@ -543,8 +537,8 @@ struct ImageStudioInspector: View {
                     Image(systemName: "lock.fill").font(.system(size: 10, weight: .semibold)).foregroundStyle(StudioDusk.faint)
                         .accessibilityLabel("Base")
                 } else {
-                    StudioToolButton(symbol: hidden ? "eye.slash" : "eye", name: hidden ? "Mostrar a camada" : "Esconder a camada",
-                                     tooltipSide: .leading, isOn: !hidden, size: 28) { state.toggleLayer(version.id) }
+                    StudioIconButton(symbol: hidden ? "eye.slash" : "eye", name: hidden ? "Mostrar a camada" : "Esconder a camada",
+                                     side: .leading, isOn: !hidden) { state.toggleLayer(version.id) }
                 }
             }
             if !isBase, !hidden {
@@ -587,42 +581,39 @@ struct ImageStudioInspector: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    private func slider(_ title: String, value: Binding<CGFloat>, range: ClosedRange<Double>, label: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
+    /// The label and its value on one line, the slider under them, and the slider's own action (Aplicar, − +) at the end
+    /// of the slider's line, so a long label never squeezes the slider.
+    private func slider<Accessory: View>(_ title: String, value: Binding<CGFloat>, range: ClosedRange<Double>, label: String,
+                                         @ViewBuilder accessory: () -> Accessory) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
                 Text(title).font(metrics.font(11)).foregroundStyle(StudioDusk.muted)
                 Spacer(minLength: 4)
                 Text(label).font(metrics.font(11)).monospacedDigit().foregroundStyle(StudioDusk.ink)
             }
-            Slider(value: Binding(get: { Double(value.wrappedValue) }, set: { value.wrappedValue = CGFloat($0) }), in: range)
-                .controlSize(.small).tint(StudioDusk.accent)
-                .accessibilityLabel(title)
-                .accessibilityValue(label)
+            HStack(spacing: 6) {
+                Slider(value: Binding(get: { Double(value.wrappedValue) }, set: { value.wrappedValue = CGFloat($0) }), in: range)
+                    .controlSize(.small).tint(StudioDusk.accent)
+                    .accessibilityLabel(title)
+                    .accessibilityValue(label)
+                accessory()
+            }
         }
     }
-}
 
-/// One tab of the inspector: its icon over its name, sharing the row equally with the others.
-private struct InspectorTabButton: View {
-    @Environment(\.miniboxScale) private var metrics
-    let tab: ImageStudioInspectorTab
-    let isOn: Bool
-    let action: () -> Void
-    @State private var isHovering = false
+    private func slider(_ title: String, value: Binding<CGFloat>, range: ClosedRange<Double>, label: String) -> some View {
+        slider(title, value: value, range: range, label: label) { EmptyView() }
+    }
 
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 2) {
-                Image(systemName: tab.symbol).font(.system(size: 12, weight: .semibold))
-                Text(tab.title).font(metrics.font(10.5, weight: isOn ? .semibold : .medium)).lineLimit(1).minimumScaleFactor(0.8)
-            }
-            .foregroundStyle(isOn ? StudioDusk.pearlInk : isHovering ? StudioDusk.ink : StudioDusk.muted)
-            .frame(maxWidth: .infinity, minHeight: 38)
-            .background(Capsule(style: .continuous).fill(isOn ? AnyShapeStyle(StudioDusk.pearl) : AnyShapeStyle(isHovering ? StudioDusk.hover : Color.clear)))
-            .contentShape(Capsule(style: .continuous))
+    /// Two columns of equal width, so a third button never wraps onto a line of its own.
+    private func buttonGrid<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), alignment: .leading, spacing: 8) {
+            content()
         }
-        .buttonStyle(.plain)
-        .onHover { isHovering = $0 }
-        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    /// A push button that fills its grid cell; the words shrink a little before they would be cut.
+    static func gridStyle(_ role: MiniBoxTheme.ActionRole) -> MiniBoxPushButtonStyle {
+        MiniBoxPushButtonStyle(role: role, fillsWidth: true)
     }
 }

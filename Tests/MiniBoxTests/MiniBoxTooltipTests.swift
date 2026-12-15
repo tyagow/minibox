@@ -87,21 +87,57 @@ struct MiniBoxTooltipTests {
         #expect(tip(low, side: .bottom, neighbor: low.offsetBy(dx: -36, dy: 0)).minY == low.maxY + 8)
     }
 
+    /// Icon-only controls without a tooltip, per module, after W16H (2026-12-15). The five modules below hold at zero; a
+    /// new icon-only `Button`, `Menu` or `Toggle` there needs `.miniBoxIconLabel(name:shortcut:side:)`. The Radar
+    /// (TickerTool) is counted on its own and left to its author: its number may only go down.
+    static let tooltipGaps: [String: Int] = [
+        "PrismTool": 0, "SnapShotTool": 0, "DiskSweepTool": 0, "MiniBoxApp": 0, "MiniBoxCore": 0,
+        "MiniBoxSharedCore": 0, "MiniBoxCatalog": 0,
+    ]
+    static let tickerToolGaps = 0
+
     @Test func iconButtonsHaveHelp() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let files = try #require(FileManager.default.enumerator(at: root.appendingPathComponent("Sources"), includingPropertiesForKeys: nil))
+        let sources = root.appendingPathComponent("Sources")
+        let files = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
         var checked = 0
+        var gaps: [String: [String]] = [:]
         while let file = files.nextObject() as? URL {
             guard file.pathExtension == "swift" else { continue }
             let source = try String(contentsOf: file, encoding: .utf8)
             guard source.contains("Button") || source.contains("Menu") || source.contains("Toggle") else { continue }
-            checked += try audit(source, file: file.lastPathComponent)
+            let module = file.pathComponents[sources.pathComponents.count]
+            let found = try audit(source, file: file.lastPathComponent)
+            checked += found.checked
+            if !found.gaps.isEmpty { gaps[module, default: []] += found.gaps }
         }
         #expect(checked > 0)
+        for (module, list) in gaps.sorted(by: { $0.key < $1.key }) where module != "TickerTool" {
+            let limit = Self.tooltipGaps[module] ?? 0
+            #expect(list.count <= limit, "\(module) has \(list.count) icon-only controls without one tooltip, allowed \(limit):\n\(list.joined(separator: "\n"))")
+            #expect(list.count >= limit, "\(module) dropped to \(list.count) gaps: lower MiniBoxTooltipTests.tooltipGaps to \(list.count)")
+        }
+        let ticker = gaps["TickerTool"] ?? []
+        #expect(ticker.count <= Self.tickerToolGaps,
+                "TickerTool gained icon-only controls without a tooltip (\(ticker.count), allowed \(Self.tickerToolGaps)):\n\(ticker.joined(separator: "\n"))")
+    }
+
+    @Test func glyphTitlesCountAsIcons() throws {
+        let source = """
+        Button("−") { down() }
+        Button("+") { up() }.miniBoxIconLabel(name: "Aumentar")
+        Button("") { hidden() }.keyboardShortcut(.cancelAction)
+        Button { go() } label: { Text("→") }
+        Button("100%") { reset() }
+        Button { go() } label: { HStack { Image(systemName: "a"); Text("Abrir") } }
+        """
+        let found = try audit(source, file: "Sample.swift")
+        #expect(found.checked == 3)
+        #expect(found.gaps.count == 2, "\(found.gaps)")
     }
 
     /// Balance calls and closures so neither a nested action nor the next control can supply a missing tip.
-    private func audit(_ source: String, file: String) throws -> Int {
+    private func audit(_ source: String, file: String) throws -> (checked: Int, gaps: [String]) {
         let text = source as NSString
         let lexer = try NSRegularExpression(pattern: ##"//[^\n]*|/\*[\s\S]*?\*/|"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|\w+|[^\s]"##)
         var ranges: [NSRange] = [], words: [String] = []
@@ -122,7 +158,11 @@ struct MiniBoxTooltipTests {
         func showsText(_ range: Range<Int>) -> Bool {
             var i = range.lowerBound
             while i < range.upperBound {
-                if ["Text", "Label"].contains(words[i]), words[i + 1] == "(" { return true }
+                if ["Text", "Label"].contains(words[i]), words[i + 1] == "(" {
+                    // Text("→") or Text("−") draws a glyph, not a word: still an icon.
+                    if words[i] == "Text", isGlyph(words[i + 2]), words[i + 3] == ")" { i += 4; continue }
+                    return true
+                }
                 if words[i] == "if", let open = words[i..<range.upperBound].firstIndex(of: "{"), let next = end[open] {
                     if words[next] == "else", words[next + 1] == "{", let after = end[next + 1] {
                         if showsText(open..<next) && showsText(next + 1..<after) { return true }
@@ -136,12 +176,15 @@ struct MiniBoxTooltipTests {
         }
 
         var checked = 0
+        var gaps: [String] = []
         for i in ranges.indices where ["Button", "Menu", "Toggle"].contains(words[i]) {
             var j = i + 1
             if words[j] == ".", words[j + 1] == "init" { j += 2 }
             let firstArgument = words[j + 1]
             guard words[j] == "(" || words[j] == "{" else { continue }
             var label: Range<Int>?
+            // Button("−") titles itself with a glyph: an icon that needs a name. Button("") is a hidden shortcut.
+            let glyphTitle = words[i] == "Button" && words[j] == "(" && isGlyph(words[j + 1]) && [")", ","].contains(words[j + 2])
             if words[j] == "(", let next = end[j] {
                 var k = j + 1
                 while k < next {
@@ -173,15 +216,21 @@ struct MiniBoxTooltipTests {
                 tips += label.filter { words[$0] == "." && tipNames.contains(words[$0 + 1]) }.map { words[$0 + 1] }
             }
             let hidden = words[i..<j].contains("iconOnly") && words[i..<j].contains("labelStyle")
-            let icon = hidden || label.map { !showsText($0) && !nonIcon(words[$0].joined(), file: file) } == true
+            let icon = hidden || glyphTitle || label.map { !showsText($0) && !nonIcon(words[$0].joined(), file: file) } == true
             guard icon || emptyName || tips.count > 1 else { continue }
             checked += 1
             if emptyName || tips != ["miniBoxIconLabel"] || !modifiers.contains("miniBoxIconLabel") {
                 let line = text.substring(to: ranges[i].location).components(separatedBy: "\n").count
-                Issue.record("\(file):\(line) — use one .miniBoxIconLabel(name:shortcut:side:), found \(tips)")
+                gaps.append("\(file):\(line) — use one .miniBoxIconLabel(name:shortcut:side:), found \(tips)")
             }
         }
-        return checked
+        return (checked, gaps)
+    }
+
+    /// A string literal with no letter and no digit: an arrow, a sign, a dot. The empty string is a hidden shortcut button.
+    private func isGlyph(_ token: String) -> Bool {
+        guard token.count > 2, token.hasPrefix("\""), token.hasSuffix("\""), !token.contains("\\(") else { return false }
+        return !token.dropFirst().dropLast().contains { $0.isLetter || $0.isNumber }
     }
 
     /// Known text helpers and transparent hit areas. Unknown custom labels require a name by default.

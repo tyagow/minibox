@@ -214,10 +214,14 @@ public struct MiniBoxScaleButton: View {
                     }
                 }
                 HStack {
-                    Button("−") { setText(value.text - 0.05) }
+                    Button { setText(value.text - 0.05) } label: { Image(systemName: "minus").font(value.iconFont(11)) }
+                        .buttonStyle(.miniBoxSecondary)
+                        .miniBoxIconLabel(name: "Diminuir o texto", shortcut: "⌘−", side: .bottom)
                     Slider(value: Binding(get: { store.metrics.text }, set: { setText($0) }),
                            in: MiniBoxDisplayScale.range).accessibilityLabel("Tamanho do texto")
-                    Button("+") { setText(value.text + 0.05) }
+                    Button { setText(value.text + 0.05) } label: { Image(systemName: "plus").font(value.iconFont(11)) }
+                        .buttonStyle(.miniBoxSecondary)
+                        .miniBoxIconLabel(name: "Aumentar o texto", shortcut: "⌘+", side: .bottom)
                 }
             }
             MiniBoxPopoverSection(title: "Espaçamento") {
