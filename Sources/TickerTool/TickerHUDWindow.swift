@@ -154,12 +154,9 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     static var frameKey: String { "minibox.ticker.surfaceFrame.\(MiniBoxWindowPolicy.displaySet)" }
     private static let talkModelKey = "minibox.ticker.talkModelProfile"
 
-    /// 1 to 6, in the order of the rail's icons, the same in the main window and the detached one.
+    /// 1 to 5, in the order of the segment's icons, the same in the main window and the detached one (TickerLensKeys).
     func presentView(key: String) -> Bool {
-        let views = TickerHUDPresentation.radarModes
-        guard let number = Int(key), views.indices.contains(number - 1) else { return false }
-        present(views[number - 1])
-        return true
+        chooseLens(key: key, modifiers: [], typing: false)
     }
 
     static let minSize = NSSize(width: 360, height: 48)

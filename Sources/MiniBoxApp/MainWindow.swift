@@ -9,11 +9,15 @@ final class MainWindowController {
 
     let navigation: MainNavigation
     private let makeView: () -> AnyView
+    /// Plain keys of the place on screen, before the focused view sees them (the Radar's lens keys, MainRadarKeys).
+    private let routeKey: @MainActor (NSEvent, NSWindow) -> Bool
     private var window: NSWindow?
     private var lightObservers: [NSObjectProtocol] = []
 
-    init(navigation: MainNavigation, makeView: @escaping () -> AnyView) {
+    init(navigation: MainNavigation, routeKey: @escaping @MainActor (NSEvent, NSWindow) -> Bool = { _, _ in false },
+         makeView: @escaping () -> AnyView) {
         self.navigation = navigation
+        self.routeKey = routeKey
         self.makeView = makeView
     }
 
@@ -35,8 +39,9 @@ final class MainWindowController {
         let visible = MiniBoxWindowPolicy.currentScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let size = NSSize(width: min(1240, MiniBoxWindowLayout.grid(visible.width * 0.88)),
                           height: min(800, MiniBoxWindowLayout.grid(visible.height * 0.88)))
-        let window: NSWindow = MiniBoxPlacedWindow(contentRect: MiniBoxWindowLayout.centered(size, in: visible),
-                              styleMask: MiniBoxWindowPolicy.style, backing: .buffered, defer: false)
+        let window = MainShellWindow(contentRect: MiniBoxWindowLayout.centered(size, in: visible),
+                                     styleMask: MiniBoxWindowPolicy.style, backing: .buffered, defer: false)
+        window.routeKey = { [routeKey, weak window] event in window.map { routeKey(event, $0) } ?? false }
         window.title = "Veto"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -112,5 +117,16 @@ final class MainWindowController {
         preferredScreen: NSRect? = nil
     ) -> NSRect {
         MiniBoxWindowLayout.recovered(frame, screens: screens, minimum: minimum, preferredScreen: preferredScreen)
+    }
+}
+
+/// The main window. A key the place on screen routes never reaches the focused view; every other key goes on as before.
+/// Local key monitors (a reading's own digit keys, the large viewer, the Radar's Esc order) run before this.
+final class MainShellWindow: MiniBoxPlacedWindow {
+    var routeKey: (@MainActor (NSEvent) -> Bool)?
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, routeKey?(event) == true { return }
+        super.sendEvent(event)
     }
 }

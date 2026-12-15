@@ -539,6 +539,7 @@ struct TickerFluidReadingView: View {
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.1)) { isHovered = hovering }
         }
         .tickerTheaterShortcut(controller, itemID: itemID)
+        .tickerEscapeOrder(controller, onlyItemID: itemID)
         .environment(\.colorScheme, .dark)
         .buttonStyle(.plain)
         .font(metrics.font(12, weight: .medium))
