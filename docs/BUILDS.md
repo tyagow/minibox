@@ -19,6 +19,30 @@ Formato de cada entrada: `### O que mudou` com itens `- `, e `### Como testar` c
 
 ### Como testar
 
+## Build 570 · 15/12/2026 18:47
+
+### O que mudou
+- A barra do Teatro diz quem mandou, de onde e quando: "Teatro · Agente · App · Projeto · há 12 min". O título da janela separada também diz quem e de onde.
+- O palco começa pelo mesmo resumo do card aberto no Foco: quem mandou, o título, "O que aconteceu", "O que precisa de você" e até 3 linhas de contexto com o nome do projeto. No máximo 60 palavras, mesmo num relatório de 2.000 palavras.
+- As 5 perguntas do Roteiro continuam lá, logo abaixo do resumo ("Roteiro · pergunta 1 de 5"), com letra mais calma: só uma linha grande por tela.
+- A citação que só repetia a resposta ("Este relatório não pede nada a você." duas vezes) sumiu.
+- Acabou o buraco vazio no meio do palco: em 1440×900 o maior trecho vazio caiu de 255 pt (35% do palco) para 75 pt (10%).
+- Em janela baixa (1024×700, texto 1,44×) o resumo e a pergunta ficam lado a lado e a resposta aparece inteira; antes só se via "PERGUNTA 1 DE 5" e os botões.
+- Arquivar ou OK no Teatro mostra o próximo item com "Próximo · 2 de 3 · de Agente" por um instante, igual ao Foco. Com Reduzir movimento, só esmaece.
+- Ao arquivar o último item, o Teatro não fecha mais sozinho: mostra "Tudo lido", com "Desfazer (⌘Z)" e o botão de voltar.
+- Decisões em folha, protótipos locais e revisões visuais também começam dizendo quem mandou e o resumo.
+- Num relatório que não pede nada, o Roteiro começa direto em "O que aconteceu?": o resumo já diz "Nada para fazer.", então a pergunta "O que você decide?" não repete isso.
+
+### Como testar
+1. Abra o Veto, vá ao Radar em Foco e clique na máscara de um relatório longo.
+2. Confira a barra de cima: deve dizer "Teatro · <agente> · <app> · <projeto> · há N min".
+3. Confira o palco: a primeira coisa é a linha de origem, o título e o resumo (O que aconteceu / O que precisa de você / Contexto). As perguntas vêm abaixo.
+4. Diminua a janela para perto de 1024×700 e ponha o texto em 1,44× (Ajustes): o resumo e a pergunta ficam lado a lado e a resposta aparece.
+5. Clique em Arquivar: o próximo item entra com "Próximo · N de M · de <agente>" no topo do palco.
+6. Aperte ⌘Z: o item arquivado volta ao palco e o aviso some.
+7. Arquive tudo até o fim: aparece "Tudo lido" com "Desfazer (⌘Z)". Aperte ⌘Z para trazer o último de volta.
+8. Repita os passos 2, 3 e 5 na janela separada do Teatro (aberta pelo Radar flutuante).
+
 ## Build 563 · 15/12/2026 18:11
 
 ### O que mudou
