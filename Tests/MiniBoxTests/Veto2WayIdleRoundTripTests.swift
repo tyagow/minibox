@@ -81,9 +81,11 @@ struct Veto2WayIdleRoundTripTests {
             return try #require(JSONSerialization.jsonObject(with: data) as? JSON)
         }
 
+        /// Sends the session's key once the server has issued one, as every later call must.
         func mcp(_ name: String, _ args: JSON) async throws -> JSON {
+            let key = (args["session_id"] as? String).flatMap { keys[$0] }
             let reply = try await http("/mcp", "POST", ["jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                "params": ["name": name, "arguments": args]])
+                "params": ["name": name, "arguments": args]], key: key)
             let result = try #require(reply["result"] as? JSON)
             let text = try #require((result["content"] as? [JSON])?.first?["text"] as? String)
             try #require(result["isError"] as? Bool != true, "\(text)")
