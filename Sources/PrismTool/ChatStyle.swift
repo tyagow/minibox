@@ -76,6 +76,11 @@ extension ChatStyle {
         static let bubbleIndent: CGFloat = 96
         /// Inside the page: space between its edge and the text.
         static let pageInset = MiniBoxTheme.Space.s5
+        /// Outside the page: the least space between the page and the edges around it (the list, the window). The source
+        /// card and the composer keep the same margin, so the three share both edges at every window width.
+        static let pageMargin = MiniBoxTheme.Space.s4
+        /// Above the page, under the window bar, and between the page and the composer.
+        static let pageGap = MiniBoxTheme.Space.s3
 
         /// The width of the reading column. The same at every window width: a wide window gets margins, not a second column.
         static func readingWidth(text: CGFloat) -> CGFloat { (width * text).rounded() }
@@ -211,6 +216,7 @@ struct ChatGhostActionBar: View {
                         shape.fill(ChatStyle.hover)
                     }
                 }
+                .miniBoxFocusRing(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control))
                 .contentShape(shape)
         }
         .buttonStyle(ChatPressStyle())
@@ -262,6 +268,7 @@ struct ComposerModelPillButton: View {
                 }
             }
             .overlay(Capsule().strokeBorder(ChatStyle.hairline, lineWidth: 1))
+            .miniBoxFocusRing(cornerRadius: metrics.controlHeight(26) / 2)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -279,6 +286,7 @@ struct ChatPrimaryButton: ButtonStyle {
             .padding(.horizontal, metrics.space(12)).frame(minHeight: metrics.controlHeight(30))
             .background(prismAccent.opacity(configuration.isPressed ? 0.8 : 1),
                         in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous))
+            .miniBoxFocusRing(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control))
             .contentShape(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous))
     }
 }
@@ -294,6 +302,7 @@ struct ChatActionButton: ButtonStyle {
             .padding(.horizontal, metrics.space(12)).frame(minHeight: metrics.controlHeight(30))
             .background(token.backgroundColor.opacity(configuration.isPressed ? 0.75 : 1), in: shape)
             .overlay(shape.strokeBorder(token.borderColor))
+            .miniBoxFocusRing(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control))
             .contentShape(shape)
     }
 }
@@ -336,6 +345,7 @@ struct ChatIconButton: View {
             .padding(.horizontal, title == nil ? 0 : metrics.space(12))
             .frame(minWidth: side, minHeight: side)
             .background(isOn ? color.opacity(0.17) : isHovering ? MiniBoxTheme.Obsidian.lineStrong : title == nil ? .clear : MiniBoxTheme.Obsidian.pressed, in: shape)
+            .miniBoxFocusRing(cornerRadius: side * 0.32)
             .contentShape(shape)
         }
         .buttonStyle(ChatPressStyle()).fixedSize()
