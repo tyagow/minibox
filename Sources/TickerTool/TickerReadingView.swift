@@ -360,6 +360,8 @@ struct TickerReadingView: View {
                     draft.inputText = prefix.isEmpty ? quote : (prefix + "\n" + quote)
                 }
             )
+            .environment(\.miniboxCanvasAnswer, controller.visualCanvasAnswer(for: item, draft: draft,
+                                                                              animation: reduceMotion ? nil : MiniBoxTheme.Motion.settle))
         }
     }
 
@@ -880,3 +882,34 @@ struct TickerReadingView: View {
         }
     }
 }
+
+extension TickerHUDController {
+    /// The answers the Decisão lens may send for this card, or nil for a report, which asks nothing.
+    func visualCanvasAnswer(for item: TickerItem, draft: TickerDecisionSession.Draft, animation: Animation?) -> VisualCanvasAnswer? {
+        guard item.isAnswerablePendingInteraction, let actions = item.interaction?.actions, !actions.isEmpty else { return nil }
+        return VisualCanvasAnswer(choices: actions.map { .init(id: $0.id, label: $0.label) }) { [weak self] id in
+            self?.answerFromVisual(id, for: item, draft: draft, animation: animation)
+        }
+    }
+
+    /// An answer chosen in the visual canvas takes the path of the card's own buttons: an answer that needs a note
+    /// or a confirmation waits in the answer bar, and a plain choice gets the undo window before it is sent.
+    @discardableResult
+    func answerFromVisual(_ actionID: String, for item: TickerItem, draft: TickerDecisionSession.Draft,
+                          animation: Animation? = nil) -> Bool {
+        guard item.isAnswerablePendingInteraction, !draft.isSuperseded, !draft.isSendingRemote,
+              let action = item.interaction?.actions.first(where: { $0.id == actionID }) else { return false }
+        if action.requiresInput {
+            draft.pendingInputActionID = action.id
+            return true
+        }
+        if action.requiresConfirmation || item.streamID != nil {
+            draft.prepare(.init(actionID: action.id, note: draft.inputText, confidenceLabel: ""), for: item)
+            return true
+        }
+        if scheduleChoice(action, for: item, draft: draft, confirmed: false, animation: animation) { return true }
+        commitChoice(action, for: item, draft: draft)
+        return true
+    }
+}
+

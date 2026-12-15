@@ -106,5 +106,25 @@ struct VetoVisualGuideRenderTests {
                 .environment(\.miniboxScale, metrics)
             try await Self.write(view, NSSize(width: 760, height: 480), "3-lente-\(lens.rawValue)")
         }
+
+        // The Decisão lens in its three modes: a report, a card whose answers are the options, a card with other answers.
+        var history = VisualSceneReframeHistory(current: compiled)
+        history.selectLens(.choice)
+        let r = history.current
+        let modes: [(String, VisualCanvasAnswer?)] = [
+            ("4a-decisao-relatorio", nil),
+            ("4b-decisao-opcoes-clicaveis", VisualCanvasAnswer(choices: [.init(id: "pg", label: "Postgres"), .init(id: "lite", label: "SQLite")]) { _ in }),
+            ("4c-decisao-botoes-do-card", VisualCanvasAnswer(choices: [.init(id: "ok", label: "Aprovar o plano"), .init(id: "no", label: "Pedir outra opção")]) { _ in }),
+        ]
+        for (name, answer) in modes {
+            let view = MiniBoxVisualCanvasView(spec: r.spec, document: r.document, activeLens: r.activeLens,
+                                               canUndoReframe: false, isTheaterMode: false,
+                                               accent: MiniBoxTheme.PlaceAccent.radar.color,
+                                               onSelectLens: { _ in }, onUndoReframe: {})
+                .padding(16).background(MiniBoxVisualCanvasPalette.card.color)
+                .environment(\.miniboxScale, metrics)
+                .environment(\.miniboxCanvasAnswer, answer)
+            try await Self.write(view, NSSize(width: 760, height: name.hasSuffix("botoes-do-card") ? 600 : 540), name)
+        }
     }
 }

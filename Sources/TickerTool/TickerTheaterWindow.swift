@@ -804,6 +804,7 @@ struct TickerTheaterStageView: View {
                                     draft.inputText = prefix.isEmpty ? quote : (prefix + "\n" + quote)
                                 }
                             )
+                            .environment(\.miniboxCanvasAnswer, controller.visualCanvasAnswer(for: item, draft: draft, animation: MiniBoxTheme.Motion.settle))
                             .frame(height: max(0, viewport.size.height))
                             Group {
                                 if item.visual != nil || item.interaction?.blocks.contains(where: { !$0.isInput }) == true {
