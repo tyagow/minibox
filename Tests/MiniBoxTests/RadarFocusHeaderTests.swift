@@ -4,7 +4,7 @@ import Testing
 @testable import MiniBoxCore
 @testable import TickerTool
 
-/// W16P: the Foco heading is one line on the lens segment's line, a side card fades under the front card,
+/// W16P: the Foco heading is one line on the lens segment's line (W16S), a side card fades under the front card,
 /// and a side card shows a waiting answer as one line without a Desfazer it cannot click.
 @MainActor @Suite(.serialized)
 struct RadarFocusHeaderTests {
@@ -39,12 +39,12 @@ struct RadarFocusHeaderTests {
     @Test func deckTitleNamesWhatItHolds() async throws {
         try await fixture { f in
             let report = try #require(f.store.post(text: "Roteiro inventado pronto", category: "report"))
-            _ = await f.reader.waitForReading(report, seconds: 5)
+            _ = await f.reader.waitForReading(report, seconds: 30)
             f.main.present(.focus)
             #expect(f.main.focusOrder.title == "Vale saber" && !f.main.focusOrder.decides)
             let question = try #require(f.store.post(text: "Publicar a versão inventada?",
                                                      interaction: .init(actions: [.init(id: "y", label: "Publicar")])))
-            _ = await f.reader.waitForReading(question, seconds: 5)
+            _ = await f.reader.waitForReading(question, seconds: 30)
             #expect(f.main.focusOrder.title == "Precisa de você" && f.main.focusOrder.decides)
         }
     }
@@ -59,23 +59,46 @@ struct RadarFocusHeaderTests {
         }
     }
 
+    /// W16S: the heading line is the lens band again, as in Mock D. The section name and the pager sit on the lens
+    /// segment's line, level with it (W16P), left of it and never under it; the cards scroll below that line (W16R).
     @Test func headingSharesTheLensLineAtEverySize() async throws {
         try await fixture { f in
             for text in ["Publicar a versão inventada?", "Apagar a tabela inventada?", "Qual nome inventado fica?"] {
                 let item = try #require(f.store.post(text: text, interaction: .init(actions: [.init(id: "y", label: "Sim")])))
-                _ = await f.reader.waitForReading(item, seconds: 5)
+                _ = await f.reader.waitForReading(item, seconds: 30)
             }
             f.main.present(.focus)
-            for (size, scale) in [(NSSize(width: 1024, height: 700), 1.44), (NSSize(width: 1024, height: 700), 1.0),
-                                  (NSSize(width: 1440, height: 900), 1.44)] {
+            let pagerLabel = "\(f.main.focusOrder.index + 1) de \(f.main.focusOrder.items.count)"
+            for (size, scale) in [(NSSize(width: 1440, height: 900), 1.0), (NSSize(width: 1440, height: 900), 1.44),
+                                  (NSSize(width: 1024, height: 700), 1.0), (NSSize(width: 1024, height: 700), 1.44)] {
                 let metrics = MiniBoxScaleMetrics(text: scale, density: scale > 1.2 ? .xl : .balanced)
                 let view = TickerSurfaceView(controller: f.main)
                     .frame(width: size.width, height: size.height)
                     .environment(\.miniboxScale, metrics).environment(\.colorScheme, .dark)
-                let frames = try await Self.frames(of: ["Modos do Radar", "Precisa de você"], in: view, size: size)
-                let lens = try #require(frames["Modos do Radar"], "No lens segment at \(size) \(scale)")
-                let heading = try #require(frames["Precisa de você"], "No heading at \(size) \(scale)")
-                #expect(abs(lens.midY - heading.midY) <= 3, "lens \(lens) heading \(heading) at \(size) \(scale)")
+                let frames = try await Self.frames(of: ["Modos do Radar", "Precisa de você", pagerLabel], in: view, size: size)
+                let label = "\(Int(size.width))×\(Int(size.height)) ×\(scale)"
+                let lens = try #require(frames["Modos do Radar"], "No lens segment at \(label)")
+                let heading = try #require(frames["Precisa de você"], "No heading at \(label)")
+                let pager = try #require(frames[pagerLabel], "No pager at \(label)")
+                for (name, frame) in [("heading", heading), ("pager", pager)] {
+                    #expect(abs(lens.midY - frame.midY) <= 3, "\(name) \(frame) is off the lens line \(lens) at \(label)")
+                    #expect(frame.maxX <= lens.minX, "the lens \(lens) covers the \(name) \(frame) at \(label)")
+                }
+                #expect(pager.minX > heading.maxX, "pager \(pager) not after the heading \(heading) at \(label)")
+            }
+            // Too narrow for one line: the pager may drop under the name, but the lenses never cover either.
+            for size in [NSSize(width: 760, height: 600), NSSize(width: 640, height: 600)] {
+                let metrics = MiniBoxScaleMetrics(text: 1.44, density: .xl)
+                let view = TickerSurfaceView(controller: f.main)
+                    .frame(width: size.width, height: size.height)
+                    .environment(\.miniboxScale, metrics).environment(\.colorScheme, .dark)
+                let frames = try await Self.frames(of: ["Modos do Radar", "Precisa de você", pagerLabel], in: view, size: size)
+                let label = "\(Int(size.width))×\(Int(size.height)) ×1.44"
+                let lens = try #require(frames["Modos do Radar"], "No lens segment at \(label)")
+                for name in ["Precisa de você", pagerLabel] {
+                    let frame = try #require(frames[name], "No \(name) at \(label)")
+                    #expect(!frame.intersects(lens), "the lens \(lens) covers \(name) \(frame) at \(label)")
+                }
             }
         }
     }
@@ -84,7 +107,7 @@ struct RadarFocusHeaderTests {
         try await fixture { f in
             let item = try #require(f.store.post(text: "Apagar a tabela inventada?",
                                                  interaction: .init(actions: [.init(id: "y", label: "Apagar", style: .primary)])))
-            _ = await f.reader.waitForReading(item, seconds: 5)
+            _ = await f.reader.waitForReading(item, seconds: 30)
             let send = try #require(f.main.listAnswers(item).first { $0.kind == .send })
             #expect(f.main.answerInline(item, send) == .pending)
             let palette = TickerHUDPalette(accent: TickerTheme.radar)

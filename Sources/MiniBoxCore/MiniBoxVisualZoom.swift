@@ -22,6 +22,11 @@ public enum MiniBoxVisualZoomMath {
         return clamp(min(width / content.width, height / content.height))
     }
 
+    /// A ⌘-scroll step as a pinch step: what every visual in the viewer zooms by for the same wheel move.
+    public static func scrollMagnification(deltaY: CGFloat, precise: Bool) -> CGFloat {
+        deltaY * (precise ? 0.01 : 0.1)
+    }
+
     public static func zoomIn(from scale: CGFloat) -> CGFloat {
         steps.first { $0 > scale * 1.001 } ?? maxScale
     }

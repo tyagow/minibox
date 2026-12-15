@@ -14,19 +14,6 @@ public struct TickerPassiveDecisionHint: Equatable, Sendable {
     public let saysCardApprovesNothing: Bool
 }
 
-/// How Tiago answers one extracted decision before the reply goes to the agent.
-public enum TickerPassiveDecisionChoice: String, CaseIterable, Sendable {
-    case accept, opposite, adjust
-
-    public var label: String {
-        switch self {
-        case .accept: "Aceitar"
-        case .opposite: "Oposto"
-        case .adjust: "Ajustar"
-        }
-    }
-}
-
 /// Recognizes cards whose agent listed numbered decisions in Markdown but sent no native decision buttons
 /// (only "Enviar dúvida", or "Este cartão não aprova nada"). Deterministic: no AI, no network.
 public enum TickerPassiveDecisionAdapter {
@@ -40,6 +27,19 @@ public enum TickerPassiveDecisionAdapter {
             case .review: "revisar"
             }
         }
+
+        /// The sheet's line after "Recomendação: ".
+        public var sheetText: String {
+            switch self {
+            case .yes: "sim, seguir com isso"
+            case .no: "não seguir com isso"
+            case .review: "o texto não diz sim ou não; leia e decida"
+            }
+        }
+
+        /// Accepting the recommendation of a "no" means answering "Não". The tiles say the answer in plain words.
+        var acceptLabel: String { self == .no ? "Não" : "Sim" }
+        var oppositeLabel: String { self == .no ? "Sim" : "Não" }
     }
 
     public struct ExtractedDecision: Identifiable, Equatable, Sendable {
@@ -163,27 +163,52 @@ public enum TickerPassiveDecisionAdapter {
             || bare == "0.0.0.0" || bare == "::1"
     }
 
-    /// The numbered reply placed in the composer. Tiago reviews and sends it himself.
-    public static func structuredReply(
-        for hint: TickerPassiveDecisionHint,
-        choices: [Int: TickerPassiveDecisionChoice],
-        notes: [Int: String] = [:]
-    ) -> String {
-        let count = hint.decisions.count
-        var lines = ["Respostas às \(count) \(count == 1 ? "decisão" : "decisões"):"]
-        for decision in hint.decisions {
-            let answer: String
-            switch choices[decision.number] {
-            case .accept?: answer = "Aceito a recomendação (\(decision.recommendation.label))"
-            case .opposite?: answer = "Quero o oposto da recomendação (\(decision.recommendation.label))"
-            case .adjust?:
-                let note = notes[decision.number]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                answer = note.isEmpty ? "Ajustar (explico abaixo)" : "Ajustar: \(note)"
-            case nil: answer = "Sem resposta ainda"
-            }
-            lines.append("\(decision.number). \(decision.title) — \(answer)")
+    /// The native sheet for the decisions MiniBox read: IDs D1…Dn in reading order, the agent's words as meaning.
+    /// Nothing is preselected, because MiniBox, not the agent, read the recommendation.
+    public static func convertedSheet(for hint: TickerPassiveDecisionHint) -> TickerParsedDecisionSheet {
+        let items = hint.decisions.enumerated().map { index, decision in
+            TickerParsedDecisionItem(
+                id: "D\(index + 1)", title: decision.title,
+                recommendation: decision.recommendation.sheetText, meaning: decision.detail,
+                acceptLabel: decision.recommendation.acceptLabel, oppositeLabel: decision.recommendation.oppositeLabel,
+                withoutRecommendation: decision.recommendation == .review ? true : nil
+            )
         }
-        return lines.joined(separator: "\n")
+        return TickerParsedDecisionSheet(preselectNormalRecommendations: false, items: items)
+    }
+
+    /// What the agent gets back to match each MiniBox ID with its own numbered decision.
+    public static func convertedDecisions(for hint: TickerPassiveDecisionHint) -> [TickerConvertedDecision] {
+        hint.decisions.enumerated().map { index, decision in
+            TickerConvertedDecision(id: "D\(index + 1)", number: decision.number, title: decision.title)
+        }
+    }
+
+    /// The same rules as a real decision sheet: every item answered, and a change always says what to change.
+    public static func answerProblem(sheet: TickerParsedDecisionSheet, answers: [String: TickerDecisionItemAnswer]) -> String? {
+        let missing = sheet.items.filter { answers[$0.id] == nil }
+        if let first = missing.first {
+            return missing.count == 1
+                ? "Falta responder o item \(first.id) antes de enviar."
+                : "Faltam \(missing.count) decisões pendentes (começando por \(first.id))."
+        }
+        if let invalid = sheet.items.first(where: { answers[$0.id]?.isValid == false }) {
+            return "Escreva como prefere alterar o item \(invalid.id) antes de enviar."
+        }
+        return nil
+    }
+
+    /// The send button's words: what is still missing, or how many answers leave.
+    public static func submitLabel(sheet: TickerParsedDecisionSheet, answers: [String: TickerDecisionItemAnswer]) -> (label: String, ready: Bool) {
+        let pending = sheet.items.filter { answers[$0.id]?.isValid != true }.count
+        if pending > 0 { return (pending == 1 ? "1 decisão pendente" : "\(pending) decisões pendentes", false) }
+        let count = sheet.items.count
+        return (count == 1 ? "Enviar 1 resposta" : "Enviar \(count) respostas", true)
+    }
+
+    /// The one quiet line above a converted sheet.
+    public static func convertedNotice(source: String) -> String {
+        "\(source) mandou estas decisões em texto. O MiniBox organizou para você responder aqui."
     }
 
     static func fold(_ text: String) -> String {
@@ -191,178 +216,3 @@ public enum TickerPassiveDecisionAdapter {
     }
 }
 
-// MARK: - View
-
-/// Calm banner for a passive multi-decision card: says why there are no native buttons,
-/// opens the sender's page, and prepares a numbered reply in the composer. It never sends or approves.
-struct TickerPassiveDecisionAdapterView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.miniboxScale) private var metrics
-    let hint: TickerPassiveDecisionHint
-    let source: String
-    let palette: TickerHUDPalette
-    /// Puts the prepared text in the card's one field. The caller decides where that field is.
-    let onPrepareReply: (String) -> Void
-
-    @State private var expanded = false
-    @State private var choices: [Int: TickerPassiveDecisionChoice] = [:]
-    @State private var notes: [Int: String] = [:]
-
-    private var warning: MiniBoxTheme.ActionToken { MiniBoxTheme.actionToken(for: .warning) }
-    private var secondary: MiniBoxTheme.ActionToken { MiniBoxTheme.actionToken(for: .secondary) }
-    private var positive: MiniBoxTheme.ActionToken { MiniBoxTheme.actionToken(for: .positive) }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: metrics.space(10)) {
-            header
-            actionsRow
-            if expanded { checklist.transition(.opacity.combined(with: .move(edge: .top))) }
-        }
-        .padding(metrics.space(12))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(warning.backgroundColor.opacity(0.55), in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
-                .strokeBorder(warning.borderColor, lineWidth: 0.75)
-                .allowsHitTesting(false)
-        )
-        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.settle, value: expanded)
-    }
-
-    private var header: some View {
-        HStack(alignment: .top, spacing: metrics.space(8)) {
-            Image(systemName: "list.number")
-                .font(metrics.iconFont(13, weight: .semibold))
-                .foregroundStyle(warning.foregroundColor)
-                .padding(.top, 1)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: metrics.space(3)) {
-                Text("Este agente enviou \(hint.decisions.count) decisões em texto sem botões nativos")
-                    .font(metrics.font(13, weight: .semibold))
-                    .foregroundStyle(palette.primaryText)
-                Text(explanation)
-                    .font(metrics.font(12))
-                    .foregroundStyle(palette.secondaryText)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var explanation: String {
-        let base = hint.saysCardApprovesNothing
-            ? "\(source) diz que este cartão não aprova nada."
-            : "\(source) não mandou botões de decisão."
-        return hint.externalDecisionURL == nil
-            ? base + " Responda por aqui; nada é enviado sem você."
-            : base + " Decida na página dele ou responda por aqui; nada é enviado sem você."
-    }
-
-    private var actionsRow: some View {
-        HStack(spacing: metrics.space(8)) {
-            if let url = hint.externalDecisionURL {
-                pillButton(title: "Abrir página externa", symbol: "arrow.up.right.square", token: secondary,
-                           help: "Abrir \(url.host() ?? url.absoluteString) no navegador") {
-                    NSWorkspace.shared.open(url)
-                }
-            }
-            pillButton(title: "Responder decisões por aqui", symbol: expanded ? "chevron.up" : "checklist", token: secondary,
-                       help: expanded ? "Fechar a lista de decisões" : "Responder cada decisão neste cartão") {
-                expanded.toggle()
-            }
-        }
-    }
-
-    private var checklist: some View {
-        VStack(alignment: .leading, spacing: metrics.space(8)) {
-            ForEach(hint.decisions) { decision in
-                decisionRow(decision)
-            }
-            HStack {
-                Spacer(minLength: 0)
-                pillButton(title: "Preparar resposta estruturada", symbol: "text.badge.checkmark", token: positive,
-                           help: "Escrever a resposta numerada no campo do cartão. Você revisa e envia.") {
-                    onPrepareReply(TickerPassiveDecisionAdapter.structuredReply(for: hint, choices: choices, notes: notes))
-                    ToastHUD.shared.show(title: "Resposta preparada", subtitle: "Revise no campo e envie quando quiser.",
-                                         symbolName: "text.badge.checkmark", accent: MiniBoxTheme.signalGreen)
-                }
-            }
-        }
-        .padding(.top, metrics.space(2))
-    }
-
-    private func decisionRow(_ decision: TickerPassiveDecisionAdapter.ExtractedDecision) -> some View {
-        VStack(alignment: .leading, spacing: metrics.space(5)) {
-            HStack(alignment: .firstTextBaseline, spacing: metrics.space(6)) {
-                Text("\(decision.number).")
-                    .font(metrics.font(12, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(palette.tertiaryText)
-                VStack(alignment: .leading, spacing: metrics.space(2)) {
-                    Text(decision.title)
-                        .font(metrics.font(12.5, weight: .semibold))
-                        .foregroundStyle(palette.primaryText)
-                    Text("Recomendação: \(decision.recommendation.label)")
-                        .font(metrics.font(11))
-                        .foregroundStyle(palette.secondaryText)
-                }
-                .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack(spacing: metrics.space(6)) {
-                ForEach(TickerPassiveDecisionChoice.allCases, id: \.self) { choice in
-                    choiceButton(choice, for: decision)
-                }
-            }
-            .padding(.leading, metrics.space(18))
-            if choices[decision.number] == .adjust {
-                TextField("O que ajustar na decisão \(decision.number)?", text: Binding(
-                    get: { notes[decision.number] ?? "" },
-                    set: { notes[decision.number] = $0 }
-                ))
-                .textFieldStyle(.miniBoxField)
-                .font(metrics.font(12))
-                .padding(.leading, metrics.space(18))
-                .accessibilityLabel("Ajuste da decisão \(decision.number)")
-            }
-        }
-    }
-
-    private func choiceButton(_ choice: TickerPassiveDecisionChoice,
-                              for decision: TickerPassiveDecisionAdapter.ExtractedDecision) -> some View {
-        let selected = choices[decision.number] == choice
-        let token = selected ? (choice == .opposite ? MiniBoxTheme.actionToken(for: .destructive) : positive) : secondary
-        return Button {
-            choices[decision.number] = selected ? nil : choice
-        } label: {
-            Text(choice.label)
-                .font(metrics.font(11.5, weight: .semibold))
-                .foregroundStyle(token.foregroundColor)
-                .padding(.horizontal, metrics.space(10))
-                .frame(minHeight: metrics.space(28))
-                .background(token.backgroundColor, in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
-                    .strokeBorder(token.borderColor, lineWidth: 0.75).allowsHitTesting(false))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("\(choice.label) na decisão \(decision.number)")
-        .accessibilityLabel("\(choice.label) na decisão \(decision.number): \(decision.title)")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private func pillButton(title: String, symbol: String, token: MiniBoxTheme.ActionToken,
-                            help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: symbol)
-                .font(metrics.font(12, weight: .semibold))
-                .foregroundStyle(token.foregroundColor)
-                .padding(.horizontal, metrics.space(11))
-                .frame(minHeight: metrics.space(30))
-                .background(token.backgroundColor, in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
-                    .strokeBorder(token.borderColor, lineWidth: 0.75).allowsHitTesting(false))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(help)
-        .accessibilityLabel(title)
-    }
-}

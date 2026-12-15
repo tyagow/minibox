@@ -231,21 +231,13 @@ struct PassiveDecisionAdapterTests {
         #expect(TickerPassiveDecisionAdapter.extractDecisions(from: body).map(\.title) == ["Aprovar?", "Publicar?"])
     }
 
-    @Test func structuredReplyIsNumberedAndNeverAssumesAnAnswer() throws {
+    @Test func brainReviewBecomesANativeSheetWithoutPreselection() throws {
         let hint = try #require(TickerPassiveDecisionAdapter.analyze(Self.brainReviewCard()))
-        let reply = TickerPassiveDecisionAdapter.structuredReply(
-            for: hint, choices: [1: .accept, 3: .opposite, 5: .adjust], notes: [5: "  Só depois de falar com os 2 clientes  "]
-        )
-        let lines = reply.split(separator: "\n").map(String.init)
-        #expect(lines == [
-            "Respostas às 5 decisões:",
-            "1. Aprovar o plano? — Aceito a recomendação (sim)",
-            "2. Infraestrutura comum do devops com um leitor em vez de dois? — Sem resposta ainda",
-            "3. Subir o limite mensal de US$ 300 para US$ 450? — Quero o oposto da recomendação (não)",
-            "4. Construir direto dos protótipos, sem novo desenho? — Sem resposta ainda",
-            "5. Desligar o leitor antigo na mesma semana? — Ajustar: Só depois de falar com os 2 clientes",
-        ])
-        #expect(TickerPassiveDecisionAdapter.structuredReply(for: hint, choices: [:]).components(separatedBy: "Sem resposta ainda").count == 6)
+        let sheet = TickerPassiveDecisionAdapter.convertedSheet(for: hint)
+        #expect(sheet.items.map(\.id) == ["D1", "D2", "D3", "D4", "D5"])
+        #expect(sheet.items[2].recommendation == "não seguir com isso")
+        #expect(sheet.items[4].recommendation == "o texto não diz sim ou não; leia e decida")
+        #expect(!sheet.preselectNormalRecommendations)
     }
 
     @Test func passiveBrainReviewCountsAsADecisionInTheTypeFilter() {

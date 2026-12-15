@@ -75,6 +75,7 @@ public struct PrismVisualCanvasView: View {
     private let inStudio: Bool
     private let viewerZoom: MiniBoxViewerStepZoom?
     @Environment(\.miniboxScale) private var metrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var webViewRef = WeakWebViewBox()
     /// The scale the page applied last, exactly as it reports it. Inline its percent shows rounded; in the viewer it
     /// is the viewer's level (`MiniBoxViewerStepZoom.contentApplied`), so the two never drift (W16N).
@@ -145,7 +146,8 @@ public struct PrismVisualCanvasView: View {
                     box: webViewRef,
                     scale: $pageScale,
                     onMermaidError: onMermaidError,
-                    onLoad: applyViewerZoom
+                    onLoad: applyViewerZoom,
+                    onViewerPinch: pagePinch
                 )
                 .id(artifact.kind)
                 .frame(minHeight: 0, maxHeight: .infinity)
@@ -154,6 +156,7 @@ public struct PrismVisualCanvasView: View {
         .onChange(of: artifact) {
             pageScale = 1
             showSource = false
+            webViewRef.zoomQueue.stop()
             if artifact.kind == .html { webViewRef.webView?.pageZoom = 1 }
         }
         // In the viewer one number is the zoom: its − % +, ⌘+ ⌘− ⌘0 set the level and the page applies it exactly;
@@ -322,9 +325,13 @@ public struct PrismVisualCanvasView: View {
     private func applyViewerZoom() {
         guard let viewerZoom, let level = viewerZoom.pendingLevel, let webView = webViewRef.webView else { return }
         if artifact.kind == .html {
-            webView.pageZoom = level
+            // WebKit's own page zoom, so text and lines are drawn again at the new size and stay sharp. The point under
+            // the pointer (a pinch) or the middle (⌘+ ⌘− ⌘0, the bar) stays where it is, as in a picture (W16T).
+            let anchor = viewerZoom.pendingAnchor
             pageScale = level
             viewerZoom.contentApplied(level)
+            webViewRef.zoomQueue.zoom(webView, to: level, animated: anchor == nil && !reduceMotion,
+                                      around: anchor ?? CGPoint(x: webView.bounds.midX, y: webView.bounds.midY))
             return
         }
         // The page answers with the scale it applied (`prismScale`), which lands in `pageScale`.
@@ -333,6 +340,175 @@ public struct PrismVisualCanvasView: View {
 
     /// The call that sets the page's scale to `level`, exactly.
     static func zoomScript(to level: CGFloat) -> String { "window.prismZoomTo(\(Double(level)))" }
+
+    /// The pinch route of an HTML page in the viewer; nil inline and for a drawing, which keep their own pinch.
+    private var pagePinch: (@MainActor (CGFloat, CGPoint) -> Void)? {
+        guard viewerZoom != nil, artifact.kind == .html else { return nil }
+        return { magnification, point in pinchPage(by: magnification, at: point) }
+    }
+
+    /// A pinch or a ⌘-scroll over an HTML page in the viewer: the viewer's zoom, kept still at `point` (W16T).
+    private func pinchPage(by magnification: CGFloat, at point: CGPoint) {
+        viewerZoom?.pinch(by: magnification, at: point)
+        applyViewerZoom()
+    }
+
+    /// The page zooms of a change from `start` to `end`: one step when Reduce Motion is on or for a pinch, else a short
+    /// ease-out (about 0.15 s), even in ratio so every frame grows by the same factor. Ends exactly on `end`.
+    nonisolated static func zoomFrames(from start: CGFloat, to end: CGFloat, animated: Bool) -> [CGFloat] {
+        let frames = 9
+        guard animated, start > 0, end > 0, abs(end - start) > 0.001 else { return [end] }
+        let ratio = Double(end / start)
+        var result: [CGFloat] = []
+        for index in 1..<frames {
+            let t = Double(index) / Double(frames)
+            let eased = 1 - pow(1 - t, 3)
+            result.append(start * CGFloat(pow(ratio, eased)))
+        }
+        result.append(end)
+        return result
+    }
+
+    /// Notes what is under the page point (`x`, `y`, CSS pixels of the window) before the zoom changes: a letter of
+    /// text, else a box and the fraction of it under the point, else the fraction of the whole page. `keep` keeps the
+    /// content noted at the start of a pinch, unless the reader scrolled, typed or clicked since, or something else moved
+    /// it more than `keepSlack` CSS pixels from the point (W16U: no time limit, so a pinch whose steps come late on a
+    /// busy Mac never notes again what a late WebKit scroll had moved there). A newer zoom ends the hold of the last one.
+    nonisolated static func anchorMarkScript(x: CGFloat, y: CGFloat, keep: Bool = false) -> String {
+        "(\(anchorMarkSource))(\(Double(x)), \(Double(y)), \(keep))"
+    }
+
+    /// Holds the page at its fit width at `zoom`, then scrolls so that what `anchorMarkScript` noted is under the page
+    /// point (`x`, `y`) again. Above 100% the page grows like a picture and pans both ways instead of wrapping again;
+    /// below it the page still fills the width. It starts the hold: later scrolls not made by the reader are undone.
+    nonisolated static func anchorRestoreScript(x: CGFloat, y: CGFloat, zoom: CGFloat) -> String {
+        "(\(anchorRestoreSource))(\(Double(x)), \(Double(y)), \(Double(zoom)))"
+    }
+
+    /// How long the hold of a zoom lasts: 6 still ticks after the last scroll it had to undo (1.5 s on an idle Mac), or
+    /// 40 (10 s) when it never had one (W16U). A tick counts only when the page did not move since the last one, so the
+    /// quiet time is measured by what the page did, not by the wall clock. Each tick also undoes a move whose scroll
+    /// event has not come yet: on a busy Mac or in a hidden window WebKit delivers scroll events a second or more late.
+    /// The zoom's own resize events never restart the quiet time. Less than `holdSlack` CSS pixels off is scroll
+    /// rounding: left alone.
+    nonisolated static let holdTickMilliseconds = 250
+    nonisolated static let holdQuietTicks = 6
+    nonisolated static let holdArmedTicks = 40
+    nonisolated static let holdSlack = 0.75
+    nonisolated static let keepSlack = 64
+
+    nonisolated static let anchorMarkSource = """
+    (x, y, keep) => {
+      if (!window.__prismReader) {
+        // The reader moves the page: the viewer stops putting the old content back.
+        window.__prismReader = true;
+        for (const name of ['wheel', 'keydown', 'mousedown', 'pointerdown', 'touchstart']) {
+          window.addEventListener(name, () => { window.__prismAnchor = null; window.__prismHold = null; },
+            { capture: true, passive: true });
+        }
+        // The hold (W16U): WebKit moves the scroll again a moment after a zoom, later on a busy Mac. Every scroll or
+        // resize the reader did not make puts the noted content back under the anchor, until the reader acts, a newer
+        // zoom starts, or the page has been still long enough.
+        for (const name of ['scroll', 'resize']) {
+          window.addEventListener(name, () => {
+            const h = window.__prismHold;
+            if (h) window.__prismFollow(h, name === 'scroll');
+          }, { capture: true, passive: true });
+        }
+      }
+      // Puts the noted content back under the hold's point; a scroll it had to undo restarts the quiet time (`quiet`).
+      // True when it moved the page.
+      window.__prismFollow = (h, quiet) => {
+        const a = window.__prismAnchor;
+        if (!a || !window.__prismPut) return false;
+        const sx = window.scrollX, sy = window.scrollY;
+        window.__prismPut(a, h.x, h.y, \(holdSlack));
+        const moved = window.scrollX !== sx || window.scrollY !== sy;
+        if (moved && quiet) { h.seen = true; h.ticks = 0; }
+        h.sx = window.scrollX; h.sy = window.scrollY;
+        return moved;
+      };
+      // Where the noted content `a` is from (x, y), in CSS pixels; and the scroll that puts it back under (x, y) when it
+      // is more than `min` CSS pixels away (how far it was).
+      window.__prismOff = (a, x, y) => {
+        const root = document.scrollingElement || document.documentElement;
+        let px, py;
+        if (a.range && a.range.startContainer.isConnected) {
+          const box = a.range.getBoundingClientRect();
+          px = box.left + a.dx; py = box.top + a.dy;
+        } else if (a.el && a.el.isConnected) {
+          const r = a.el.getBoundingClientRect();
+          px = r.left + a.fx * r.width; py = r.top + a.fy * r.height;
+        } else {
+          px = (a.sx + a.x) / Math.max(1, a.w) * root.scrollWidth - window.scrollX;
+          py = (a.sy + a.y) / Math.max(1, a.h) * root.scrollHeight - window.scrollY;
+        }
+        return [px - x, py - y];
+      };
+      window.__prismPut = (a, x, y, min) => {
+        const d = window.__prismOff(a, x, y);
+        const off = Math.hypot(d[0], d[1]);
+        if (off <= min) return 0;
+        window.scrollBy(d[0], d[1]);
+        return off;
+      };
+      window.__prismHold = null;
+      if (keep && window.__prismAnchor) {
+        const d = window.__prismOff(window.__prismAnchor, x, y);
+        if (Math.hypot(d[0], d[1]) <= \(keepSlack)) return 'kept';
+      }
+      const root = document.scrollingElement || document.documentElement;
+      const a = { x, y, sx: window.scrollX, sy: window.scrollY, w: root.scrollWidth, h: root.scrollHeight };
+      const range = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
+      if (range && range.startContainer.nodeType === 3 && range.startOffset < range.startContainer.length) {
+        range.setEnd(range.startContainer, range.startOffset + 1);
+        const box = range.getBoundingClientRect();
+        if (box.height > 0 && y >= box.top - 2 && y <= box.bottom + 2 && Math.abs(x - box.left) <= box.width + 2) {
+          a.range = range; a.dx = x - box.left; a.dy = y - box.top;
+        }
+      }
+      if (!a.range) {
+        const el = document.elementFromPoint(x, y);
+        if (el && el !== document.body && el !== document.documentElement) {
+          const r = el.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0) { a.el = el; a.fx = (x - r.left) / r.width; a.fy = (y - r.top) / r.height; }
+        }
+      }
+      window.__prismAnchor = a;
+      return a.range ? 'text' : a.el ? 'box' : 'page';
+    }
+    """
+
+    nonisolated static let anchorRestoreSource = """
+    (x, y, zoom) => {
+      // 100vw is the window at this zoom: times the zoom, it is the width the page has at fit. WebKit's own scroll
+      // anchoring would move the page again after this scroll: the viewer's anchor is the only one.
+      const html = document.documentElement.style;
+      html.setProperty('min-width', 'calc(100vw * ' + zoom + ')', 'important');
+      html.setProperty('overflow-anchor', 'none', 'important');
+      const a = window.__prismAnchor;
+      if (!a || !window.__prismPut) return 0;
+      window.__prismPut(a, x, y, -1);
+      // The hold of this zoom and its clock, ended by a newer hold, the reader or the quiet time: a tick that finds the
+      // page moved since the last look undoes the move (its scroll event may come much later); a still tick counts.
+      const hold = { x, y, ticks: 0, seen: false, sx: window.scrollX, sy: window.scrollY };
+      window.__prismHold = hold;
+      const tick = () => {
+        if (window.__prismHold !== hold) return;
+        if (!window.__prismAnchor) { window.__prismHold = null; return; }
+        const moved = window.scrollX !== hold.sx || window.scrollY !== hold.sy;
+        if (!(moved && window.__prismFollow(hold, true))) hold.ticks += 1;
+        hold.sx = window.scrollX; hold.sy = window.scrollY;
+        if (hold.ticks > (hold.seen ? \(holdQuietTicks) : \(holdArmedTicks))) { window.__prismHold = null; return; }
+        setTimeout(tick, \(holdTickMilliseconds));
+      };
+      setTimeout(tick, \(holdTickMilliseconds));
+      return 1;
+    }
+    """
+
+    /// Ends the hold before WebKit applies the next page zoom: the hold's point belongs to the zoom before it.
+    nonisolated static let releaseHoldScript = "window.__prismHold = null; 0"
 
     private func adjust(_ factor: Double) {
         guard let webView = webViewRef.webView else { return }
@@ -559,12 +735,131 @@ public struct PrismVisualCanvasView: View {
 @MainActor
 private final class WeakWebViewBox {
     weak var webView: WKWebView?
+    let zoomQueue = PrismPageZoomQueue()
+}
+
+/// The page zooms of one HTML page in the viewer, one after the other (W16T). WebKit applies `pageZoom` after scripts
+/// sent before it and moves the scroll on its own a moment after a zoom, so each zoom sets the zoom, waits until the
+/// page shows it, then scrolls the noted content back under the anchor. The steps of one pinch keep the content noted
+/// at its start. WebKit's late scroll is undone by the page itself, on the scroll event, however late it comes (W16U:
+/// the hold in `anchorMarkSource`). A newer zoom stops an older one between two frames, never mid-step.
+@MainActor
+final class PrismPageZoomQueue {
+    private var last: Task<Void, Never>?
+    private var generation = 0
+    /// The anchor of the last step: a step at the same point keeps its noted content, however long after (W16U). The
+    /// page lets it go when the reader acted or the content was moved away (`anchorMarkScript`). A time limit here broke
+    /// on a busy Mac: steps ran seconds apart, and each noted again what WebKit's late scroll had just moved there.
+    private var lastAnchor: CGPoint?
+
+    /// True when a step at `point` continues the zoom of the step at `last` (the same point).
+    nonisolated static func continues(_ point: CGPoint, after last: CGPoint?) -> Bool {
+        guard let last else { return false }
+        let moved: CGFloat = hypot(point.x - last.x, point.y - last.y)
+        return moved < 1
+    }
+
+    func zoom(_ webView: WKWebView, to level: CGFloat, animated: Bool, around anchor: CGPoint) {
+        generation += 1
+        let mine = generation
+        let previous = last
+        let keep = Self.continues(anchor, after: lastAnchor)
+        lastAnchor = anchor
+        last = Task { @MainActor [weak self, weak webView] in
+            await previous?.value
+            guard let self, let webView else { return }
+            let start = webView.pageZoom
+            _ = await Self.run(PrismVisualCanvasView.anchorMarkScript(x: anchor.x / start, y: anchor.y / start, keep: keep), on: webView)
+            let frames = PrismVisualCanvasView.zoomFrames(from: start, to: level, animated: animated)
+            for (index, zoom) in frames.enumerated() {
+                if index > 0 {
+                    guard generation == mine, !Task.isCancelled else { break }
+                    try? await Task.sleep(for: .milliseconds(16))
+                }
+                webView.evaluateJavaScript(PrismVisualCanvasView.releaseHoldScript, in: nil, in: .defaultClient, completionHandler: nil)
+                webView.pageZoom = zoom
+                await Self.waitUntilShown(zoom, on: webView)
+                _ = await Self.run(Self.restore(anchor, zoom: zoom), on: webView)
+            }
+        }
+    }
+
+    private static func restore(_ anchor: CGPoint, zoom: CGFloat) -> String {
+        PrismVisualCanvasView.anchorRestoreScript(x: anchor.x / zoom, y: anchor.y / zoom, zoom: zoom)
+    }
+
+    /// The artifact changed: what is left of the zooms is dropped.
+    func stop() {
+        generation += 1
+        last?.cancel()
+        last = nil
+        lastAnchor = nil
+    }
+
+    /// Waits (up to about 0.3 s) until the page's window is as wide in CSS pixels as `zoom` makes it.
+    private static func waitUntilShown(_ zoom: CGFloat, on webView: WKWebView) async {
+        let expected = Double(webView.bounds.width / zoom)
+        guard expected.isFinite, expected > 1 else { return }
+        for _ in 0..<40 {
+            if let text = await run("innerWidth", on: webView), let width = Double(text), abs(width - expected) <= 1.5 { return }
+            try? await Task.sleep(for: .milliseconds(8))
+        }
+    }
+
+    /// Runs `script` in the viewer's own script world (the page's scripts never see it); its result as text.
+    private static func run(_ script: String, on webView: WKWebView) async -> String? {
+        await withCheckedContinuation { done in
+            webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { result in
+                done.resume(returning: (try? result.get()).map { "\($0)" })
+            }
+        }
+    }
 }
 
 // An inline canvas must not trap normal scrolling through the chat. Keep
 // pinch, toolbar and command-wheel zoom, and ordinary wheel zoom in Studio.
-private final class PrismCanvasWebView: WKWebView {
+final class PrismCanvasWebView: WKWebView {
+    /// In the large viewer an HTML page gives its pinch and ⌘-scroll to the viewer's zoom (W16T): the step and the point
+    /// under the pointer, in this view's top-left points. Nil elsewhere: the page keeps them.
+    var onViewerPinch: (@MainActor (CGFloat, CGPoint) -> Void)?
+
+    /// A click or a drag (the scroll bar too, which the page may never see) ends the hold of the last zoom (W16U).
+    override func mouseDown(with event: NSEvent) {
+        if onViewerPinch != nil {
+            evaluateJavaScript(Self.letGoScript, in: nil, in: .defaultClient, completionHandler: nil)
+        }
+        super.mouseDown(with: event)
+    }
+
+    nonisolated static let letGoScript = "window.__prismAnchor = null; window.__prismHold = null; 0"
+
+    override func magnify(with event: NSEvent) {
+        guard let onViewerPinch else { return super.magnify(with: event) }
+        onViewerPinch(event.magnification, point(of: event))
+    }
+
+    /// A pinch step from the viewer's own route, as `magnify(with:)` gets it. False when the page keeps its pinch.
+    @discardableResult
+    func viewerPinch(by magnification: CGFloat, at point: CGPoint) -> Bool {
+        guard let onViewerPinch else { return false }
+        onViewerPinch(magnification, point)
+        return true
+    }
+
+    private func point(of event: NSEvent) -> CGPoint {
+        Self.topLeft(convert(event.locationInWindow, from: nil), height: bounds.height, flipped: isFlipped)
+    }
+
+    nonisolated static func topLeft(_ point: CGPoint, height: CGFloat, flipped: Bool) -> CGPoint {
+        flipped ? point : CGPoint(x: point.x, y: height - point.y)
+    }
+
     override func scrollWheel(with event: NSEvent) {
+        if event.modifierFlags.contains(.command), let onViewerPinch {
+            onViewerPinch(MiniBoxVisualZoomMath.scrollMagnification(deltaY: event.scrollingDeltaY,
+                                                                    precise: event.hasPreciseScrollingDeltas), point(of: event))
+            return
+        }
         if let enclosingScrollView, !event.modifierFlags.contains(.command) {
             enclosingScrollView.scrollWheel(with: event)
         } else {
@@ -581,6 +876,8 @@ private struct PrismWebCanvasRepresentable: NSViewRepresentable {
     let onMermaidError: (@MainActor (String) -> Void)?
     /// The page finished loading: a level set before it could apply is applied now.
     let onLoad: @MainActor () -> Void
+    /// An HTML page in the viewer: its pinch and ⌘-scroll go here (W16T).
+    var onViewerPinch: (@MainActor (CGFloat, CGPoint) -> Void)?
 
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
@@ -598,6 +895,7 @@ private struct PrismWebCanvasRepresentable: NSViewRepresentable {
             context.coordinator.scale = $scale
         }
         let webView = PrismCanvasWebView(frame: .zero, configuration: config)
+        webView.onViewerPinch = onViewerPinch
         webView.navigationDelegate = context.coordinator
         webView.setValue(false, forKey: "drawsBackground")
         box.webView = webView
@@ -611,6 +909,7 @@ private struct PrismWebCanvasRepresentable: NSViewRepresentable {
 
     func updateNSView(_ nsView: WKWebView, context: Context) {
         box.webView = nsView
+        (nsView as? PrismCanvasWebView)?.onViewerPinch = onViewerPinch
         context.coordinator.onMermaidError = onMermaidError
         context.coordinator.onLoad = onLoad
         if context.coordinator.lastHTML != html {
@@ -623,6 +922,7 @@ private struct PrismWebCanvasRepresentable: NSViewRepresentable {
     static func dismantleNSView(_ nsView: WKWebView, coordinator: Coordinator) {
         coordinator.onMermaidError = nil
         coordinator.onLoad = nil
+        (nsView as? PrismCanvasWebView)?.onViewerPinch = nil
         nsView.navigationDelegate = nil
         nsView.configuration.userContentController.removeScriptMessageHandler(forName: "prismScale", contentWorld: .defaultClient)
         nsView.configuration.userContentController.removeScriptMessageHandler(forName: "miniboxMermaidError")

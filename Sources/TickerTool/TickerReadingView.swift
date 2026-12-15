@@ -164,7 +164,8 @@ struct TickerReadingView: View {
                     acceptLabel: item.acceptLabel,
                     oppositeLabel: item.oppositeLabel,
                     stakes: item.stakes == .high ? .high : .normal,
-                    evidence: item.evidence
+                    evidence: item.evidence,
+                    marksRecommendedTile: item.withoutRecommendation != true
                 )
             }
         )
@@ -200,13 +201,23 @@ struct TickerReadingView: View {
         )
     }
 
-    /// A card that lists decisions in prose but has no native decision buttons.
+    /// A card that lists decisions in prose but has no native decision buttons: MiniBox shows them as a native sheet.
     @ViewBuilder
     private var passiveDecisionSection: some View {
         if !suppressDecisionSheet, let hint = TickerPassiveDecisionAdapter.analyze(item) {
-            TickerPassiveDecisionAdapterView(hint: hint, source: item.source, palette: palette) { reply in
-                store.decisions.draft(for: item).inputText = reply
-            }
+            TickerConvertedDecisionsView(item: item, sheet: TickerPassiveDecisionAdapter.convertedSheet(for: hint),
+                                         controller: controller, palette: palette, draft: store.decisions.draft(for: item))
+        }
+    }
+
+    /// After the answer, the quiet line still says the sheet came from the agent's text.
+    @ViewBuilder
+    private var convertedAnsweredNotice: some View {
+        if item.interaction?.response?.convertedDecisions.isEmpty == false {
+            Text(TickerPassiveDecisionAdapter.convertedNotice(source: item.source))
+                .font(metrics.font(11.5))
+                .foregroundStyle(palette.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -215,6 +226,7 @@ struct TickerReadingView: View {
         if !suppressDecisionSheet, let parsed = item.interaction?.decisionSheet {
             let draft = store.decisions.draft(for: item)
             let sheet = Self.decisionSheet(from: parsed)
+            convertedAnsweredNotice
             MiniBoxDecisionSheetView(
                 sheet: sheet,
                 answers: Self.decisionAnswersBinding(for: draft),
@@ -546,7 +558,9 @@ struct TickerReadingView: View {
                 delta = changes?.hasMaterialChange == true ? changes : nil
                 if controller.state.isUserEditing, controller.state.selectedItemID == item.id { stories.markSeen(story) }
             }
-            if !reader.hasChosenMode(item) { applyPerspective(perspective) }
+            // A lens remembered for this sender used to open the whole original on every card (W16X). Only a lens
+            // said aloud for this card applies on open; the original stays one click away.
+            if let live = controller.handsFree.activePerspectives[item.id] { applyPerspective(live) }
         }
         .task(id: showFullReport ? TickerReader.key(item) : nil) {
             guard showFullReport else { return }
@@ -577,17 +591,33 @@ struct TickerReadingView: View {
         sceneHistory = VisualSceneReframeHistory(current: VisualSceneCompiler.compileTier0(title: headlineText, body: richBody))
     }
 
+    /// W16X: a card with a body or a question opens on step 1, the brief. The chapters (step 2) and the original
+    /// (step 3) show only when asked for. A bare note is its own headline and has no steps.
+    private var showsSteps: Bool { !richBody.isEmpty || item.interaction != nil }
+    private var step: TickerReadingStep { showsSteps ? reader.step(item) : .context }
+
+    private func choose(_ next: TickerReadingStep) {
+        withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.settle) { reader.setStep(next, for: item) }
+    }
+
     private var highlights: some View {
         VStack(alignment: .leading, spacing: metrics.space(isGlass ? 6 : 12)) {
             summary
                 .contentShape(Rectangle())
                 .onHover { hoveringSummary = $0 }
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hoveringSummary)
-            // The animated cards (Placar, Decisão, Passos and the other lenses) are the default view of a report.
-            if mode == .summary { livingVisualCanvasSection }
-            if TickerReadingMode.summary.available(for: item) {
-                TickerReadingLayers(item: item, controller: controller, proxy: scrollProxy, desktop: desktop)
-                    .id(TickerReader.key(item))
+            if showsSteps {
+                TickerReadingBriefView(brief: TickerReadingBrief.make(for: item, reading: reading, digest: reader.digest(for: item)))
+                    .padding(.top, metrics.space(4))
+                TickerReadingStepButtons(step: step, hasOriginal: !richBody.isEmpty, choose: choose)
+            }
+            if step >= .context {
+                // The animated cards (Placar, Decisão, Passos and the other lenses) open with "Mais contexto".
+                if mode == .summary { livingVisualCanvasSection }
+                if TickerReadingMode.summary.available(for: item) {
+                    TickerReadingLayers(item: item, controller: controller, proxy: scrollProxy, desktop: desktop)
+                        .id(TickerReader.key(item))
+                }
             }
             VStack(alignment: .leading, spacing: metrics.space(10)) {
                 missingRemote2WayNotice
@@ -776,8 +806,8 @@ struct TickerReadingView: View {
                         Circle().fill(placement == .needsYou ? RadarGlass.edge : placement.color)
                             .frame(width: 10, height: 10).radarTransition(item.id, in: readingSpace)
                     }
-                    (Text(item.source + " · ") + Text(item.updatedAt, style: .time)).fixedSize(horizontal: false, vertical: true)
-                        .foregroundStyle(palette.tertiaryText).miniBoxTooltip(item.channel, side: .bottom)
+                    // W16X: "quem · de onde · quando", the same line as on the Foco cards.
+                    TickerCardOriginView(item: item, size: 13, color: palette.secondaryText)
                     if canAnswer {
                         Text("Precisa de você").foregroundStyle(RadarGlass.amber).fixedSize()
                     }
@@ -833,7 +863,8 @@ struct TickerReadingView: View {
                 Spacer(minLength: 0)
                 if !isGlass || desktop { TickerCardSourceTools(controller: controller, item: item) }
             }
-            if mode == .summary, !richBody.isEmpty, let digest = reader.digest(for: item) {
+            // With steps the brief says what happened; the lead sentence would only repeat it.
+            if !showsSteps, mode == .summary, !richBody.isEmpty, let digest = reader.digest(for: item) {
                 let index = reader.index(item)
                 let lead = index.extract.sentence
                 let text = digest.sentence == headline || digest.sentence.isEmpty ? lead : digest.sentence

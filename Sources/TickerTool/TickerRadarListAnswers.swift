@@ -57,7 +57,8 @@ extension TickerHUDController {
               interaction.decisionSheet == nil, (1...3).contains(interaction.actions.count),
               !TickerProtocolContract.requiresEvidence(for: item),
               let reading = reader.reading(for: item), reading.missing.isEmpty, !reading.isPartial,
-              !draft.hasUnconfirmedObserverDraft, draft.inputText.isEmpty else { return [.respond] }
+              !draft.hasUnconfirmedObserverDraft, draft.inputText.isEmpty,
+              TickerPassiveDecisionAdapter.analyze(item) == nil else { return [.respond] }
         let primary = interaction.actions.first { $0.style == .primary }?.id ?? interaction.actions[0].id
         return interaction.actions.map { action in
             TickerListAnswer(id: action.id, label: action.label,

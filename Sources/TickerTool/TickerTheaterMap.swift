@@ -325,9 +325,11 @@ struct TickerTheaterMapDots: View {
     let entries: [TickerTheaterMapEntry]
     let currentID: UUID?
     let onSelect: (UUID) -> Void
+    /// How many dots show around the current one; a narrow bar shows fewer (W16W).
+    var limit = TickerTheaterMap.maxDots
 
     var body: some View {
-        let shown = TickerTheaterMap.dotWindow(entries, current: currentID)
+        let shown = TickerTheaterMap.dotWindow(entries, current: currentID, limit: limit)
         let position = (entries.firstIndex { $0.id == currentID }).map { $0 + 1 }
         HStack(spacing: 0) {
             ForEach(Array(shown)) { entry in

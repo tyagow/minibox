@@ -379,7 +379,8 @@ struct ChatView: View {
     /// The list over the conversation in a window too narrow for both: a floating rounded panel, inset from the
     /// edges like the inline column. Nothing dims (docs/DESIGN_SYSTEM.md §6.3); a click outside closes it.
     @ViewBuilder private var drawer: some View {
-        if window.isDrawerOpen, !showsInlineList {
+        // The Estúdio fills the page: the list never floats over its picture (W16Y).
+        if window.isDrawerOpen, !showsInlineList, !isStudioFullBleed {
             let margin = metrics.space(ChatStyle.Sidebar.margin)
             ZStack(alignment: .leading) {
                 Color.clear.contentShape(Rectangle()).onTapGesture { window.isDrawerOpen = false }
@@ -409,7 +410,7 @@ struct ChatView: View {
             drawer: AnyView(conversation.background(ChatStyle.canvas.opacity(0.6))),
             onClose: { session.closeImageStudio(); scheduleCommandFocus() },
             onAskChat: { instruction, title in
-                studio.isChatDrawerOpen = true
+                studio.revealChat()
                 session.askChatAboutStudioImage(instruction: instruction, displayPrompt: title)
             }
         )

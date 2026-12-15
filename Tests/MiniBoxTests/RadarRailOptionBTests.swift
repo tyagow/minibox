@@ -46,9 +46,10 @@ struct RadarRailOptionBTests {
 
     // MARK: Lenses
 
-    @Test("The lenses are Lista, Colunas, Foco, Novidades and Caminhos: no Filtro")
+    @Test("The lenses are Lista, Colunas, Foco, Novidades, Caminhos and Teatro: no Filtro")
     func lensListHasNoFiltro() {
-        #expect(TickerHUDPresentation.radarModes == [.list, .columns, .focus, .recap, .paths])
+        let modes: [TickerHUDPresentation] = [.list, .columns, .focus, .recap, .paths, .theater]
+        #expect(TickerHUDPresentation.radarModes == modes)
         #expect(!TickerHUDPresentation.allCases.map(\.rawValue).contains("filter"))
         #expect(TickerHUDPresentation(agentName: "filtro") == .list)
         #expect(TickerHUDPresentation(agentName: "filter") == .list)
@@ -88,14 +89,22 @@ struct RadarRailOptionBTests {
         defer { radar.cleanup() }
         let lenses = TickerRadarChrome.lenses
         #expect(lenses.map(\.mode) == TickerHUDPresentation.radarModes)
-        #expect(lenses.map(\.shortcut) == ["1", "2", "3", "4", "5"])
+        #expect(lenses.map(\.shortcut) == ["1", "2", "3", "4", "5", "6"])
         for lens in lenses {
             #expect(lens.name.hasPrefix(lens.mode.title + " · ") && lens.name.count > lens.mode.title.count + 3)
+            // Teatro is never a saved view: its key stages a card (TheaterInWindowTests covers both hosts).
+            guard lens.mode != .theater else { continue }
             for host in [radar.floating, radar.main] {
                 #expect(host.presentView(key: lens.shortcut) && host.layout.view == lens.mode)
             }
         }
-        #expect(!radar.floating.presentView(key: "6"))
+        // W16W: 6 stages a card in the main window's Teatro lens; the saved lens stays.
+        radar.main.surfaceHost = TickerHostWindowBox()
+        radar.store.post(text: "Decisão inventada?", source: "Agente de teste",
+                         interaction: .init(actions: [.init(id: "sim", label: "Sim")]))
+        #expect(radar.main.presentView(key: "6") && radar.main.shownLens == .theater)
+        #expect(radar.main.layout.view == lenses[4].mode)
+        #expect(!radar.floating.presentView(key: "7"))
 
         // The drawn segment carries each name to VoiceOver and the tooltip.
         radar.main.present(.list)

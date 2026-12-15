@@ -100,6 +100,11 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     }
 
     private var lastArchiveIDs: Set<UUID> = []
+    /// What the Foco says after Arquivar (W16X): "Próximo · 2 de 5 · de Agente Exemplo" for a moment, or "Tudo lido".
+    private(set) var archiveHandoff: TickerArchiveHandoff?
+    /// The Foco card that left with the last Arquivar, so Desfazer puts it back in front.
+    @ObservationIgnored private var archivedFront: UUID?
+    @ObservationIgnored private var archiveHandoffTask: Task<Void, Never>?
     private var archivedSelection: UUID?
     private(set) var archiveNoticeCount = 0
     @ObservationIgnored private var archiveNoticeTask: Task<Void, Never>?
@@ -115,6 +120,10 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     /// The controller Teatro speaks through. The main window's Radar points at the detached Radar's controller, so a
     /// Teatro opened from either window keeps one reply target, one sent mark and one dictation state. Nil: this one.
     @ObservationIgnored weak var theaterOwner: TickerHUDController?
+    /// The Teatro lens of the main window (W16W): the card on stage and the lens Esc goes back to. Nil: another lens.
+    var theaterLens: TickerTheaterLensState?
+    /// The main window's Radar surface while it is on screen, so `openTheater(_:)` knows it can stage the card there.
+    @ObservationIgnored var surfaceHost: TickerHostWindowBox?
     private var expiryTimer: Timer?
     private var frameBeforeGesture: NSRect?
     private var frameBeforeTemporaryExpand: NSRect?
@@ -251,6 +260,8 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
 
     func archiveItem(_ item: TickerItem) {
         let order = queueOrder
+        let deck = layout.view == .focus ? focusOrder : nil
+        defer { if let deck { noteArchiveHandoff(deck, archived: [item.id]) } }
         let wasRead = item.isRead
         keepOpenItemIDs.remove(item.id)
         isLocallyArchiving = true
@@ -319,9 +330,37 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// The Foco after Arquivar (W16X): the next card comes to the front and says where it stands, or the deck says
+    /// "Tudo lido". The label leaves after `TickerArchiveHandoff.labelDuration`; Desfazer removes it at once.
+    private func noteArchiveHandoff(_ deck: TickerFocusOrder, archived: Set<UUID>) {
+        let front = deck.item(at: 0)?.id
+        guard let front, archived.contains(front), !store.activeItems.contains(where: { $0.id == front }) else { return }
+        let before = (0..<deck.items.count).compactMap { deck.item(at: $0) }
+        if focusPreviewID == front { focusPreviewID = nil }
+        let after = TickerFocusOrder(displayItems, selection: nil, placement: reader.placement,
+                                     beingRead: { [reader] item in reader.isReading(item) && !item.requestedByUser && !item.isPinned })
+        let handoff = TickerArchiveHandoff.after(archiving: archived, before: before, front: front, after: after.items)
+        if case .next(let id, _, _, _) = handoff { focusPreviewID = id }
+        archivedFront = front
+        archiveHandoff = handoff
+        archiveHandoffTask?.cancel()
+        guard case .next = handoff else { return }
+        archiveHandoffTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(TickerArchiveHandoff.labelDuration))
+            guard !Task.isCancelled, let self, case .next = self.archiveHandoff else { return }
+            self.archiveHandoff = nil
+        }
+    }
+
     @discardableResult
     func restoreArchive(_ ids: Set<UUID>) -> Bool {
         guard store.restoreArchived(ids: ids) else { return false }
+        archiveHandoffTask?.cancel()
+        archiveHandoff = archiveHandoff?.afterRestore(ids)
+        if let archivedFront, ids.contains(archivedFront) {
+            focusPreviewID = archivedFront
+            self.archivedFront = nil
+        }
         lastArchiveIDs.subtract(ids)
         archiveNoticeCount = min(archiveNoticeCount, lastArchiveIDs.count)
         if let archivedSelection, ids.contains(archivedSelection),
@@ -499,6 +538,16 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     /// An agent request never interrupts an edit or opens a hidden window.
     public func present(_ presentation: TickerHUDPresentation, userInitiated: Bool = true) {
         guard userInitiated || !isProtected, place == .floating || presentation != .bar else { return }
+        // Teatro is a lens of the main window only; the detached window opens the Teatro window, as before (W16W).
+        if presentation == .theater {
+            if userInitiated { openTheater() }
+            return
+        }
+        // An agent never takes the stage from under the user; the user's own lens choice leaves the Teatro.
+        if theaterLens != nil {
+            guard userInitiated else { return }
+            theaterLens = nil
+        }
         if userInitiated { wokeItself = false }
         // Every entry into Foco starts on the deck, even when the same view is chosen again.
         if presentation == .focus, let selected = state.selectedItemID { focusPreviewID = selected }

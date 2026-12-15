@@ -1120,7 +1120,8 @@ final class PrismStudioPlaceModel {
             emptyState = nil
         }
         guard let target = chatSession ?? session else { return }
-        state.isChatDrawerOpen = true
+        // A question shows its answer: the conversation opens as a column even in a narrow window.
+        if ask != nil { state.revealChat() } else { state.isChatDrawerOpen = true }
         ask?(target)
         if target !== chat.main.session {
             chat.show(target, in: chat.main)

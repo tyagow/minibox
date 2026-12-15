@@ -182,7 +182,8 @@ public final class MiniBoxVisualViewer {
             if event.type == .magnify {
                 model.magnify(by: event.magnification, anchor: point)
             } else if event.modifierFlags.contains(.command) {
-                model.magnify(by: event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 0.01 : 0.1), anchor: point)
+                model.magnify(by: MiniBoxVisualZoomMath.scrollMagnification(deltaY: event.scrollingDeltaY,
+                                                                            precise: event.hasPreciseScrollingDeltas), anchor: point)
             } else {
                 let step: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 12
                 model.scroll(dx: event.scrollingDeltaX * step, dy: event.scrollingDeltaY * step)
@@ -193,7 +194,8 @@ public final class MiniBoxVisualViewer {
         }
     }
 
-    /// A pinch or a scroll over a Chat visual: what the item's `pointer` lets the viewer take. A web page keeps both.
+    /// A pinch or a scroll over a Chat visual: what the item's `pointer` lets the viewer take. A web page keeps both: an
+    /// HTML page gives its pinch and ⌘-scroll to the same zoom itself, with the point under the pointer (W16T).
     private func handleItemPointer(_ event: NSEvent, pointer: MiniBoxViewerItem.Pointer, zoom: any MiniBoxViewerZoomControl,
                                    in panel: NSWindow) -> Bool {
         let picture = zoom as? MiniBoxVisualZoomModel
@@ -205,7 +207,8 @@ public final class MiniBoxVisualViewer {
             zoom.pinch(by: event.magnification, at: point)
             return true
         case (_, _) where event.modifierFlags.contains(.command):
-            zoom.pinch(by: event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 0.01 : 0.1), at: point)
+            zoom.pinch(by: MiniBoxVisualZoomMath.scrollMagnification(deltaY: event.scrollingDeltaY,
+                                                                     precise: event.hasPreciseScrollingDeltas), at: point)
             return true
         case (.zoomAndPan, _):
             guard let picture, point != nil else { return false }

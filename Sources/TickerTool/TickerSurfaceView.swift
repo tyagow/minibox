@@ -50,22 +50,16 @@ enum TickerRadarChrome {
         floating ? metrics.controlHeight(floatingHeaderHeight) + hairline : 0
     }
 
+    /// The gaps between the rail's tool icons, widest first (W16R). The rail takes the widest that fits its height; the
+    /// closer steps keep the same proportions, so a short window shows the same icons, only nearer to each other.
+    static func railGaps(_ metrics: MiniBoxScaleMetrics, floating: Bool) -> (regular: CGFloat, closer: CGFloat, tightest: CGFloat) {
+        let regular = metrics.space(floating ? 5 : 9)
+        return (regular, (regular * 0.5).rounded(), (regular * 0.2).rounded())
+    }
+
     /// The rail's width. The detached window uses the compact size of the same rail.
     static func railWidth(_ metrics: MiniBoxScaleMetrics, floating: Bool, collapsed: Bool) -> CGFloat {
         floating ? metrics.space(collapsed ? 34 : 48) : metrics.space(collapsed ? 38 : 64)
-    }
-}
-
-private struct TickerLensReserveKey: EnvironmentKey {
-    static let defaultValue: CGFloat = 0
-}
-
-extension EnvironmentValues {
-    /// How far from the content's trailing edge the lens segment reaches, gap included. A Radar view whose top line has
-    /// controls on the right (Foco, Novidades) keeps them out of this band; 0 when no segment is shown over it.
-    var tickerLensReserve: CGFloat {
-        get { self[TickerLensReserveKey.self] }
-        set { self[TickerLensReserveKey.self] = newValue }
     }
 }
 
@@ -82,7 +76,8 @@ private struct TickerSurfaceContent: View {
     @Namespace private var readingSpace
     @Namespace private var lensSpace
     @State private var compactList = false
-    @State private var lensSize = CGSize.zero
+    /// The width of the rail's two tool columns while they are shown; 0 with one column (W16R).
+    @State private var railColumnsWidth: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.miniboxIsGlassShell) private var isGlass
     @FocusState private var commandFocused: Bool
@@ -102,7 +97,10 @@ private struct TickerSurfaceContent: View {
                 : nil)
     }
 
-    private var view: TickerHUDPresentation { controller.layout.view }
+    /// The lens on screen. Teatro is never the saved lens: while a card is on stage the saved one waits for Esc (W16W).
+    private var view: TickerHUDPresentation { controller.shownLens }
+    /// The Teatro lens of the main window, while a card is on stage there.
+    private var theater: TickerTheaterLensState? { floating ? nil : controller.theaterLens }
     // A preview does not open a conversation, freeze the inbox or send a read receipt.
     private var deck: Bool { view == .focus }
     private var isStage: Bool { view == .paths }
@@ -116,7 +114,9 @@ private struct TickerSurfaceContent: View {
     var body: some View {
         GeometryReader { proxy in
             let compact = floating && proxy.size.height <= TickerHUDPresentation.maxBarHeight
-            let railWidth = TickerRadarChrome.railWidth(metrics, floating: floating, collapsed: collapsed)
+            // When the tools need a second column the rail grows to hold both (W16R).
+            let railWidth = max(TickerRadarChrome.railWidth(metrics, floating: floating, collapsed: collapsed),
+                                railColumnsWidth > 0 ? railColumnsWidth + railInsets.leading + 2 * railInsets.horizontal : 0)
             let width = proxy.size.width - railWidth
             let split = selected != nil && !isStage && !deck && width >= 770 * metrics.text
             VStack(spacing: 0) {
@@ -129,17 +129,12 @@ private struct TickerSurfaceContent: View {
                         rail.frame(width: railWidth)
                         VStack(spacing: 0) {
                             overdueBanner
-                            content(split: split, width: width)
-                                .environment(\.tickerLensReserve, selected == nil ? lensSize.width + lensInset.trailing + metrics.space(10) : 0)
-                                .overlay(alignment: .topTrailing) {
-                                    // The lenses sit on the line of the first section header (rail option B).
-                                    if selected == nil {
-                                        lensSegment(wide: !floating)
-                                            .onGeometryChange(for: CGSize.self) { $0.size } action: { lensSize = $0 }
-                                            .padding(.top, lensInset.top).padding(.trailing, lensInset.trailing)
-                                    }
-                                }
-                            if !deck && (selected == nil || controller.commandOpen) { commandBar(width: width) }
+                            // Foco sets its heading on this band itself, beside the lenses (W16S); Teatro closes its own
+                            // top bar with the lenses (W16W).
+                            if selected == nil && !deck && theater == nil { lensBand(EmptyView()) }
+                            content(split: split, width: width).tickerRadarFrame("content")
+                            // The stage has its own reply box: one field on screen.
+                            if !deck && theater == nil && (selected == nil || controller.commandOpen) { commandBar(width: width) }
                         }
                     }
                     if deck && (selected == nil || controller.commandOpen) {
@@ -161,6 +156,8 @@ private struct TickerSurfaceContent: View {
         }
         .onChange(of: state.selectedItemID) { _, id in
             if id != nil, controller.commandOpen { controller.closeCommand() }
+            // A card opened from elsewhere (the glass bar's notice) shows in the lens the Teatro came from.
+            if id != nil, theater != nil { controller.leaveTheaterLens() }
         }
         .onChange(of: controller.visibleItems, initial: true) { _, items in
             Task { await controller.storyController.update(items) }
@@ -181,6 +178,8 @@ private struct TickerSurfaceContent: View {
             }
         }
         .onAppear {
+            // The main window can stage a card in this Radar while it is on screen (W16W).
+            if !floating { controller.surfaceHost = host }
             // The main Radar survives a trip to another page. Resume the preview unless a draft needs the reading.
             if !floating, deck, state.selectedItemID != nil, !controller.hasUnsavedUserDraft { controller.closeDetail() }
             if controller.focusedDecision != nil { state.isUserEditing = true }
@@ -192,7 +191,12 @@ private struct TickerSurfaceContent: View {
             controller.decisionVoice.stopListening(commitFinal: false)
             controller.handsFree.cancelWhisper()
         }
-        .onDisappear { if !floating { controller.endEditing() } }
+        .onDisappear {
+            if !floating {
+                controller.endEditing()
+                if controller.surfaceHost === host { controller.surfaceHost = nil }
+            }
+        }
         .environment(\.colorScheme, .dark)
         .buttonStyle(.plain)
         .font(metrics.font(12, weight: .medium))
@@ -511,58 +515,116 @@ private struct TickerSurfaceContent: View {
             MiniBoxBarButton(icon: "sidebar.left", collapsed ? "Mostrar ferramentas" : "Recolher ferramentas") {
                 withAnimation(motion) { controller.layout.railCollapsed.toggle() }
             }
-            if !collapsed {
-                // The rail is only as tall as its tools; it scrolls only when the window is shorter.
-                ViewThatFits(in: .vertical) {
-                    railTools
-                    ScrollView { railTools }.scrollIndicators(.hidden)
-                }
-            }
+            .tickerRadarFrame("rail.toggle")
+            if !collapsed { fittedRailTools }
         }
         .environment(\.miniBoxBarTooltipSide, .trailing)
         .brightness(0.16)
         .padding(.vertical, metrics.space(collapsed ? 3 : floating ? 6 : 10))
-        .padding(.horizontal, metrics.space(collapsed || floating ? 0 : 6))
+        .padding(.horizontal, railInsets.horizontal)
         .background(RadarGlass.surface, in: shape)
         .overlay(shape.strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 0.5))
-        .padding(.leading, metrics.space(collapsed ? (floating ? 3 : 5) : (floating ? 6 : 12)))
+        .tickerRadarFrame("rail")
+        .padding(.leading, railInsets.leading)
         .padding(.vertical, metrics.space(floating ? 8 : 14))
         .frame(maxHeight: .infinity, alignment: .top)
     }
 
-    private var railTools: some View {
-        VStack(spacing: metrics.space(floating ? 5 : 9)) {
-            MiniBoxBarButton(icon: "person.2", "Ver fontes e filtros", color: RadarGlass.orange,
-                             isOn: showSources || controller.browsing) { showSources.toggle() }
-                .popover(isPresented: $showSources, arrowEdge: .trailing) { sources.environment(\.miniBoxBarTooltipSide, .bottom) }
-            pendingButton
-            if selected == nil { TickerHistoryButton(controller: controller) }
-            storyButton
-            notices
+    /// The rail's inner side padding and its gap to the window's leading edge.
+    private var railInsets: (horizontal: CGFloat, leading: CGFloat) {
+        (metrics.space(collapsed || floating ? 0 : 6), metrics.space(collapsed ? (floating ? 3 : 5) : (floating ? 6 : 12)))
+    }
+
+    /// The rail is only as tall as its tools (W16R). A shorter window first closes the gaps between the icons, step by
+    /// step; then the actions move into a second visible column beside the finding tools and the rail grows wider.
+    /// Every tool stays a visible icon with its name on hover. Only when even two columns do not fit does the rail
+    /// scroll, with a fade at the edge that tells more icons wait there. Never a `…` menu.
+    @ViewBuilder private var fittedRailTools: some View {
+        let gaps = TickerRadarChrome.railGaps(metrics, floating: floating)
+        ViewThatFits(in: .vertical) {
+            railTools(gap: gaps.regular)
+            railTools(gap: gaps.closer)
+            railTools(gap: gaps.tightest)
+            railColumns(gap: gaps.closer)
+            ScrollView { railTools(gap: gaps.tightest) }.scrollIndicators(.hidden).tickerRadarEdgeFade()
+        }
+    }
+
+    private func railTools(gap: CGFloat) -> some View {
+        VStack(spacing: gap) {
+            railFinding
             railDivider
-            if selected == nil, !items.isEmpty { whisperButton(for: nil) }
-            archiveAllButton
-            archivedButton
-            silenceNotice
-            floatButton
+            railActions
             railDivider
             optionsButton
         }
         .fixedSize(horizontal: false, vertical: true)
+        .tickerRadarFrame("rail.tools")
+        .onAppear { railColumnsWidth = 0 }
     }
 
-    /// Where the segment sits from the content's top-right corner: on the line of the first section header.
+    /// The same tools in two columns: finding on the left, acting on the right, each column in its usual order.
+    private func railColumns(gap: CGFloat) -> some View {
+        HStack(alignment: .top, spacing: gap) {
+            VStack(spacing: gap) { railFinding }
+            Rectangle().fill(RadarGlass.hairline).frame(width: 0.5).padding(.vertical, 4)
+            VStack(spacing: gap) {
+                railActions
+                railDivider
+                optionsButton
+            }
+        }
+        .fixedSize()
+        .tickerRadarFrame("rail.tools")
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { railColumnsWidth = $0 }
+        .onDisappear { railColumnsWidth = 0 }
+    }
+
+    /// The tools that choose what the list shows: sources, decisions only, history, story, the notices.
+    @ViewBuilder private var railFinding: some View {
+        MiniBoxBarButton(icon: "person.2", "Ver fontes e filtros", color: RadarGlass.orange,
+                         isOn: showSources || controller.browsing) { showSources.toggle() }
+            .popover(isPresented: $showSources, arrowEdge: .trailing) { sources.environment(\.miniBoxBarTooltipSide, .bottom) }
+        pendingButton
+        if selected == nil { TickerHistoryButton(controller: controller) }
+        storyButton
+        notices
+    }
+
+    /// The tools that act on the messages: read aloud, archive, the archive, silence, the floating window.
+    @ViewBuilder private var railActions: some View {
+        if selected == nil, !items.isEmpty { whisperButton(for: nil) }
+        archiveAllButton
+        archivedButton
+        silenceNotice
+        floatButton
+    }
+
+    /// Where the segment sits in its band: from the top and from the trailing edge of the content.
     private var lensInset: (top: CGFloat, trailing: CGFloat) {
-        (metrics.space(floating ? 15 : 26), metrics.space(floating ? 12 : 28))
+        (metrics.space(floating ? 8 : 12), metrics.space(floating ? 12 : 28))
+    }
+
+    /// The lenses in their own band above the content (W16R). The list and the Foco deck scroll below the band, so no
+    /// card ever passes under the segment; the scroll's top fade starts at the band's lower edge. `leading` shares the
+    /// band's line: Foco's heading, the section name and the pager (W16S); it takes the room the lenses leave.
+    private func lensBand(_ leading: some View) -> some View {
+        HStack(spacing: metrics.space(12)) {
+            leading.frame(maxWidth: .infinity, alignment: .leading)
+            lensSegment(wide: !floating).tickerRadarFrame("lens")
+        }
+        .padding(.top, lensInset.top).padding(.bottom, metrics.space(floating ? 4 : 6)).padding(.trailing, lensInset.trailing)
     }
 
     /// The lenses as one segmented capsule at the top right of the content. In the main window the chosen lens shows
-    /// its name; the detached window shows icons only. Each lens has its name and number key on hover; 1 to 5 choose.
+    /// its name; the detached window shows icons only. Each lens has its name and number key on hover; 1 to 6 choose.
+    /// Teatro, the last, stages a card in the main window and opens the Teatro window from the detached one (W16W).
     private func lensSegment(wide: Bool) -> some View {
         let side = metrics.controlHeight(30)
         return HStack(spacing: metrics.space(2)) {
             ForEach(TickerRadarChrome.lenses, id: \.mode) { mode, name, shortcut in
                 let on = mode == view
+                let empty = mode == .theater && !on && controller.theaterTarget == nil
                 Button { controller.present(mode) } label: {
                     HStack(spacing: metrics.space(6)) {
                         Image(systemName: mode.symbolName).font(metrics.font(14, weight: .semibold))
@@ -581,6 +643,7 @@ private struct TickerSurfaceContent: View {
                 }
                 .buttonStyle(.plain)
                 .miniBoxIconLabel(name: name, shortcut: shortcut, side: .bottom)
+                .disabled(empty).opacity(empty ? 0.45 : 1)
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
@@ -777,20 +840,24 @@ private struct TickerSurfaceContent: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(motion, value: state.selectedItemID)
+        // Reduce Motion: the Teatro lens comes and goes at once.
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.settle, value: theater == nil)
         .clipped()
     }
 
     /// `beside` is true when the list shares the window with an open card: only then does it fold into a narrow column.
     @ViewBuilder private func overview(width: CGFloat, beside: Bool = false) -> some View {
-        if deck { TickerFocusDeck(controller: controller, palette: palette) }
+        if let theater {
+            TickerTheaterLensView(controller: controller, lens: theater, lenses: AnyView(lensSegment(wide: true)))
+                .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.985)))
+        }
+        else if deck { TickerFocusDeck(controller: controller, palette: palette) { AnyView(lensBand($0)) } }
         else if isStage { stage }
         else if items.isEmpty { empty }
         else {
             ScrollViewReader { proxy in
                 switch view {
-                // The columns start under the segment: their headers run to the right edge.
                 case .columns: TickerColumnsView(controller: controller, palette: palette, items: items)
-                    .padding(.top, lensSize.height + lensInset.top)
                 case .recap: TickerRecapView(controller: controller, palette: palette)
                 default: feed(width: width, beside: beside).onChange(of: state.selectedItemID) { _, id in if let id { proxy.scrollTo(id) } }
                 }
@@ -849,6 +916,7 @@ private struct TickerSurfaceContent: View {
             .padding(.horizontal, metrics.space(compact ? 7 : lines ? 12 : 24))
             .padding(.vertical, metrics.space(lines ? 6 : 14))
         }
+        .tickerRadarEdgeFade()
         .radarPane(compact)
         .padding(.leading, compact ? (floating ? 4 : 9) : 0)
         .padding(.trailing, compact && floating ? 6 : 0)

@@ -549,10 +549,14 @@ struct ImageStudioProStateTests {
         #expect(!state.pro.isSpacePanning)
     }
 
+    /// W16Y: the pan is limited by the viewport (all the free room), not by the fitted box. A 400×300 fit in a
+    /// 400×300 viewport keeps the old numbers; in a wider viewport the picture moves only where it passes the viewport.
     @Test func panStaysInsideTheZoomedPicture() {
-        let frame = CGSize(width: 400, height: 300)
-        #expect(ChatImageStudioState.clampPan(CGSize(width: 900, height: -900), frame: frame, zoom: 2) == CGSize(width: 200, height: -150))
-        #expect(ChatImageStudioState.clampPan(CGSize(width: 50, height: 50), frame: frame, zoom: 1) == .zero)
+        let fit = CGSize(width: 400, height: 300)
+        #expect(ImageStudioViewport.clampPan(CGSize(width: 900, height: -900), fit: fit, viewport: fit, zoom: 2) == CGSize(width: 200, height: -150))
+        #expect(ImageStudioViewport.clampPan(CGSize(width: 50, height: 50), fit: fit, viewport: fit, zoom: 1) == .zero)
+        let wide = CGSize(width: 700, height: 300)
+        #expect(ImageStudioViewport.clampPan(CGSize(width: 900, height: -900), fit: fit, viewport: wide, zoom: 2) == CGSize(width: 50, height: -150))
     }
 }
 

@@ -79,8 +79,8 @@ struct RadarKeyOrderTests {
             // The keypad's 1 is still a 1.
             #expect(TickerLensKeys.lens(key: String(index + 1), modifiers: .numericPad, typing: false) == lens)
         }
-        #expect(TickerRadarChrome.lenses.map(\.shortcut) == ["1", "2", "3", "4", "5"])
-        for key in ["0", "6", "9", "05", "+1", "x", ""] {
+        #expect(TickerRadarChrome.lenses.map(\.shortcut) == ["1", "2", "3", "4", "5", "6"])
+        for key in ["0", "7", "9", "05", "+1", "x", ""] {
             #expect(TickerLensKeys.lens(key: key, modifiers: [], typing: false) == nil, "\(key) chose a lens")
         }
         #expect(TickerLensKeys.lens(key: nil, modifiers: [], typing: false) == nil)
@@ -109,9 +109,13 @@ struct RadarKeyOrderTests {
     func mainWindowRoutesLensKeys() throws {
         let radar = try Self.radar()
         defer { radar.cleanup() }
+        // W16W: 6 stages a card in the Teatro lens; the main window's Radar must be on screen and have a card.
+        radar.main.surfaceHost = TickerHostWindowBox()
+        radar.store.post(text: "Decisão inventada?", source: "Agente de teste",
+                         interaction: .init(actions: [.init(id: "sim", label: "Sim")]))
         for (index, lens) in TickerHUDPresentation.radarModes.enumerated().reversed() {
             #expect(MainRadarKeys.route(key: String(index + 1), modifiers: [], responder: nil, place: .radar, radar: radar.main))
-            #expect(radar.main.layout.view == lens)
+            #expect(radar.main.shownLens == lens)
         }
         // The main window's own Radar changes; the detached one keeps its lens.
         #expect(radar.floating.layout.view == .list)
@@ -120,7 +124,7 @@ struct RadarKeyOrderTests {
         #expect(!MainRadarKeys.route(key: "2", modifiers: [], responder: NSTextView(), place: .radar, radar: radar.main))
         #expect(!MainRadarKeys.route(key: "2", modifiers: [], responder: NSTextField(), place: .radar, radar: radar.main))
         #expect(!MainRadarKeys.route(key: "2", modifiers: .command, responder: nil, place: .radar, radar: radar.main))
-        #expect(!MainRadarKeys.route(key: "6", modifiers: [], responder: nil, place: .radar, radar: radar.main))
+        #expect(!MainRadarKeys.route(key: "7", modifiers: [], responder: nil, place: .radar, radar: radar.main))
         #expect(!MainRadarKeys.route(key: "2", modifiers: [], responder: nil, place: .radar, radar: nil))
         #expect(radar.main.layout.view == .list)
     }

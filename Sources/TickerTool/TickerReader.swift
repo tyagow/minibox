@@ -126,6 +126,8 @@ public final class TickerReader {
     @ObservationIgnored private var indexes: [String: TickerReadingIndex] = [:]
     @ObservationIgnored private var openKey: String?
     private(set) var preparing = Set<String>()
+    /// The step an opened card shows (W16X). Every card opens on `.brief`; the steps are not saved.
+    private(set) var steps: [String: TickerReadingStep] = [:]
     private(set) var asking = Set<String>()
     private(set) var directing = Set<String>()
     private(set) var pending: Set<String> = []
@@ -536,15 +538,29 @@ extension TickerReader {
     }
 
     func hasChosenMode(_ item: TickerItem) -> Bool { saved.modes[preference(item)] != nil }
+    /// The original text is step 3 of one card, never a sender's default (W16X): one click on "Original" used to
+    /// make every later report of that sender open as the whole text, the "wall de texto" Tiago saw.
     func mode(_ item: TickerItem) -> TickerReadingMode {
-        guard let choice = saved.modes[preference(item)], choice.available(for: item) else { return .summary }
+        if steps[Self.key(item)] == .original, TickerReadingMode.original.available(for: item) { return .original }
+        guard let choice = saved.modes[preference(item)], choice != .original, choice.available(for: item) else { return .summary }
         return choice
     }
 
     func select(_ mode: TickerReadingMode, for item: TickerItem) {
         guard mode.available(for: item) else { return }
+        let key = Self.key(item)
+        if mode == .original {
+            steps[key] = .original
+            return
+        }
+        if steps[key] == .original { steps[key] = .context }
         saved.modes[preference(item)] = mode
         save()
+    }
+
+    func step(_ item: TickerItem) -> TickerReadingStep { steps[Self.key(item)] ?? .brief }
+    func setStep(_ step: TickerReadingStep, for item: TickerItem) {
+        steps[Self.key(item)] = step == .brief ? nil : step
     }
 
     func index(_ item: TickerItem) -> TickerReadingIndex {

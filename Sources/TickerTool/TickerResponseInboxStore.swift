@@ -12,6 +12,7 @@ struct TickerInboxResponseEntry: Codable, Sendable {
     var selectedVariantID: String?
     var visualPins: [TickerParsedVisualPin]?
     var decisionAnswers: [String: TickerDecisionItemAnswer]?
+    var convertedDecisions: [TickerConvertedDecision]?
     var reroutedFrom: UUID?
     var redeliveryCount: Int?
     var lastRedeliveryAt: Date?
@@ -43,6 +44,7 @@ struct TickerInboxResponseEntry: Codable, Sendable {
         selectedVariantID = response.selectedVariantID
         visualPins = response.visualPins
         decisionAnswers = response.decisionAnswers
+        convertedDecisions = response.convertedDecisions.isEmpty ? nil : response.convertedDecisions
         redeliveryCount = interaction.redeliveryCount
         actionID = response.actionID
         actionLabel = response.actionLabel
@@ -64,7 +66,8 @@ struct TickerInboxResponseEntry: Codable, Sendable {
     func response(id: UUID) -> TickerUserResponse {
         .init(id: id, actionID: actionID, actionLabel: actionLabel, inputText: note, formValues: formValues,
               checkedIDs: checkedIDs, selectedChoices: selectedOptionIDs, selectedVariantID: selectedVariantID,
-              visualPins: visualPins ?? [], decisionAnswers: decisionAnswers ?? [:], respondedAt: respondedAt,
+              visualPins: visualPins ?? [], decisionAnswers: decisionAnswers ?? [:],
+              convertedDecisions: convertedDecisions ?? [], respondedAt: respondedAt,
               responder: responder ?? "Tiago", responderKind: responderKind ?? "human")
     }
 
@@ -155,6 +158,7 @@ struct TickerResponseInboxStore {
                 entry.selectedVariantID = response.selectedVariantID
                 entry.visualPins = response.visualPins
                 entry.decisionAnswers = response.decisionAnswers
+                entry.convertedDecisions = response.convertedDecisions.isEmpty ? nil : response.convertedDecisions
                 changed = true
             }
             // Transport writes the inbox first. Restore the board only for this exact revision.

@@ -1005,6 +1005,8 @@ public enum TickerInteractionStatus: String, CaseIterable, Codable, Equatable, S
 extension TickerCardAction {
     /// Every local card accepts this answer, even when the agent did not offer it. It never counts as an approval.
     static let needMoreContext = TickerCardAction(id: "need_more_context", label: "Pedir contexto", closesCard: false)
+    /// Sends the answers to decisions MiniBox read from the agent's prose. Accepted only with those answers.
+    static let convertedDecisions = TickerCardAction(id: "submit_decisions", label: "Enviar decisões", style: .primary)
 }
 
 extension TickerInteractionState {
@@ -1025,6 +1027,8 @@ public struct TickerUserResponse: Identifiable, Codable, Equatable, Sendable {
     public let selectedVariantID: String?
     public let visualPins: [TickerParsedVisualPin]
     public let decisionAnswers: [String: TickerDecisionItemAnswer]
+    /// Set only when MiniBox turned the agent's prose decisions into a sheet: `converted_from_text` for the agent.
+    public let convertedDecisions: [TickerConvertedDecision]
     public let respondedAt: Date
     public let responder: String
     public let responderKind: String
@@ -1040,6 +1044,7 @@ public struct TickerUserResponse: Identifiable, Codable, Equatable, Sendable {
         selectedVariantID: String? = nil,
         visualPins: [TickerParsedVisualPin] = [],
         decisionAnswers: [String: TickerDecisionItemAnswer] = [:],
+        convertedDecisions: [TickerConvertedDecision] = [],
         respondedAt: Date = Date(),
         responder: String = "Tiago",
         responderKind: String = "human"
@@ -1056,6 +1061,7 @@ public struct TickerUserResponse: Identifiable, Codable, Equatable, Sendable {
         self.selectedVariantID = (cleanedVariant?.isEmpty == false) ? cleanedVariant : nil
         self.visualPins = visualPins
         self.decisionAnswers = decisionAnswers
+        self.convertedDecisions = convertedDecisions
         self.respondedAt = respondedAt
         let cleanedResponder = responder.trimmingCharacters(in: .whitespacesAndNewlines)
         self.responderKind = responderKind
@@ -1064,7 +1070,7 @@ public struct TickerUserResponse: Identifiable, Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, actionID, actionLabel, inputText, formValues, checkedIDs, selectedChoices
-        case selectedVariantID, visualPins, decisionAnswers
+        case selectedVariantID, visualPins, decisionAnswers, convertedDecisions
         case respondedAt, responder, responderKind
     }
 
@@ -1080,6 +1086,7 @@ public struct TickerUserResponse: Identifiable, Codable, Equatable, Sendable {
         self.selectedVariantID = try c.decodeIfPresent(String.self, forKey: .selectedVariantID)
         self.visualPins = try c.decodeIfPresent([TickerParsedVisualPin].self, forKey: .visualPins) ?? []
         self.decisionAnswers = try c.decodeIfPresent([String: TickerDecisionItemAnswer].self, forKey: .decisionAnswers) ?? [:]
+        self.convertedDecisions = try c.decodeIfPresent([TickerConvertedDecision].self, forKey: .convertedDecisions) ?? []
         self.respondedAt = try c.decodeIfPresent(Date.self, forKey: .respondedAt) ?? Date()
         self.responder = try c.decodeIfPresent(String.self, forKey: .responder) ?? "Tiago"
         self.responderKind = try c.decodeIfPresent(String.self, forKey: .responderKind) ?? "human"
@@ -1104,6 +1111,10 @@ public struct TickerUserResponse: Identifiable, Codable, Equatable, Sendable {
         }
         if !decisionAnswers.isEmpty {
             dict["decision_answers"] = TickerDecisionSheetIngestion.serializeAnswers(decisionAnswers)
+        }
+        if !convertedDecisions.isEmpty {
+            dict["converted_from_text"] = true
+            dict["converted_decisions"] = convertedDecisions.map { $0.toDictionary() }
         }
         return dict
     }
@@ -2644,6 +2655,7 @@ public final class TickerResponseBroker {
         selectedVariantID: String? = nil,
         visualPins: [TickerParsedVisualPin] = [],
         decisionAnswers: [String: TickerDecisionItemAnswer] = [:],
+        convertedDecisions: [TickerConvertedDecision] = [],
         responder: String = "Tiago",
         answeringSession: String? = nil,
         store: TickerStore = .shared
@@ -2677,7 +2689,10 @@ public final class TickerResponseBroker {
             return .closed(interaction.status)
         }
 
-        guard let matchedAction = interaction.action(id: trimmedActionID) else {
+        // The converted-decisions action exists only together with the answers it carries, and only from Tiago.
+        let convertedAction = !convertedDecisions.isEmpty && answeringSession == nil
+            && trimmedActionID == TickerCardAction.convertedDecisions.id ? TickerCardAction.convertedDecisions : nil
+        guard let matchedAction = convertedAction ?? interaction.action(id: trimmedActionID) else {
             return .invalidAction
         }
 
@@ -2692,6 +2707,7 @@ public final class TickerResponseBroker {
             selectedVariantID: selectedVariantID,
             visualPins: visualPins,
             decisionAnswers: decisionAnswers,
+            convertedDecisions: convertedAction == nil ? [] : convertedDecisions,
             respondedAt: now,
             responder: responder, responderKind: answeringSession == nil ? "human" : "agent"
         )
@@ -2849,7 +2865,7 @@ public final class TickerResponseBroker {
             inputText: [earlier.inputText, words].compactMap { $0 }.joined(separator: "\n"), formValues: earlier.formValues,
             checkedIDs: earlier.checkedIDs, selectedChoices: earlier.selectedChoices,
             selectedVariantID: earlier.selectedVariantID, visualPins: earlier.visualPins,
-            decisionAnswers: earlier.decisionAnswers, responder: earlier.responder)
+            decisionAnswers: earlier.decisionAnswers, convertedDecisions: earlier.convertedDecisions, responder: earlier.responder)
         let saved = store.updateInteraction(interactionID: state.interactionID, indexHistory: false) { next in
             next.resetRecovery()
             next.response = both

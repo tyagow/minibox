@@ -48,7 +48,9 @@ struct TheaterEntryTests {
         #expect(MiniBoxTheaterEntry.symbol != "arrow.up.left.and.arrow.down.right")
         for file in try Self.swiftSources() {
             #expect(!file.text.contains("Expandir no Teatro"), "\(file.path) keeps an old name")
-            #expect(!file.text.contains("Abrir no Teatro"), "\(file.path) keeps an old name")
+            // W16W: the one exception is the Foco card's mask, named once, in the entry (Tiago, 2026-12-15).
+            let maskName = file.path == "Sources/TickerTool/TickerTheaterEntry.swift" ? 1 : 0
+            #expect(Self.count("Abrir no Teatro", in: file.text) == maskName, "\(file.path) keeps an old name")
             if file.path.hasPrefix("Sources/TickerTool/") {
                 #expect(!file.text.contains("rectangle.expand.vertical"), "\(file.path) keeps the old Teatro icon")
             }

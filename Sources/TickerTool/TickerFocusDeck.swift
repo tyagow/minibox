@@ -3,30 +3,57 @@ import SwiftUI
 
 /// Keep the feed's order within each priority. Only an explicit choice overrides the lead.
 struct TickerFocusOrder {
+    /// A row of small cards under the deck: one section the deck does not hold.
+    struct Shelf: Identifiable {
+        let section: TickerRadarSection
+        let items: [TickerItem]
+        var id: Int { section.rawValue }
+    }
+
     let items: [TickerItem]
-    let news: [TickerItem]
+    /// The section the deck holds: questions first, then what the user asked for, then reports.
+    let section: TickerRadarSection
+    /// The sections under the deck, in the Lista's order ("Pedidos por você", then "Vale saber").
+    let shelves: [Shelf]
     let index: Int
-    /// True when the deck holds questions; false when it holds only reports.
-    let decides: Bool
+
+    /// Every item on a shelf, in shelf order.
+    var news: [TickerItem] { shelves.flatMap(\.items) }
+    /// True when the deck holds questions.
+    var decides: Bool { section == .needsYou }
 
     /// `beingRead`: a report the private AI has not judged yet waits off the Foco. Shown at once, it vanished a
     /// second later whenever the reading called it noise (Tiago, 2026-12-15: "card aparecendo rápido e some").
+    /// Sections follow `TickerRadarSection`, the Lista's own rule, so an item has one section name in both modes.
     init(_ visible: [TickerItem], selection: UUID?, placement: (TickerItem) -> TickerPlacement,
          beingRead: (TickerItem) -> Bool = { _ in false }) {
         let visible = visible.filter { $0.hasPendingInteraction || !beingRead($0) }
-        let decisions = visible.filter { placement($0) == .needsYou }
-        let reports = visible.filter { placement($0) == .goodToKnow }
-        news = decisions.isEmpty ? [] : reports
-        decides = !decisions.isEmpty
-        items = decisions.isEmpty ? reports : decisions.sorted {
-            if $0.hasPendingInteraction != $1.hasPendingInteraction { return $0.hasPendingInteraction }
-            return $0.priority.sortRank < $1.priority.sortRank
+        let bySection = Dictionary(grouping: visible) { (item: TickerItem) -> TickerRadarSection in
+            TickerRadarSection.of(item, placement: placement(item))
         }
+        let deck: TickerRadarSection
+        if bySection[.needsYou] != nil { deck = .needsYou } else if bySection[.requests] != nil { deck = .requests } else { deck = .goodToKnow }
+        section = deck
+        var below: [Shelf] = []
+        for shelf in [TickerRadarSection.requests, .goodToKnow] where shelf.rawValue > deck.rawValue {
+            if let cards = bySection[shelf] { below.append(Shelf(section: shelf, items: cards)) }
+        }
+        shelves = below
+        let front: [TickerItem] = bySection[deck] ?? []
+        items = deck == .needsYou ? Self.ranked(front) : front
         index = items.firstIndex { $0.id == selection } ?? 0
     }
 
+    /// Questions with buttons first, then by priority.
+    private static func ranked(_ decisions: [TickerItem]) -> [TickerItem] {
+        decisions.sorted { (a: TickerItem, b: TickerItem) -> Bool in
+            if a.hasPendingInteraction != b.hasPendingInteraction { return a.hasPendingInteraction }
+            return a.priority.sortRank < b.priority.sortRank
+        }
+    }
+
     /// The deck's own section name, on the line of the lens segment (Mock D).
-    var title: String { decides ? "Precisa de você" : "Vale saber" }
+    var title: String { section.title }
 
     func item(at offset: Int) -> TickerItem? {
         guard !items.isEmpty else { return nil }
@@ -42,46 +69,35 @@ struct TickerFocusOrder {
 struct TickerFocusDeck: View {
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.tickerLensReserve) private var lensReserve
     @FocusState private var navigating: Bool
     @FocusState private var focusedWing: UUID?
     @State private var hoveredWing: UUID?
+    @FocusState private var focusedMask: UUID?
     let controller: TickerHUDController
     let palette: TickerHUDPalette
+    /// Builds the fixed line above the cards from the deck's heading (W16S): the surface sets the heading beside its
+    /// lens segment, so the section name, the pager and the lenses share one line, as in Mock D, and only the cards
+    /// and shelves scroll, below that line. Without a band the heading line stands alone.
+    let band: (AnyView) -> AnyView
+
+    init(controller: TickerHUDController, palette: TickerHUDPalette, band: @escaping (AnyView) -> AnyView = { $0 }) {
+        self.controller = controller
+        self.palette = palette
+        self.band = band
+    }
 
     var body: some View {
         let order = controller.focusOrder
-        let news = order.news
         GeometryReader { proxy in
             let compact = proxy.size.height < max(640, 520 * metrics.text)
-            let inset: CGFloat = compact ? 8 : 28
             let margin: CGFloat = proxy.size.width < 1200 ? 20 : 32
-            let width = max(1, proxy.size.width - 2 * margin)
-            ScrollView {
-                VStack(alignment: .leading, spacing: compact ? 8 : 16) {
-                    if order.items.isEmpty {
-                        TickerRadarEmpty(title: TickerRadarChrome.emptyTitle(
-                            filtered: !controller.state.pinnedFilters.isEmpty || controller.browsing))
-                            .frame(maxHeight: .infinity)
-                    } else {
-                        heading(order, width: width)
-                        if news.isEmpty { Spacer(minLength: 0) }
-                        cards(order, width: width)
-                            .animation(reduceMotion ? nil : MiniBoxTheme.Motion.settle,
-                                       value: order.item(at: 0)?.id)
-                        Spacer(minLength: 0)
-                    }
-                    if !news.isEmpty {
-                        title("Vale saber")
-                        chips(news, width: width)
-                    }
+            VStack(spacing: 0) {
+                band(AnyView(headingLine(order, margin: margin)))
+                GeometryReader { inner in
+                    scroller(order, size: inner.size, margin: margin, compact: compact)
                 }
-                .frame(width: width, alignment: .leading)
-                .frame(minHeight: max(0, proxy.size.height - inset - Self.lensLine(metrics).top))
-                .padding(.top, Self.lensLine(metrics).top).padding(.bottom, inset)
-                .padding(.horizontal, margin)
+                .tickerRadarFrame("deck.scroll")
             }
-            .scrollBounceBehavior(.basedOnSize)
         }
         .foregroundStyle(.white)
         .focusable().focusEffectDisabled().focused($navigating)
@@ -121,26 +137,72 @@ struct TickerFocusDeck: View {
             .foregroundStyle(RadarGlass.secondary).shadow(color: .black.opacity(0.5), radius: 2, y: 1)
     }
 
-    /// Where the lens segment of the surface sits: its top inset and its height (`TickerSurfaceView.lensSegment`).
-    /// The deck's heading uses the same line, so the segment never lands on the front card.
-    static func lensLine(_ metrics: MiniBoxScaleMetrics) -> (top: CGFloat, height: CGFloat) {
-        (metrics.space(26), metrics.controlHeight(30) + 2 * metrics.space(3))
+    /// The cards and the shelves: the only part of the deck that scrolls, under the heading line.
+    private func scroller(_ order: TickerFocusOrder, size: CGSize, margin: CGFloat, compact: Bool) -> some View {
+        let spacing: CGFloat = compact ? 8 : 16
+        let inset: CGFloat = compact ? 8 : 28
+        let width = max(1, size.width - 2 * margin)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: spacing) {
+                if order.items.isEmpty {
+                    let filtered = !controller.state.pinnedFilters.isEmpty || controller.browsing
+                    if !filtered, controller.archiveHandoff == .allRead {
+                        TickerAllReadView().frame(maxHeight: .infinity)
+                            .transition(.opacity)
+                    } else {
+                        TickerRadarEmpty(title: TickerRadarChrome.emptyTitle(filtered: filtered))
+                            .frame(maxHeight: .infinity)
+                    }
+                } else {
+                    if order.news.isEmpty { Spacer(minLength: 0) }
+                    cards(order, width: width)
+                        .overlay(alignment: .top) { arrival(order) }
+                        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.settle,
+                                   value: order.item(at: 0)?.id)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: controller.archiveHandoff)
+                    Spacer(minLength: 0)
+                }
+                ForEach(order.shelves) { shelf in
+                    shelfView(shelf, width: width, spacing: spacing)
+                }
+            }
+            .frame(width: width, alignment: .leading)
+            .frame(minHeight: max(0, size.height - inset - spacing))
+            .padding(.top, spacing).padding(.bottom, inset)
+            .padding(.horizontal, margin)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        // The top fade starts under the heading line; text never ends on a hard cut above the composer (W16Q).
+        .tickerRadarEdgeFade()
     }
 
-    /// One line, as in Mock D: the section name, then the pager. The keys live in the tooltips, not in a sentence.
-    private func heading(_ order: TickerFocusOrder, width: CGFloat) -> some View {
-        let layout = width < 480 * metrics.text ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+    /// The heading's height: one control line, the lens segment's height, so the pager sits level with the section
+    /// name and both sit level with the lenses.
+    static func headingHeight(_ metrics: MiniBoxScaleMetrics) -> CGFloat {
+        metrics.controlHeight(30) + 2 * metrics.space(3)
+    }
+
+    /// The heading at the deck's margin, or nothing when the deck is empty.
+    @ViewBuilder private func headingLine(_ order: TickerFocusOrder, margin: CGFloat) -> some View {
+        if !order.items.isEmpty { heading(order).padding(.leading, margin) }
+    }
+
+    /// One line, as in Mock D: the section name, then the pager. When the line has no room beside the lenses the
+    /// pager drops under the name. The keys live in the tooltips, not in a sentence.
+    private func heading(_ order: TickerFocusOrder) -> some View {
         let many = order.items.count > 1
         let keys = many ? "← → passa · Return abre" : "Return abre"
-        return layout {
-            title(order.title).lineLimit(1).minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .help(keys).accessibilityHint(keys)
-            if many { pager(order, keys: keys) }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: metrics.space(12)) {
+                title(order.title).lineLimit(1).fixedSize().help(keys).accessibilityHint(keys)
+                if many { pager(order, keys: keys) }
+            }
+            VStack(alignment: .leading, spacing: metrics.space(4)) {
+                title(order.title).lineLimit(1).minimumScaleFactor(0.8).help(keys).accessibilityHint(keys)
+                if many { pager(order, keys: keys).fixedSize() }
+            }
         }
-        .frame(minHeight: Self.lensLine(metrics).height)
-        // The heading line leaves the lens segment its corner.
-        .padding(.trailing, max(0, lensReserve - (width < 1160 ? 20 : 32)))
+        .frame(minHeight: Self.headingHeight(metrics))
     }
 
     private func pager(_ order: TickerFocusOrder, keys: String) -> some View {
@@ -200,18 +262,59 @@ struct TickerFocusDeck: View {
                                 .contentShape(rim)
                         }
                         .buttonStyle(.plain).focusEffectDisabled().focused($focusedWing, equals: item.id)
-                        .onHover { inside in hoveredWing = inside ? item.id : nil }
                         .accessibilityLabel("Ver " + controller.line(item))
                     }
                 }
+                .overlay(alignment: Self.maskCorner(side: side)) { mask(item, front: front, side: side) }
+                // The whole side card, its mask included, so the mask stays while the pointer moves onto it.
+                .onHover { inside in if !front { hoveredWing = inside ? item.id : (hoveredWing == item.id ? nil : hoveredWing) } }
                 .mask { wingMask(side: side, fade: Self.wingFade(wingWidth: wingWidth, exposed: exposed, size: size)) }
                 .scaleEffect(size)
                 .rotationEffect(.degrees(Double(-side * 2)))
                 .offset(x: side * (width - wingWidth) / 2)
                 .zIndex(front ? 1 : 0)
+                // W16X: an archived card leaves upward and fades; the next one rises into place.
+                .transition(Self.cardTransition(reduceMotion: reduceMotion))
             }
         }
         .frame(width: width)
+    }
+
+    /// Where a card's Teatro mask sits (W16W): the front card's free lower corner, beside its metadata line; a side
+    /// card's outer upper corner, the part that is never under the front card.
+    nonisolated static func maskCorner(side: CGFloat) -> Alignment {
+        side == 0 ? .bottomTrailing : side < 0 ? .topLeading : .topTrailing
+    }
+
+    /// The Teatro mask (`TickerTheaterEntry.cardName`) on a Foco card: always on the front card; on a side card while it is hovered or focused.
+    @ViewBuilder private func mask(_ item: TickerItem, front: Bool, side: CGFloat) -> some View {
+        let shown = front || hoveredWing == item.id || focusedWing == item.id || focusedMask == item.id
+        TickerTheaterCardMask(controller: controller, item: item)
+            .focused($focusedMask, equals: item.id)
+            .padding(front ? .trailing : side < 0 ? .leading : .trailing, front ? 26 : 22)
+            .padding(front ? .bottom : .top, front ? 24 : 22)
+            .opacity(shown ? 1 : 0).allowsHitTesting(shown)
+            .animation(reduceMotion ? nil : MiniBoxTheme.Motion.fade, value: shown)
+    }
+
+    /// The card that leaves after Arquivar lifts and fades; a card that arrives grows from slightly smaller.
+    /// With Reduce Motion both only fade.
+    static func cardTransition(reduceMotion: Bool) -> AnyTransition {
+        guard !reduceMotion else { return .opacity }
+        return .asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.94)),
+                           removal: .opacity.combined(with: .offset(y: -40)).combined(with: .scale(scale: 0.96)))
+    }
+
+    /// "Próximo · 2 de 5 · de Agente Exemplo" on the front card's top edge for a moment after Arquivar (W16X).
+    /// It sits over the card's rim, so nothing below it moves when it comes or goes.
+    @ViewBuilder private func arrival(_ order: TickerFocusOrder) -> some View {
+        if case .next(let id, _, _, _)? = controller.archiveHandoff, id == order.item(at: 0)?.id,
+           let label = controller.archiveHandoff?.label {
+            TickerArchiveArrivalLabel(text: label)
+                .offset(y: -metrics.controlHeight(30) / 2)
+                .transition(.opacity)
+                .zIndex(2)
+        }
     }
 
     /// How a side card fades under the glass front card, in the side card's own (unscaled) points:
@@ -244,6 +347,14 @@ struct TickerFocusDeck: View {
                 }
             }
             .padding(-40)
+        }
+    }
+
+    /// One section under the deck, named as in the Lista ("Pedidos por você", "Vale saber").
+    private func shelfView(_ shelf: TickerFocusOrder.Shelf, width: CGFloat, spacing: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: spacing) {
+            title(shelf.section.title)
+            chips(shelf.items, width: width)
         }
     }
 

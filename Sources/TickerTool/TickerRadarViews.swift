@@ -190,18 +190,15 @@ struct TickerRecapView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let controller: TickerHUDController
     let palette: TickerHUDPalette
-    @Environment(\.tickerLensReserve) private var lensReserve
     @State private var hovered: UUID?
 
     var body: some View {
         let recap = controller.recap
-        // The heading line leaves the lens segment its corner.
-        let reserve = max(0, lensReserve - metrics.space(18))
         ScrollView {
             VStack(alignment: .leading, spacing: metrics.space(16)) {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: metrics.space(8)) { heading(recap); Spacer(minLength: 0); periods }.padding(.trailing, reserve)
-                    VStack(alignment: .leading, spacing: metrics.space(8)) { heading(recap).padding(.trailing, reserve); periods }
+                    HStack(spacing: metrics.space(8)) { heading(recap); Spacer(minLength: 0); periods }
+                    VStack(alignment: .leading, spacing: metrics.space(8)) { heading(recap); periods }
                 }.shadow(color: .black, radius: 3, y: 1)
                 if recap.total > 0 {
                     TickerShareBar(counts: recap.counts, palette: palette).radarPanel()
