@@ -51,6 +51,8 @@ public enum MiniBoxCapabilityRegistry: Sendable {
     public static let replyRule = "Keep the same authenticated identity or reuse a unique local session_id on every call. Check ticker_inbox even for plain updates and whenever pending_human_replies appears. need_more_context is a message, never approval. Answer the note with ticker_reply using its interaction_id and response_id, even without multi_turn."
     public static let discoveryRuleLine = "Never assume a capability is unsupported from memory; check `GET /api/v1/capabilities` or `minibox_agent_instructions`, and adopt any `minibox_update` delta immediately."
 
+    /// Numbered prose still reaches Tiago, but as a sheet MiniBox built: the agent learns to send the real one.
+    public static let convertedDecisionsRule = "Decisions sent as numbered prose are converted into a sheet (IDs D1…Dn) and answered as decision_answers with converted_from_text: true and converted_decisions [{id, number, title}]; send decision_sheet directly."
     public static let decisionSheetExample = #"{"text":"Adotar a fila única?","template":"decision_sheet","full_content":"Duas filas duplicam a triagem. No piloto, a mesma equipe levou 8 minutos para classificar cada pedido em uma fila, contra 12 minutos em duas. A migração exige uma hora de trabalho e pode atrasar os pedidos em aberto. Podemos restaurar as filas anteriores se o tempo subir. Você quer adotar a fila única nesta semana?","decision_sheet":{"title":"Triagem","preselect_normal_recommendations":true,"items":[{"id":"D1","title":"Unificar as filas?","recommendation":"Usar uma fila.","meaning":"Uma equipe faz a triagem.","if_accept":"Migrar as duas filas.","if_opposite":"Manter filas separadas.","stakes":"normal","evidence":["Piloto de 8 min vs. 12 min"]}]}}"#
 
     public static let all: [MiniBoxCapability] = [
@@ -91,7 +93,8 @@ public enum MiniBoxCapabilityRegistry: Sendable {
             howToUse: """
             Use ticker_ask or ticker_post_interactive (POST /api/interactions) with template: "decision_sheet" and \
             decision_sheet: { items: [{ id, title, recommendation, stakes }] }. Only normal stakes may be preselected. \
-            Read TickerUserResponse.decision_answers by item ID. Choices are accept, opposite or change (note required for change).
+            Read TickerUserResponse.decision_answers by item ID. Choices are accept, opposite or change (note required for change). \
+            \(convertedDecisionsRule)
             """,
             examplePayload: decisionSheetExample, status: .active
         ),

@@ -92,10 +92,15 @@ public struct MiniBoxDecisionItem: Identifiable, Codable, Equatable, Sendable {
     public let oppositeLabel: String?
     public let stakes: MiniBoxDecisionStakes
     public let evidence: [String]
+    /// False only when MiniBox read the item from an agent's prose and found no recommendation:
+    /// then no tile says "Recomendado". Not part of the wire format.
+    public var marksRecommendedTile = true
 
     public init(id: String, title: String, recommendation: String, meaning: String? = nil,
                 ifAccept: String? = nil, ifOpposite: String? = nil, acceptLabel: String? = nil,
-                oppositeLabel: String? = nil, stakes: MiniBoxDecisionStakes = .normal, evidence: [String] = []) {
+                oppositeLabel: String? = nil, stakes: MiniBoxDecisionStakes = .normal, evidence: [String] = [],
+                marksRecommendedTile: Bool = true) {
+        self.marksRecommendedTile = marksRecommendedTile
         self.id = id
         self.title = title
         self.recommendation = recommendation
@@ -727,11 +732,11 @@ public struct MiniBoxDecisionSheetView: View {
                     HStack(alignment: .firstTextBaseline, spacing: space(6)) {
                         tileLabel(label, selected: selected, tone: tone)
                         Spacer(minLength: space(4))
-                        if choice == .accept { chip(P.chip(.positive, "Recomendado"), symbol: nil) }
+                        if choice == .accept, item.marksRecommendedTile { chip(P.chip(.positive, "Recomendado"), symbol: nil) }
                     }
                     VStack(alignment: .leading, spacing: space(4)) {
                         tileLabel(label, selected: selected, tone: tone)
-                        if choice == .accept { chip(P.chip(.positive, "Recomendado"), symbol: nil) }
+                        if choice == .accept, item.marksRecommendedTile { chip(P.chip(.positive, "Recomendado"), symbol: nil) }
                     }
                 }
                 if let consequence {
