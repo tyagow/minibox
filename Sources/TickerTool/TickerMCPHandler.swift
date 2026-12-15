@@ -2100,7 +2100,7 @@ public final class TickerMCPHandler {
                 if let existing = store.items.first(where: { $0.id == uuid }),
                    !canRemove(existing, principal: principal, includePinned: include) {
                     response = mcpToolResponse(
-                        text: "Forbidden: item belongs to another principal. Retry with the posting session_id and its key if enabled.",
+                        text: "Forbidden: item is pinned or belongs to another principal. Retry as its owner with include_pinned=true, using the posting session_id and its key if enabled.",
                         isError: true
                     )
                     config.recordMCPActivity(toolName: name, summary: "Forbidden dismiss", isError: true)
