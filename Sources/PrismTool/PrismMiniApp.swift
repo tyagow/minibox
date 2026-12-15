@@ -852,9 +852,10 @@ public final class PrismMiniApp: MiniApp {
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = PrismDocumentLoader.allowedContentTypes
 
-        panel.showHere()
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        openDocumentURL(url)
+        MiniBoxFilePicker.open(panel) { [weak self] urls in
+            guard let url = urls.first else { return }
+            self?.openDocumentURL(url)
+        }
     }
 
     public func openDocumentURL(_ url: URL) {

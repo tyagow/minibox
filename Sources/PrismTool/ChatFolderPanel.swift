@@ -437,8 +437,10 @@ struct PrismWorkspacePopover: View {
            let url = PrismWorkspaceStore.validateDirectory(current) {
             panel.directoryURL = url
         }
-        panel.showHere()
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        session.setWorkspacePath(url.path)
+        let target = session
+        MiniBoxFilePicker.open(panel) { urls in
+            guard let url = urls.first else { return }
+            target.setWorkspacePath(url.path)
+        }
     }
 }

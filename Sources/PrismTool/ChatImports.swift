@@ -21,9 +21,10 @@ extension ChatView {
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = PrismDocumentLoader.allowedContentTypes
 
-        panel.showHere()
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        loadDroppedFileURL(url)
+        MiniBoxFilePicker.open(panel) { urls in
+            guard let url = urls.first else { return }
+            loadDroppedFileURL(url)
+        }
     }
 
     func handleDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
