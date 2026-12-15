@@ -154,7 +154,8 @@ extension ChatView {
                 }
             }
         } else {
-            PrismStickyScroll(anchor: "prism-thread-bottom", turn: session.turns.last, count: session.turns.count, focus: window.focusTurn) {
+            PrismStickyScroll(anchor: "prism-thread-bottom", turn: session.turns.last, count: session.turns.count, focus: window.focusTurn,
+                              pageWidth: pageWidth) {
                 VStack(alignment: .leading, spacing: metrics.space(ChatStyle.Thread.turnGap)) {
                     ForEach(session.turns) { turn in
                         turnCard(turn, isLatest: turn.id == session.turns.last?.id)
@@ -191,8 +192,10 @@ extension ChatView {
     @ViewBuilder private var welcome: some View {
         if isMain {
             VStack(spacing: metrics.space(10)) {
+                // The greeting's glyph heads its words and grows with them, once: metrics.font already carries the text
+                // scale (it was font(icon(26)), text × density, 51 pt at 1.44× XL over a 32 pt title).
                 Image(systemName: session.isEphemeral ? "theatermasks.fill" : "bubble.left.fill")
-                    .font(metrics.font(metrics.icon(26))).foregroundStyle(session.isEphemeral ? PrismChatMode.web.color : prismAccent)
+                    .font(metrics.font(26)).foregroundStyle(session.isEphemeral ? PrismChatMode.web.color : prismAccent)
                 Text(session.isEphemeral ? "Conversa anônima" : "O que você quer saber?")
                     .font(metrics.font(22, weight: .semibold)).foregroundStyle(MiniBoxTheme.Obsidian.ink).multilineTextAlignment(.center)
                 if let folder = session.workspaceDisplayName {

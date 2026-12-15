@@ -49,8 +49,9 @@ struct ChatSearchPanel: View {
             results
             footer
         }
-        // Nearly opaque, so the conversation under the panel never mixes with the results.
-        .background { MiniBoxGlassBackdrop(.popover).clipShape(shape) }
+        // Opaque, so the conversation under the panel never mixes with the results, and no second blur inside the
+        // window that already blurs (DESIGN_SYSTEM §6.5).
+        .background { MiniBoxGlassBackdrop(.panel).clipShape(shape) }
         .overlay(shape.strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 1))
         .clipShape(shape)
         .shadow(color: .black.opacity(0.45), radius: 22, y: 10)

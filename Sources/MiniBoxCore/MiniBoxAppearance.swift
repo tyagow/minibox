@@ -197,6 +197,10 @@ public struct MiniBoxGlassBackdrop: View {
         case window
         /// A popover, sheet, toast or HUD card: the nearly opaque popover glass.
         case popover
+        /// A panel that floats over its own window's page (the Chat and Replay search panels). The window already took
+        /// the desktop blur, so a second blur is never drawn (§6.5); the opaque stage lies under the popover glass
+        /// instead, so nothing of the page shows through. It looks like the Sólido popover at every step.
+        case panel
     }
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -231,6 +235,11 @@ public struct MiniBoxGlassBackdrop: View {
             ZStack {
                 if blur { VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow) }
                 if veil > 0 { MiniBoxTheaterGlass.stage.opacity(veil) }
+                MiniBoxTheme.VetoGlass.popover.opacity(MiniBoxAppearanceMath.popoverOpacity(level))
+            }
+        case .panel:
+            ZStack {
+                MiniBoxTheaterGlass.stage
                 MiniBoxTheme.VetoGlass.popover.opacity(MiniBoxAppearanceMath.popoverOpacity(level))
             }
         }

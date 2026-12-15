@@ -236,7 +236,10 @@ Tiago picks how much of the desktop shows through in **Ajustes → Estilo e tema
   `minibox.prism.glassMode` (off becomes Sólido).
 - **One backdrop.** Every surface draws `MiniBoxGlassBackdrop(.window)` or `MiniBoxGlassBackdrop(.popover)`: the window shell,
   the popover shell, `.miniBoxPopoverGlass()`, `.miniAppFloatingCard`, the toast, the Chat search panel, the slash menu and the
-  Radar panes. Inside a window that already has a blur, pass `blurs: false`. The main window's `MainGlassBackdrop` reads the same level.
+  Radar panes. Inside a window that already has a blur, pass `blurs: false`. A panel that floats over its own window's
+  page (the Chat and Replay search panels) draws `MiniBoxGlassBackdrop(.panel)`: the opaque stage under the popover glass,
+  no blur, so nothing of the page shows through (a second `.behindWindow` blur used to hide it; without one, 8/255 of the
+  page leaked through the 96% fill). The main window's `MainGlassBackdrop` reads the same level.
   Because the body reads the store, an open window changes when the setting changes, with no reopen.
 - **Replay** wears the main window glass like every place (its header was a black strip before 2026-12-14). Its bars and its
   short states (off, waiting, failed) sit on `GlassShell.card`, so their words stay legible at every step.

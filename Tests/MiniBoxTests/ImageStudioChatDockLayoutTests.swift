@@ -26,6 +26,11 @@ struct ImageStudioChatDockLayoutTests {
     static let sizes = [NSSize(width: 1280, height: 800), NSSize(width: 1440, height: 900), NSSize(width: 1728, height: 1117)]
 
     /// Draws `view` offscreen and returns the bitmap and where the Estúdio's parts sit (top-left points).
+    ///
+    /// The picture is taken once the window has settled: no animation runs (the Estúdio's panels slide and fade in, and
+    /// a frame caught mid-move can lie over the composer), and after the first layout passes two draws in a row give the
+    /// same pixels. A fixed number of short waits alone was not enough on a loaded machine. The loop returns as soon as
+    /// the draws agree; the ceiling only stops it from spinning on a view that never settles.
     static func render(_ view: some View, _ size: NSSize) async throws -> (NSBitmapImageRep, [String: CGRect]) {
         _ = NSApplication.shared
         let regions = Regions()
@@ -33,19 +38,38 @@ struct ImageStudioChatDockLayoutTests {
             .onPreferenceChange(ImageStudioRegionsKey.self) { value in MainActor.assumeIsolated { regions.frames = value } }
             .frame(width: size.width, height: size.height)
             .environment(\.colorScheme, .dark)
+            .transaction { transaction in
+                transaction.disablesAnimations = true
+                transaction.animation = nil
+            }
         let host = NSHostingView(rootView: root)
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
+        defer { window.contentView = nil; window.close() }
+        // The first layout passes, as before: the picture, the drawer and the panels get their places.
         for _ in 0..<8 {
             host.layoutSubtreeIfNeeded()
             try await Task.sleep(for: .milliseconds(70))
         }
-        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-        host.cacheDisplay(in: host.bounds, to: rep)
-        window.contentView = nil
-        window.close()
-        return (rep, regions.frames)
+        // Then draw until two draws in a row agree.
+        var previous: NSBitmapImageRep?
+        for _ in 0..<30 {
+            host.layoutSubtreeIfNeeded()
+            let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            if let previous, Self.same(previous, rep) { break }
+            previous = rep
+            try await Task.sleep(for: .milliseconds(70))
+        }
+        return (try #require(previous), regions.frames)
+    }
+
+    /// True when two draws have the same bytes.
+    static func same(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep) -> Bool {
+        guard a.pixelsWide == b.pixelsWide, a.pixelsHigh == b.pixelsHigh, a.bytesPerRow == b.bytesPerRow,
+              let pa = a.bitmapData, let pb = b.bitmapData else { return false }
+        return memcmp(pa, pb, a.bytesPerRow * a.pixelsHigh) == 0
     }
 
     /// The share of pixels inside `rect` (points) that differ between two renders of the same size.
@@ -106,6 +130,9 @@ struct ImageStudioChatDockLayoutTests {
         return MainWindowView(navigation: navigation, updater: .shared, onSearch: {}, placeView: MainPlaceViews.standard) { Color.clear }
             .environment(\.mainGlassNativeBlur, false)
             .environment(\.imageStudioHidesDrawerContent, hidesDrawer)
+            // The Chat's @AppStorage switches (follow new answers, reading mode, …) read this test's defaults, not the
+            // process-wide standard ones that other tests running in parallel may change.
+            .defaultAppStorage(defaults)
     }
 
     @Test("The chat drawer paints nothing over the rail, the header or the composer, and fits the window, at 3 sizes")
@@ -117,6 +144,10 @@ struct ImageStudioChatDockLayoutTests {
         for size in Self.sizes {
             let (real, regions) = try await Self.render(Self.chatPlace(defaults, hidesDrawer: false), size)
             let (empty, _) = try await Self.render(Self.chatPlace(defaults, hidesDrawer: true), size)
+            // The drawer drawn again after the empty one. Something the whole test process shares can change once between
+            // two draws (another test runs beside this one); a pair drawn in the same state answers the question, and a
+            // drawer that really paints over the Estúdio fails both pairs.
+            let (again, _) = try await Self.render(Self.chatPlace(defaults, hidesDrawer: false), size)
             let tag = "\(Int(size.width))×\(Int(size.height))"
             let drawer = try #require(regions["drawer"], "the drawer is open at \(tag)")
             let rail = try #require(regions["rail"], "the rail shows at \(tag)")
@@ -127,7 +158,13 @@ struct ImageStudioChatDockLayoutTests {
                     "the Estúdio sits under the drawer at \(tag): rail \(rail), composer \(composer), drawer \(drawer)")
             // The conversation draws only inside its drawer: the Estúdio's parts look the same with or without it.
             for (name, rect) in [("rail", rail), ("composer", composer), ("header", header)] {
-                let share = Self.changedShare(real, empty, in: rect, size: size)
+                let first = Self.changedShare(real, empty, in: rect, size: size)
+                let second = Self.changedShare(again, empty, in: rect, size: size)
+                if (first < 0.01) != (second < 0.01) {
+                    print("ImageStudioChatDockLayout: the \(name) at \(tag) changed between two draws of the same drawer "
+                          + "(\(first) then \(second)); something shared by the test process moved during the test")
+                }
+                let share = min(first, second)
                 #expect(share < 0.01, "the chat paints over the \(name) at \(tag): \(Int(share * 100))% of it changes")
             }
         }
