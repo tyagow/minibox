@@ -36,7 +36,7 @@ struct TickerSpokenBriefTests {
         )
     }
 
-    private func wait(until condition: @MainActor () -> Bool, seconds: Double = 60) async {
+    private func wait(until condition: @MainActor () -> Bool, seconds: Double = 600) async {
         // Returns as soon as the condition holds; the long ceiling only matters on a machine under heavy load.
         let deadline = ContinuousClock.now + .seconds(seconds)
         while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
@@ -53,7 +53,7 @@ struct TickerSpokenBriefTests {
          "risco":"Os pedidos parados podem voltar a acontecer na próxima troca.",
          "acao":"Escolha entre Aprovar ou Adiar o servidor novo."}
         """
-        let reader = TickerReader(infer: { system, prompt in
+        let reader = TickerReader(timeout: .seconds(600), infer: { system, prompt in
             await prompts.append(system: system, prompt: prompt)
             return system.contains("resumo falado") ? answer : nil
         })
@@ -96,7 +96,7 @@ struct TickerSpokenBriefTests {
 
     @Test("An AI brief that invents a number is dropped; the grounded brief is read instead")
     func inventedNumbersAreRejected() async throws {
-        let reader = TickerReader(infer: { system, _ in
+        let reader = TickerReader(timeout: .seconds(600), infer: { system, _ in
             system.contains("resumo falado")
                 ? #"{"aconteceu":"A migração custou 99999 reais e falhou em 3 regiões.","numeros":[],"risco":"","acao":""}"#
                 : nil

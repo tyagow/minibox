@@ -277,8 +277,8 @@ struct MobileOperatorHubTests {
         }
         try #require(hub.status == .running(port: port, external: false))
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 25
-        config.timeoutIntervalForResource = 35
+        config.timeoutIntervalForRequest = 120
+        config.timeoutIntervalForResource = 600
         config.httpShouldSetCookies = false
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }

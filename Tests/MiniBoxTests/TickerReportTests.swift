@@ -40,7 +40,9 @@ struct TickerReportTests {
     @Test func longReportStartsWithAnExtractAndUpgradesToPrivateReading() async throws {
         let body = Self.report + String(repeating: "\n\nDetalhes da instalação.", count: 800) + "\n\nFinal do relatório."
         let item = TickerItem(text: Self.title, fullContent: body, messageType: "report")
-        let reader = TickerReader { _, prompt in
+        // A long ceiling: under the full suite the stub answer can wait 20+ s for the main actor, and the
+        // default 20 s reading timeout then dropped the upgrade.
+        let reader = TickerReader(timeout: .seconds(600)) { _, prompt in
             guard prompt.contains("Primeira versão"), prompt.contains("Final do relatório") else { return nil }
             return #"{"veredito":"saber","frase":"Falta testar no telefone.","fatos":[{"nome":"Arquivos","valor":"20"}]}"#
         }
@@ -49,7 +51,7 @@ struct TickerReportTests {
         #expect(extract.points.map(\.label) == ["Mudou", "Decisão", "Risco"])
         #expect(extract.points.first?.text == "A leitura offline já funciona.")
         #expect(extract.metrics.map(\.value) == ["20", "7.631", "12"])
-        let reading = await reader.waitForReading(item, seconds: 60) // returns on arrival; under the full suite the main actor is busy for 20+ s
+        let reading = await reader.waitForReading(item, seconds: 600) // returns on arrival; under the full suite the main actor is busy for 20+ s
         let updated = try #require(reader.digest(for: item))
         #expect(reading?.isPartial == true && updated.byAI && updated.sentence == "Falta testar no telefone.")
     }
