@@ -385,7 +385,7 @@ struct TickerConversationView: View {
                 .lineLimit(isLong && !expanded.contains(line.id) ? 5 : nil)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             if isLong, !expanded.contains(line.id) {
-                Button("Ver tudo") { expanded.insert(line.id) }.foregroundStyle(RadarGlass.amber).font(metrics.font(.callout))
+                Button("Ver tudo") { expanded.insert(line.id) }.buttonStyle(.plain).foregroundStyle(RadarGlass.amber).font(metrics.font(.callout))
             }
         }
         .padding(.leading, metrics.space(11)).padding(.trailing, metrics.space(16))

@@ -124,6 +124,12 @@ An icon button may round to a share of its side (`side * 0.32`) so its shape sta
   it. Host it as `MiniBoxScaledRoot(view)` so it reads the text size and follows changes live; a panel of fixed size grows its
   frame with `metrics.text` too.
 - **Controls**: `metrics.controlHeight(28)` is the smallest target (STYLE_GUIDE §6.3), 30–32 is better. Fields are 32.
+- **Native controls do not follow the text size.** The AppKit push button (24 pt), pop-up, segmented control, switch knob,
+  stepper and borderless menu keep the system size whatever `.font` says. Use the drawn ones in `MiniBoxScaledControls.swift`:
+  `.buttonStyle(.miniBoxSecondary)` / `.miniBoxPrimary` / `.miniBoxDestructive` (R18 pairs from `actionToken(for:)`),
+  `.textFieldStyle(.miniBoxField)`, `.toggleStyle(.miniBoxSwitch)` / `.miniBoxLabeledSwitch`, `MiniBoxMenuPicker`,
+  `MiniBoxSegmentedPicker` and `.miniBoxDrawnMenu()`. Each keeps the native height at 1.0× and grows with `metrics.text`.
+  `MiniBoxPopoverShell` gives an unstyled button `.miniBoxSecondary`. Ajustes keeps the macOS Settings controls.
 - **Glass shell sizes** (main window only): place 12 · title 23 · headline 16 · body 14 · gap 16 · inset 16 · margin 18 (`GlassShell`).
 
 ---
@@ -288,6 +294,10 @@ Add a file to the test's `guarded` list once it is moved onto tokens.
   are counted per file outside `MiniBoxTheme.swift`, `MiniBoxDesignTokens.swift` and `MiniBoxWindowShell.swift`. The counts
   (2026-12-14: 148 colors in 28 files, 159 radii in 25, 75 springs in 27) can only go down: a file over its number fails, and a
   file under it fails until its number is lowered.
+- Native control styles (`.bordered`, `.borderedProminent`, `.switch`, `.roundedBorder`, `.menu`/`.segmented` pickers,
+  `Stepper`, `.borderlessButton` menus) are counted per file in `nativeControls`, and `Button("…")` without a style in its
+  own chain in `unstyledButtons`. 2026-12-15: 12 native styles in 5 files (Ajustes, Disk Sweep, two views shown nowhere),
+  down from 31 in 18; 63 unstyled text buttons in 18 files, down from 67. Both only go down.
 - Fixed font sizes (`.system(size:`) are counted the same way in `fontSizeLiterals`, outside the token files and
   `MiniBoxDisplayScale.swift`. 2026-12-15: 59 in 16 files, of which 41 wait in the Estúdio and the Radar rail and 18 are glyphs
   in boxes of fixed size or marks on a screen picture, each with its reason on the line.

@@ -1199,59 +1199,55 @@ struct TickerQuickPostView: View {
             .miniBoxWindowDragHandle()
 
             // Headline
+            // Drawn field, segments and buttons: they grow with the text size like the words (docs/DESIGN_SYSTEM.md §4).
             TextField("Aviso, novidade ou lembrete…", text: $headline)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.miniBoxField)
                 .font(metrics.font(13, design: config.fontStyle.fontDesign))
                 .focused($headlineFocused)
                 .onSubmit(submitIfValid)
 
             // Optional Details
             TextField("Contexto ou detalhes (opcional)…", text: $details, axis: .vertical)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.miniBoxField)
                 .font(metrics.font(11.5))
                 .lineLimit(2...4)
 
             // Source, Channel & Priority Row
             HStack(spacing: 8) {
                 TextField("Origem", text: $source)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.miniBoxField)
                     .font(metrics.font(11.5))
-                    .frame(width: 108)
+                    .frame(width: 108 * metrics.text)
 
                 HStack(spacing: 3) {
                     Text("#")
                         .font(metrics.font(11, weight: .semibold, design: .monospaced))
                         .foregroundStyle(palette.tertiaryText)
                     TextField("canal", text: $channel)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.miniBoxField)
                         .font(metrics.font(11.5, design: .monospaced))
                 }
-                .frame(width: 112)
+                .frame(width: 112 * metrics.text)
 
-                Picker("", selection: $priority) {
-                    ForEach(TickerPriority.allCases) { p in
-                        Text(p.displayName).tag(p)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                MiniBoxSegmentedPicker("Prioridade", selection: $priority, options: TickerPriority.allCases) { $0.displayName }
             }
 
             // Optional Link & Submit Row
             HStack(spacing: 8) {
                 TextField("Link https:// (opcional)…", text: $linkURL)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.miniBoxField)
                     .font(metrics.font(11.5, design: .monospaced))
                     .onSubmit(submitIfValid)
 
                 Button("Cancelar", action: onCancel)
+                    .buttonStyle(.miniBoxSecondary)
                     .keyboardShortcut(.cancelAction)
 
+                // The R18 primary pair, not the coral accent: white on coral is under 4.5:1.
                 Button("Publicar") {
                     submitIfValid()
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(palette.accent)
+                .buttonStyle(.miniBoxPrimary)
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(!canSubmit)
             }

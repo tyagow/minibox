@@ -335,28 +335,22 @@ struct TickerAIChannelFilterButton: View {
 
     private var filterPopover: some View {
         VStack(alignment: .leading, spacing: metrics.space(10)) {
-            Picker("Data", selection: $filter.dateWindow) {
-                ForEach(TickerDateFilter.allCases) { Text($0.label).tag($0) }
-            }
-            Picker("Tipo", selection: $filter.contractType) {
-                ForEach(TickerContractFilter.allCases) { Text($0.label).tag($0) }
-            }
-            Picker("Status", selection: $filter.status) {
-                ForEach(TickerStatusFilter.allCases) { Text($0.label).tag($0) }
-            }
+            // Drawn menus and button: the system pop-up keeps 13 pt whatever the text size.
+            MiniBoxMenuPicker("Data", selection: $filter.dateWindow, options: TickerDateFilter.allCases) { $0.label }
+            MiniBoxMenuPicker("Tipo", selection: $filter.contractType, options: TickerContractFilter.allCases) { $0.label }
+            MiniBoxMenuPicker("Status", selection: $filter.status, options: TickerStatusFilter.allCases) { $0.label }
             if filter.hasRefinements {
                 Button {
                     filter.clearRefinements()
                 } label: {
                     Label("Limpar filtros", systemImage: "xmark.circle")
                         .font(metrics.font(12, weight: .semibold))
-                        .frame(minHeight: metrics.space(28))
                 }
+                .buttonStyle(.miniBoxSecondary)
                 .help("Voltar para qualquer data, tipo e status")
                 .accessibilityLabel("Limpar filtros")
             }
         }
-        .pickerStyle(.menu)
         .font(metrics.font(12))
         .padding(metrics.space(14))
         .frame(minWidth: metrics.space(260))

@@ -99,9 +99,15 @@ struct TickerAgentSpace: View {
                 Button("Todas as conversas") { select(nil) }
                 ForEach(sources) { entry in Button(entry.name) { select(entry.id) } }
             } label: {
-                Text(name).font(metrics.font(21, weight: .semibold)).lineLimit(1)
+                // Drawn label: the system borderless menu draws its title at 13 pt and ignores this font.
+                HStack(spacing: metrics.space(6)) {
+                    Text(name).font(metrics.font(21, weight: .semibold)).lineLimit(1)
+                    Image(systemName: "chevron.down").font(metrics.font(12, weight: .semibold))
+                        .foregroundStyle(RadarGlass.secondary).accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
             }
-            .menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true)
+            .miniBoxDrawnMenu().fixedSize(horizontal: false, vertical: true)
             Spacer()
             if agent != nil, selectedCard == nil {
                 TickerSourceButton(reader: controller.reader, name: name)

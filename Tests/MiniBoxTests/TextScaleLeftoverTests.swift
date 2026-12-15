@@ -26,6 +26,40 @@ struct TextScaleLeftoverTests {
         #expect(large.width > small.width * 1.3)
     }
 
+    /// The AppKit push button, segmented control and switch keep 24 pt at every text size (W15Y). The drawn ones keep that
+    /// height at 1.0× and grow with the text, so "Cancelar" and "Enviar" no longer sit small beside 1.44× words.
+    @Test func drawnControlsKeepTheNativeHeightAndGrow() throws {
+        func heights(_ view: some View) throws -> (CGFloat, CGFloat) {
+            let small = try size(view.fixedSize().environment(\.miniboxScale, MiniBoxScaleMetrics(text: 1)))
+            let large = try size(view.fixedSize().environment(\.miniboxScale, MiniBoxScaleMetrics(text: 1.44)))
+            return (small.height, large.height)
+        }
+        let button = try heights(Button("Cancelar") {}.buttonStyle(.miniBoxSecondary))
+        #expect(abs(button.0 - 24) <= 2)
+        #expect(abs(button.1 - 24 * 1.44) < 1.5)
+        let small = try heights(Button("Copiar") {}.buttonStyle(.miniBoxPrimary).controlSize(.small))
+        #expect(abs(small.0 - 20) <= 2)
+        let segments = try heights(MiniBoxSegmentedPicker("Prioridade", selection: .constant(1), options: [1, 2, 3]) { "Opção \($0)" })
+        #expect(abs(segments.0 - 24) <= 2)
+        #expect(segments.1 > segments.0 * 1.35)
+        let toggle = try heights(Toggle("Mostrar", isOn: .constant(true)).toggleStyle(.miniBoxSwitch))
+        #expect(abs(toggle.0 - 24) <= 2)
+        #expect(toggle.1 > toggle.0 * 1.35)
+        let field = try heights(MiniBoxMenuField(title: "Qualquer data"))
+        #expect(abs(field.0 - 24) <= 2)
+        #expect(field.1 > field.0 * 1.35)
+    }
+
+    /// The push button colors are the R18 pairs: never white on a place accent.
+    @Test func drawnPushButtonsUseTheContrastPairs() {
+        for role in [MiniBoxTheme.ActionRole.secondary, .primary, .destructive] {
+            let ratio = MiniBoxTheme.actionToken(for: role).contrastRatio
+            #expect(ratio >= (role == .secondary ? 4.5 : 5.3), "\(role) is \(ratio):1")
+        }
+        #expect(MiniBoxPushButtonStyle.miniBoxPrimary.role == .primary)
+        #expect(MiniBoxPushButtonStyle.miniBoxSecondary.role == .secondary)
+    }
+
     /// The stalled card's step labels may shrink to fit a narrow column. A parent stack short on height used that to
     /// squeeze them (tiny labels at 1.44× in XL) instead of growing the card.
     @Test func stalledDeliveryCardKeepsItsHeightInATightStack() async throws {

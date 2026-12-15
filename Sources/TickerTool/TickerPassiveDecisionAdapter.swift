@@ -317,7 +317,7 @@ struct TickerPassiveDecisionAdapterView: View {
                     get: { notes[decision.number] ?? "" },
                     set: { notes[decision.number] = $0 }
                 ))
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.miniBoxField)
                 .font(metrics.font(12))
                 .padding(.leading, metrics.space(18))
                 .accessibilityLabel("Ajuste da decisão \(decision.number)")

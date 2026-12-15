@@ -167,6 +167,7 @@ struct TickerDynamicCardView: View {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(tsv, forType: .string)
                 } label: { Label("Copiar", systemImage: "doc.on.doc") }
+                .buttonStyle(.miniBoxSecondary).controlSize(.small)
             }
             ScrollView(.horizontal) {
                 Grid(alignment: .leading, horizontalSpacing: metrics.space(20), verticalSpacing: metrics.space(7)) {
@@ -202,8 +203,10 @@ struct TickerDynamicCardView: View {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(tsv, forType: .string)
                 } label: {
-                    Label("Copiar", systemImage: "doc.on.doc").font(metrics.font(.caption))
-                }.help("Copiar tabela para uma planilha")
+                    Label("Copiar", systemImage: "doc.on.doc")
+                }
+                .buttonStyle(.miniBoxSecondary).controlSize(.small)
+                .help("Copiar tabela para uma planilha")
             }
 
             VStack(alignment: .leading, spacing: 0) {

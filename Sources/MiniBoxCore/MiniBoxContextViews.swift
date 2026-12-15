@@ -116,6 +116,7 @@ public struct MiniBoxContextPanel: View {
                     Button("Novo bloco") { editing = .init(title: "", body: "") }
                 }) {
                     TextField("Buscar @skill, contexto ou persona", text: $search)
+                        .textFieldStyle(.miniBoxField)
                 }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: metrics.space(8)) {
@@ -198,9 +199,9 @@ public struct MiniBoxContextPanel: View {
             Button("Voltar") { editing = nil }
         } else if let value = Binding($editing) {
             TextField("Nome do bloco", text: value.title)
-            Picker("Tipo", selection: value.kind) {
-                ForEach(MiniBoxContextVault.Entry.Kind.allCases.filter { $0 != .skill }, id: \.self) { Text($0.rawValue) }
-            }.pickerStyle(.segmented)
+                .textFieldStyle(.miniBoxField)
+            MiniBoxSegmentedPicker("Tipo", selection: value.kind,
+                                   options: MiniBoxContextVault.Entry.Kind.allCases.filter { $0 != .skill }) { $0.rawValue }
             TextEditor(text: value.body).font(metrics.font(.body))
                 .frame(height: inPopover ? metrics.controlHeight(compact ? 188 : 308) : nil)
             HStack {
@@ -208,6 +209,7 @@ public struct MiniBoxContextPanel: View {
                 Spacer()
                 Text("\(entry.body.utf8.count) / 65536 bytes").font(metrics.font(.caption))
                 Button("Salvar") { vault.upsert(entry); editing = nil }
+                    .buttonStyle(.miniBoxPrimary)
                     .disabled(entry.title.isEmpty || entry.title.count > 80 || entry.body.isEmpty || entry.body.utf8.count > MiniBoxContextVault.byteLimit)
             }
         }

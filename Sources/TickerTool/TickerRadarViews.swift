@@ -224,6 +224,7 @@ struct TickerRecapView: View {
             ForEach([15, 30, 60, 240], id: \.self) { minutes in
                 let isOn = controller.layout.recapMinutes == minutes
                 Button(minutes < 60 ? "\(minutes) min" : "\(minutes / 60) h") { controller.layout.recapMinutes = minutes }
+                    .buttonStyle(.plain)
                     .font(metrics.font(.callout).weight(.semibold)).fixedSize()
                     .foregroundStyle(isOn ? palette.primaryText : palette.tertiaryText)
                     .padding(.horizontal, metrics.space(8)).frame(minHeight: metrics.controlHeight(26))
@@ -385,6 +386,7 @@ struct TickerDecisionBar: View {
             Image(systemName: symbol).font(metrics.iconFont(13, weight: .semibold))
                 .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28)).contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .foregroundStyle(palette.secondaryText).opacity(isOn ? 1 : 0.3).disabled(!isOn)
         .miniBoxIconLabel(name: title, shortcut: offset < 0 ? "K" : "J", side: .bottom)
     }
@@ -445,7 +447,7 @@ struct TickerRadarOptions: View {
                     HStack {
                         Text(detail.title)
                         Spacer(minLength: 0)
-                        Toggle(detail.title, isOn: shows(detail)).toggleStyle(.switch).controlSize(.small).labelsHidden()
+                        Toggle(detail.title, isOn: shows(detail)).toggleStyle(.miniBoxSwitch).controlSize(.small)
                     }
                 }
             }

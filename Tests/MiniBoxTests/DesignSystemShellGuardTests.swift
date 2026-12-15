@@ -147,6 +147,72 @@ struct DesignSystemShellGuardTests {
                      use: "metrics.font(_:weight:design:) or metrics.iconFont(_:weight:design:)", skipping: Self.fontTokenFiles)
     }
 
+    /// AppKit control styles that keep the system size whatever the text size (W15Y probe on macOS 26: push buttons stay
+    /// 24 pt, pop-ups, segments and switch knobs keep theirs, the borderless menu draws its title at 13 pt). Use
+    /// `.miniBoxSecondary` / `.miniBoxPrimary`, `.miniBoxField`, `.miniBoxSwitch`, `MiniBoxMenuPicker`,
+    /// `MiniBoxSegmentedPicker` or `.miniBoxDrawnMenu()` (MiniBoxScaledControls.swift).
+    static let nativeControlPattern = #"\.buttonStyle\(\.(?:bordered|borderedProminent|automatic|borderless|link)\)|\.toggleStyle\(\.(?:switch|checkbox)\)|\.textFieldStyle\(\.roundedBorder\)|\.pickerStyle\(\.(?:menu|segmented)\)|\bStepper\(|\.menuStyle\(\.borderlessButton\)"#
+    /// `Button("…")` with words, as the start of a statement whose modifier chain sets no `.buttonStyle(`.
+    static let textButtonPattern = #"(?<![A-Za-z_.])Button\("[^"]"#
+
+    @Test("No file gains a native control that keeps the system size: controls grow with the text")
+    func nativeControlStyles() {
+        Self.ratchet(Self.nativeControlPattern, Self.nativeControls, "native control style",
+                     use: ".buttonStyle(.miniBoxSecondary), .textFieldStyle(.miniBoxField), .toggleStyle(.miniBoxSwitch), MiniBoxMenuPicker or MiniBoxSegmentedPicker",
+                     skipping: [])
+    }
+
+    /// An unstyled text button is an AppKit push button unless a parent sets a style. A file that inherits `.plain` from a
+    /// parent still counts here; giving the button its own style lowers the count. Menu and context-menu items count too.
+    @Test("No file gains an unstyled text button: say its style where it is made")
+    func unstyledTextButtons() {
+        var found: [String: Int] = [:]
+        for (file, lines) in Self.sources {
+            let n = Self.unstyledTextButtons(in: lines)
+            if n > 0 { found[file] = n }
+        }
+        for (file, n) in found.sorted(by: { $0.key < $1.key }) {
+            let limit = Self.unstyledButtons[file] ?? 0
+            #expect(n <= limit, "\(file) has \(n) unstyled text buttons, allowed \(limit): add .buttonStyle(.miniBoxSecondary), .miniBoxPrimary or .plain")
+            #expect(n >= limit, "\(file) dropped to \(n) unstyled text buttons: lower its number in DesignSystemShellGuardTests to \(n)")
+        }
+        for file in Self.unstyledButtons.keys where found[file] == nil {
+            Issue.record("\(file) has no unstyled text button any more: remove it from DesignSystemShellGuardTests.unstyledButtons")
+        }
+    }
+
+    /// Counts `Button("…")` statements whose own modifier chain (the lines that follow and start with `.` or `}.`, after the
+    /// closure closes) has no `.buttonStyle(`.
+    static func unstyledTextButtons(in lines: [String]) -> Int {
+        let regex = Self.regex(Self.textButtonPattern)
+        func braces(_ line: String) -> Int { line.filter { $0 == "{" }.count - line.filter { $0 == "}" }.count }
+        var total = 0
+        for (index, line) in lines.enumerated() {
+            for match in regex.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
+                guard let range = Range(match.range, in: line) else { continue }
+                let rest = String(line[range.lowerBound...])
+                var depth = braces(rest)
+                var styled = rest.contains(".buttonStyle(")
+                var next = index + 1
+                while !styled, next < lines.count {
+                    let following = lines[next]
+                    if depth > 0 {
+                        depth += braces(following)
+                        if depth <= 0, following.contains(".buttonStyle(") { styled = true }
+                    } else if following.hasPrefix(".") || following.hasPrefix("}.") {
+                        styled = following.contains(".buttonStyle(")
+                        depth += braces(following)
+                    } else {
+                        break
+                    }
+                    next += 1
+                }
+                if !styled { total += 1 }
+            }
+        }
+        return total
+    }
+
     @Test("The guard sees literals when they are there")
     func guardSeesLiterals() {
         let sample = ["let a = Color(red: 1, green: 0, blue: 0)", "RoundedRectangle(cornerRadius: 9)",
@@ -157,6 +223,12 @@ struct DesignSystemShellGuardTests {
         #expect(Self.count(Self.regex(Self.radiusPattern), in: lines) == 1)
         #expect(Self.count(Self.regex(Self.springPattern), in: lines) == 1)
         #expect(Self.count(Self.regex(Self.fontSizePattern), in: lines) == 1)
+        let controls = Self.code(["Button(\"Enviar\") {}.buttonStyle(.borderedProminent)", "Toggle(\"A\", isOn: $a).toggleStyle(.switch)",
+                                  "Button(\"Cancelar\") {", "dismiss()", "}", ".keyboardShortcut(.cancelAction)",
+                                  "Button(\"Salvar\") { save() }", ".buttonStyle(.miniBoxPrimary)", "Button(\"\") {}.keyboardShortcut(\"f\")"]
+            .joined(separator: "\n"))
+        #expect(Self.count(Self.regex(Self.nativeControlPattern), in: controls) == 2)
+        #expect(Self.unstyledTextButtons(in: controls) == 1, "only Cancelar has no style in its own chain; the empty shortcut button is skipped")
         #expect(Self.sources.count > 100, "the Sources walk found too few files")
     }
 
@@ -309,6 +381,39 @@ struct DesignSystemShellGuardTests {
         "Sources/TickerTool/TickerHUDWindow.swift": 1,
         "Sources/TickerTool/TickerSurfaceView.swift": 1,
         "Sources/TickerTool/TickerVisualComponents.swift": 1,
+    ]
+
+    /// Native control styles left on 2026-12-15 (W15Y), down from 31 in 18 files: Ajustes keeps the macOS Settings
+    /// controls, the Disk Sweep is outside the Veto, and `MiniBoxModelPicker` and `MiniAppEntityShareMenu` are shown nowhere.
+    static let nativeControls: [String: Int] = [
+        "Sources/DiskSweepTool/DiskSweepMainView.swift": 2,
+        "Sources/MiniBoxApp/MobileSettingsView.swift": 2,
+        "Sources/MiniBoxApp/Settings/ReplaySettingsView.swift": 2,
+        "Sources/MiniBoxCore/MiniBoxEntityShareMenu.swift": 1,
+        "Sources/MiniBoxCore/MiniBoxModelCatalog.swift": 5,
+    ]
+
+    /// Unstyled text buttons left on 2026-12-15 (W15Y), down from 67 in 21 files. Most are menu or context-menu items, hidden
+    /// keyboard-shortcut buttons, Ajustes, the Estúdio (waits on its redesign) or buttons under a parent `.plain`.
+    static let unstyledButtons: [String: Int] = [
+        "Sources/MiniBoxApp/MobileSettingsView.swift": 5,
+        "Sources/MiniBoxApp/Settings/AIConnections.swift": 1,
+        "Sources/MiniBoxApp/Settings/ImageStudioSettingsView.swift": 2,
+        "Sources/MiniBoxApp/Settings/SettingDetails.swift": 1,
+        "Sources/MiniBoxCore/MiniBoxContextViews.swift": 6,
+        "Sources/MiniBoxCore/MiniBoxScaleControls.swift": 3,
+        "Sources/MiniBoxCore/MiniBoxVisualMockSandbox.swift": 2,
+        "Sources/PrismTool/ChatComposer.swift": 2,
+        "Sources/PrismTool/ChatImageStudioView.swift": 4,
+        "Sources/PrismTool/ImageStudioSidebar.swift": 9,
+        "Sources/PrismTool/PrismCalmView.swift": 2,
+        "Sources/PrismTool/PrismVisualCanvasView.swift": 2,
+        "Sources/SnapShotTool/PinnedImageWindow.swift": 5,
+        "Sources/SnapShotTool/SnapShotPage.swift": 6,
+        "Sources/TickerTool/TickerAgentSpace.swift": 2,
+        "Sources/TickerTool/TickerContextPicker.swift": 1,
+        "Sources/TickerTool/TickerDock.swift": 1,
+        "Sources/TickerTool/TickerRadarRow.swift": 9,
     ]
 
     // MARK: Motion respects Reduce Motion (2026-12-15)
