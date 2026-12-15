@@ -92,12 +92,12 @@ enum MainPlaceViews {
 
 /// The colors of the glass shell. Darkroom is the near-black of a pressed bar button; the badges keep dark ink.
 enum MainGlassPalette {
-    static let darkroomSRGB = MiniBoxTheme.SRGB(r: 5 / 255, g: 5 / 255, b: 7 / 255)
+    static let darkroomSRGB = MiniBoxTheme.Obsidian.RGB.void
     static let darkInkSRGB = MiniBoxTheme.Obsidian.RGB.darkInk
     static let badgeCoralSRGB = MiniBoxTheme.PlaceAccent.radar
     static let badgeAmberSRGB = MiniBoxTheme.signalAmberSRGB
     /// The inactive places on the shaded capsule.
-    static let quietSRGB = MiniBoxTheme.SRGB(r: 0.84, g: 0.88, b: 0.94)
+    static let quietSRGB = MiniBoxTheaterGlass.stageMuted
 
     static let darkroom = darkroomSRGB.color
     static let quiet = quietSRGB.color

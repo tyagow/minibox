@@ -305,7 +305,7 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
             title: "Costura · \(stitchedSegments.count) recorte\(stitchedSegments.count == 1 ? "" : "s") guardado\(stitchedSegments.count == 1 ? "" : "s")",
             subtitle: "Selecione outra região (em qualquer monitor) e aperte Enter",
             symbolName: "rectangle.stack.badge.plus",
-            accent: Color(red: 0.42, green: 0.86, blue: 1.0),
+            accent: MiniBoxTheme.PlaceAccent.snapshot.color,
             duration: 2.2
         )
         return true

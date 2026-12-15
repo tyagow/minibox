@@ -599,8 +599,8 @@ struct MiniBoxCenterBloom: View {
         .frame(maxWidth: MiniBoxCenterLayout.nameLength * layout.scale)
         .fixedSize()
         .padding(.horizontal, (isStacked && !isHot ? 8 : 11) * layout.scale).padding(.vertical, 5.5 * layout.scale)
-        .background(isHot ? Ink.lifted : Ink.body.opacity(0.94), in: RoundedRectangle(cornerRadius: 12 * layout.scale, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12 * layout.scale, style: .continuous)
+        .background(isHot ? Ink.lifted : Ink.body.opacity(0.94), in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card * layout.scale, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card * layout.scale, style: .continuous)
             .strokeBorder(isHot ? action.color.opacity(0.6) : .white.opacity(0.1)))
         .shadow(color: .black.opacity(0.35), radius: 6 * layout.scale, y: 2 * layout.scale)
     }

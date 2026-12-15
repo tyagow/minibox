@@ -85,7 +85,7 @@ struct ReplaySettingsView: View {
                 Label("Limpar buffer agora", systemImage: "trash")
                     .foregroundStyle(token.foregroundColor)
                     .padding(.horizontal, scale.space(10)).frame(minHeight: 30 * scale.text)
-                    .background(token.backgroundColor, in: RoundedRectangle(cornerRadius: 7))
+                    .background(token.backgroundColor, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control))
             }.buttonStyle(.plain)
             if let clearError { Text(clearError) }
         }

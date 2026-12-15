@@ -10,11 +10,10 @@ import SwiftUI
 public enum TickerTheme {
     /// Refined Broadcast Slate-Sky accent for MiniBox sidebar & defaults.
     public static let accent = Color(red: 0.24, green: 0.62, blue: 0.88)
-    public static let accentDeep = Color(red: 0.14, green: 0.46, blue: 0.72)
     /// Radar is warm because AIs call the user. Chat is violet because the user calls the AI.
     public static let radar = MiniBoxTheme.PlaceAccent.radar.color
-    public static let breaking = Color(red: 0.88, green: 0.31, blue: 0.25)
-    public static let urgent = Color(red: 0.90, green: 0.60, blue: 0.18)
+    public static let breaking = MiniBoxTheme.signalCritical
+    public static let urgent = MiniBoxTheme.signalAmber
 }
 
 public enum TickerDefaultsKey {
@@ -703,17 +702,6 @@ public enum TickerIncidentStatus: String, CaseIterable, Identifiable, Codable, S
         }
     }
 
-    public var color: Color {
-        switch self {
-        case .detected: return Color(red: 0.98, green: 0.28, blue: 0.24)
-        case .investigating: return Color(red: 0.96, green: 0.62, blue: 0.14)
-        case .mitigating: return Color(red: 0.25, green: 0.62, blue: 0.98)
-        case .blocked: return Color(red: 0.16, green: 0.78, blue: 0.48)
-        case .resolved: return Color(red: 0.48, green: 0.54, blue: 0.62)
-        case .advisory: return Color(red: 0.56, green: 0.48, blue: 0.96)
-        }
-    }
-
     public static func normalized(from raw: String?) -> TickerIncidentStatus? {
         guard let raw else { return nil }
         switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
@@ -737,9 +725,9 @@ public enum TickerMetricTone: String, Codable, Equatable, Sendable {
     public var color: Color {
         switch self {
         case .normal: return .primary
-        case .good: return Color(red: 0.16, green: 0.78, blue: 0.48)
-        case .warning: return Color(red: 0.96, green: 0.62, blue: 0.14)
-        case .critical: return Color(red: 0.98, green: 0.28, blue: 0.24)
+        case .good: return MiniBoxTheme.signalGreen
+        case .warning: return MiniBoxTheme.signalAmber
+        case .critical: return MiniBoxTheme.signalCritical
         }
     }
 }

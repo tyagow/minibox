@@ -97,7 +97,7 @@ struct TickerKPITile: View {
     let style: TickerVisualStyle
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(12), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
         let clean = TickerMetricVerdict.isCleanZero(metric)
         VStack(alignment: .leading, spacing: metrics.space(4)) {
             Text(metric.label)
@@ -183,7 +183,7 @@ public struct TickerVisualChartView: View {
         latestIsAboveThreshold ? TickerTheme.breaking : accent
     }
 
-    private var cornerRadius: CGFloat { compact ? 10 : 12 }
+    private var cornerRadius: CGFloat { MiniBoxTheme.Radius.card }
 
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -539,7 +539,7 @@ struct TickerDiagram: View {
             MiniBoxDiagramView(diagram, source: source, accent: accent)
         } else {
             Text(source).font(metrics.font(.mono)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                .padding(metrics.space(10)).background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+                .padding(metrics.space(10)).background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card)))
         }
     }
 }

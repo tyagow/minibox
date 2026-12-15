@@ -125,9 +125,9 @@ struct TickerDynamicCardView: View {
     }
 
     private func calloutBlock(tone: TickerCalloutTone, title: String?, body: String) -> some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
         return HStack(alignment: .top, spacing: metrics.space(10)) {
-            RoundedRectangle(cornerRadius: metrics.corner(2), style: .continuous)
+            Capsule(style: .continuous)
                 .fill(tone.color)
                 .frame(width: 3.5)
 
@@ -183,11 +183,11 @@ struct TickerDynamicCardView: View {
             }
         }
         .font(metrics.font(.caption)).padding(metrics.space(10))
-        .background(style.surface, in: RoundedRectangle(cornerRadius: metrics.corner(9)))
+        .background(style.surface, in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card)))
     }
 
     private func keyValueBlock(title: String?, rows: [TickerKeyValueRow], accent: Color) -> some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
         return VStack(alignment: .leading, spacing: metrics.space(7)) {
             HStack {
                 Text(title ?? "Evidências")
@@ -261,7 +261,7 @@ struct TickerDynamicCardView: View {
     }
 
     private func codeDiffBlock(id: String, title: String?, language: String?, snippet: String) -> some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
         let lines = snippet.components(separatedBy: "\n")
         let diffCounts = TickerAILayerEngine.diffLineCounts(in: snippet)
         let isCopied = copiedBlockIDs.contains(id)
@@ -388,7 +388,7 @@ struct TickerDynamicCardView: View {
     private func progressBlock(label: String, value: Double, detail: String?) -> some View {
         let safeValue = value.isFinite ? min(1.0, max(0.0, value)) : 0.0
         let pct = Int((safeValue * 100.0).rounded())
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
 
         return VStack(alignment: .leading, spacing: metrics.space(6)) {
             HStack(alignment: .firstTextBaseline, spacing: metrics.space(8)) {
@@ -441,7 +441,7 @@ struct TickerDynamicCardView: View {
         items: [TickerChecklistItem],
         isInteractive: Bool
     ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
         let selectedSet = draft.checkedIDs[id] ?? Set(items.filter(\.checked).map(\.id))
         let allChecked = !items.isEmpty && selectedSet.count == items.count
         let headerTitle = (title?.isEmpty == false ? title! : "Checklist").uppercased()
@@ -468,7 +468,7 @@ struct TickerDynamicCardView: View {
             VStack(alignment: .leading, spacing: metrics.space(5)) {
                 ForEach(items) { chk in
                     let isChecked = selectedSet.contains(chk.id)
-                    let rowShape = RoundedRectangle(cornerRadius: metrics.corner(7.5), style: .continuous)
+                    let rowShape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                     Button {
                         guard isInteractive else { return }
                         var updated = draft.checkedIDs[id] ?? Set(items.filter(\.checked).map(\.id))
@@ -515,7 +515,7 @@ struct TickerDynamicCardView: View {
         isInteractive: Bool,
         accent: Color
     ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
         let current = draft.selectedChoices[id] ?? []
 
         return VStack(alignment: .leading, spacing: metrics.space(8)) {
@@ -544,7 +544,7 @@ struct TickerDynamicCardView: View {
             VStack(alignment: .leading, spacing: metrics.space(6.5)) {
                 ForEach(options) { option in
                     let isSelected = current.contains(option.id)
-                    let pillShape = RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
+                    let pillShape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
 
                     Button {
                         guard isInteractive else { return }
@@ -622,7 +622,7 @@ struct TickerDynamicCardView: View {
             get: { draft.formValues[id] ?? "" },
             set: { draft.formValues[id] = $0 }
         )
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
 
         return VStack(alignment: .leading, spacing: metrics.space(5)) {
             if let label, !label.isEmpty {

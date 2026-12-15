@@ -9,13 +9,14 @@ public struct PrismDeSlopView: View {
     @Environment(\.miniboxScale) private var metrics
     public let report: DeSlopReport
 
-    private let indigo = Color(red: 0.36, green: 0.44, blue: 0.96)
-    private let indigoNS = NSColor(srgbRed: 0.36, green: 0.44, blue: 0.96, alpha: 1)
+    private let indigo = PrismMiniApp.indigoSRGB.color
+    private let indigoNS = PrismMiniApp.indigoSRGB.nsColor
 
     private let vermilionAmberNS = NSColor(srgbRed: 0.93, green: 0.44, blue: 0.16, alpha: 1)
 
-    private let roseOrange = Color(red: 0.95, green: 0.35, blue: 0.40)
-    private let roseOrangeNS = NSColor(srgbRed: 0.95, green: 0.35, blue: 0.40, alpha: 1)
+    private static let roseOrangeSRGB = MiniBoxTheme.SRGB(r: 0.95, g: 0.35, b: 0.40)
+    private let roseOrange = Self.roseOrangeSRGB.color
+    private let roseOrangeNS = Self.roseOrangeSRGB.nsColor
 
     public init(report: DeSlopReport) {
         self.report = report
@@ -84,11 +85,11 @@ public struct PrismDeSlopView: View {
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
                 .fill(Color.white.opacity(0.055))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
                 .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.75)
         )
     }
@@ -166,11 +167,11 @@ public struct PrismDeSlopView: View {
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
                 .fill(accent.opacity(0.085))
         )
         .overlay(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
+            Capsule(style: .continuous)
                 .fill(
                     LinearGradient(
                         colors: [accent, secondaryAccent],
@@ -183,7 +184,7 @@ public struct PrismDeSlopView: View {
                 .padding(.leading, 3)
         }
         .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
                 .strokeBorder(accent.opacity(0.26), lineWidth: 0.8)
         )
     }

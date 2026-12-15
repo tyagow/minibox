@@ -92,10 +92,10 @@ public enum TickerCalloutTone: String, CaseIterable, Codable, Equatable, Sendabl
 
     public var color: Color {
         switch self {
-        case .info: return Color(red: 0.24, green: 0.62, blue: 0.88)
-        case .success: return Color(red: 0.16, green: 0.78, blue: 0.48)
-        case .warning: return Color(red: 0.94, green: 0.62, blue: 0.16)
-        case .critical: return Color(red: 0.94, green: 0.30, blue: 0.25)
+        case .info: return TickerTheme.accent
+        case .success: return MiniBoxTheme.signalGreen
+        case .warning: return MiniBoxTheme.signalAmber
+        case .critical: return MiniBoxTheme.signalCritical
         }
     }
 

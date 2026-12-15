@@ -151,7 +151,7 @@ public struct MiniBoxDiagramView: View {
                 Text(diagram.edges[index].label).font(metrics.font(.caption).weight(.medium)).foregroundStyle(.white.opacity(0.86))
                     .lineLimit(1).fixedSize()
                     .padding(.horizontal, 6).padding(.vertical, 1.5)
-                    .background(Color(red: 0.10, green: 0.11, blue: 0.15), in: Capsule())
+                    .background(MiniBoxTheme.Obsidian.raised, in: Capsule())
                     .position(middle)
             }
         }
@@ -194,7 +194,7 @@ public struct MiniBoxDiagramView: View {
             .frame(width: frame.width, height: frame.height, alignment: .leading)
             .background(alignment: .leading) {
                 ZStack(alignment: .leading) {
-                    Color(red: 0.115, green: 0.125, blue: 0.165)
+                    MiniBoxTheme.actionToken(for: .secondary).backgroundColor
                     if let value = node.value { accent.opacity(0.24).frame(width: frame.width * value / (largest ?? 1)) }
                     if isFocused { tint.opacity(0.2) }
                 }
@@ -326,7 +326,7 @@ public struct MiniBoxDiagramView: View {
 
     private func copyImage() {
         let layout = layout(max(width, 320))
-        let picture = scene(layout).padding(20).background(Color(red: 0.07, green: 0.08, blue: 0.11))
+        let picture = scene(layout).padding(20).background(MiniBoxTheme.Obsidian.elevated)
             .environment(\.miniboxScale, metrics).environment(\.colorScheme, .dark)
         let renderer = ImageRenderer(content: picture)
         renderer.scale = 2

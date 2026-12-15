@@ -616,11 +616,11 @@ private struct InlineRadarComposerCard: View {
                 .frame(height: 130)
                 .padding(8)
                 .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                         .fill(Color.white.opacity(0.07))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                         .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
                 )
             HStack {
@@ -649,7 +649,7 @@ private struct InlineRadarComposerCard: View {
                 .foregroundStyle(StudioPalette.secondaryToken.foregroundColor)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.10)))
+                .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous).fill(Color.white.opacity(0.10)))
                 .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
@@ -730,8 +730,8 @@ struct SnapShotTickerPreview: View {
                 .onChange(of: text) { reading = false }
                 .frame(height: 180 * metrics.text)
                 .padding(6)
-                .background(.background, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
+                .background(.background, in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control)))
+                .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control)).stroke(.quaternary))
             HStack {
                 if unavailable {
                     Text("O Radar está desligado. Ligue nos ajustes.").foregroundStyle(.secondary)

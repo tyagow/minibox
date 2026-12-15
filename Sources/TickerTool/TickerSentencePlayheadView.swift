@@ -130,7 +130,7 @@ struct TickerSentencePlayheadView: View {
                 .padding(.vertical, metrics.space(6))
                 .background {
                     if highlighted {
-                        RoundedRectangle(cornerRadius: metrics.corner(7))
+                        RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control))
                             .fill(TickerTheme.radar.opacity(0.15))
                             .padding(.horizontal, -metrics.space(6))
                     }

@@ -104,14 +104,14 @@ public struct PrismVisualCanvasView: View {
                 ScrollView([.horizontal, .vertical]) {
                     Text(verbatim: artifact.rawSource)
                         .font(metrics.font(.mono))
-                        .foregroundStyle(Color(red: 0.929, green: 0.945, blue: 0.969))
+                        .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                         .lineSpacing(3.5)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(metrics.space(12))
                 }
                 .frame(minHeight: 0, maxHeight: .infinity)
-                .background(Color(red: 9/255, green: 11/255, blue: 16/255))
+                .background(MiniBoxTheme.Obsidian.canvas)
             } else {
                 PrismWebCanvasRepresentable(
                     html: Self.wrappedHTML(for: artifact),
@@ -129,9 +129,10 @@ public struct PrismVisualCanvasView: View {
             showSource = false
             if artifact.kind == .html { webViewRef.webView?.pageZoom = 1 }
         }
-        .background(Color(red: 11/255, green: 13/255, blue: 18/255))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.11), lineWidth: 0.75))
+        .background(MiniBoxTheme.Obsidian.canvas)
+        .clipShape(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
+            .strokeBorder(MiniBoxTheme.Obsidian.lineStrong, lineWidth: 0.75))
     }
 
     private var toolbar: some View {
@@ -209,7 +210,7 @@ public struct PrismVisualCanvasView: View {
         Button(action: action) {
             Text(title)
                 .font(metrics.font(11, weight: isSelected ? .semibold : .medium))
-                .foregroundStyle(isSelected ? Color(red: 0.929, green: 0.945, blue: 0.969) : Color.white.opacity(0.68))
+                .foregroundStyle(isSelected ? MiniBoxTheme.Obsidian.ink : Color.white.opacity(0.68))
                 .padding(.horizontal, metrics.space(8))
                 .frame(height: metrics.controlHeight(22))
                 .background(

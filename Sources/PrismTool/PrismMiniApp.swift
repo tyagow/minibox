@@ -35,7 +35,10 @@ public final class PrismMiniApp: MiniApp {
     public let tagline = "Interactive AI studio: instant summary card, Vision, De-Slop, 30s neural Audio Briefs & per-item memory."
     public let symbolName = "diamond.fill"
     /// Prism's own signature accent (Electric Indigo) — expresses its own identity while converging on MiniBoxContainer.
-    public let accentColor = Color(red: 0.36, green: 0.44, blue: 0.96)
+    public let accentColor = PrismMiniApp.indigoSRGB.color
+    /// Electric Indigo (#5C70F5), the Chat module's own accent: the mini-app tile, its search results and the De-Slop
+    /// facts card. One value for the four places that wrote it (2026-12-15).
+    public static let indigoSRGB = MiniBoxTheme.SRGB(r: 0.36, g: 0.44, b: 0.96)
     public let category: MiniAppCategory = .text
     public let defaultHotkey: HotkeyDescriptor? = HotkeyDescriptor(
         keyCode: UInt32(kVK_ANSI_E),
@@ -284,7 +287,7 @@ public final class PrismMiniApp: MiniApp {
     private func registerSearchProvider() {
         MiniBoxCommandSearch.shared.registerProvider(id: "prism") { [weak self] query in
             var results: [MiniBoxSearchResult] = []
-            let accent = Color(red: 0.36, green: 0.44, blue: 0.96)
+            let accent = PrismMiniApp.indigoSRGB.color
 
             for project in PrismWorkspaceStore.shared.savedProjects {
                 let shortPath = PrismWorkspaceStore.shortDisplayPath(project.path)
@@ -904,7 +907,7 @@ public final class PrismMiniApp: MiniApp {
                 title: "Fetching YouTube Transcript…",
                 subtitle: "Video ID: \(videoID)",
                 symbolName: "play.rectangle.fill",
-                accent: Color(red: 0.92, green: 0.24, blue: 0.22),
+                accent: MiniBoxTheme.signalRed,
                 duration: 3.0
             )
             Task { @MainActor [weak self] in

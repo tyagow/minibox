@@ -196,7 +196,8 @@ struct TickerRadarRow: View {
 
     static let gutterWidth: CGFloat = 14
     static let unreadDot: CGFloat = 6
-    static let cornerRadius: CGFloat = 12
+    /// Every Radar row card, standard, compact and filtered alike: one corner family.
+    static let cornerRadius: CGFloat = MiniBoxTheme.Radius.card
     /// The space between two rows of the list, so cards never touch.
     static let rowGap: CGFloat = 8
 
@@ -386,7 +387,7 @@ extension TickerRadarRow {
     private var current: TickerItem { store.items.first { $0.id == item.id } ?? item }
     private var compactRow: some View {
         let selected = controller.state.selectedItemID == item.id
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(Self.cornerRadius), style: .continuous)
         let title = controller.line(item)
         return HStack(alignment: .top, spacing: metrics.space(7)) {
             Circle().fill(decision ? RadarGlass.edge : reader.placement(item).color)
@@ -701,8 +702,8 @@ extension TickerRadarRow {
         }
         .padding(.horizontal, metrics.space(18))
         .frame(maxWidth: .infinity, minHeight: metrics.controlHeight(46), alignment: .leading)
-        .background(RadarGlass.row.opacity(0.7), in: RoundedRectangle(cornerRadius: metrics.corner(14), style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: metrics.corner(14), style: .continuous)
+        .background(RadarGlass.row.opacity(0.7), in: RoundedRectangle(cornerRadius: metrics.corner(Self.cornerRadius), style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: metrics.corner(Self.cornerRadius), style: .continuous)
             .strokeBorder(MiniBoxTheme.GlassShell.specularRim, lineWidth: 0.5))
         .padding(.bottom, metrics.space(Self.rowGap))
         .help(reason)
@@ -739,7 +740,7 @@ extension TickerRadarRow {
     }
 
     private var chip: some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(22), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous)
         return VStack(alignment: .leading, spacing: 4) {
             glassHeadline()
             singleMetric.padding(.leading, metrics.space(18))

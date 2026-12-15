@@ -302,9 +302,9 @@ struct TickerReadingView: View {
         }
         .padding(.horizontal, metrics.space(12))
         .padding(.vertical, metrics.space(8))
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: metrics.corner(16), style: .continuous))
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: metrics.corner(16), style: .continuous)
+            RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
                 .strokeBorder(RadarGlass.metric.opacity(0.25), lineWidth: 0.75)
                 .allowsHitTesting(false)
         )
@@ -426,9 +426,9 @@ struct TickerReadingView: View {
             .padding(.horizontal, metrics.space(12))
             .padding(.vertical, metrics.space(9))
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RadarGlass.amber.opacity(0.10), in: RoundedRectangle(cornerRadius: metrics.corner(16), style: .continuous))
+            .background(RadarGlass.amber.opacity(0.10), in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: metrics.corner(16), style: .continuous)
+                RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
                     .strokeBorder(RadarGlass.amber.opacity(0.32), lineWidth: 0.75)
                     .allowsHitTesting(false)
             )
@@ -477,7 +477,7 @@ struct TickerReadingView: View {
             }
             .font(metrics.font(.callout))
             .padding(metrics.space(10)).frame(maxWidth: .infinity, alignment: .leading)
-            .background(palette.line, in: RoundedRectangle(cornerRadius: metrics.corner(16)))
+            .background(palette.line, in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card)))
         }
     }
 
@@ -711,7 +711,7 @@ struct TickerReadingView: View {
 
     /// The exact source sentence under the playhead, tinted so the eye finds the proof at once.
     private func proofStrip(_ anchor: SentenceProofAnchor) -> some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(16), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
         return HStack(alignment: .top, spacing: metrics.space(10)) {
             Rectangle()
                 .fill(RadarGlass.amber)

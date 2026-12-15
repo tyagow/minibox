@@ -56,11 +56,11 @@ public struct MiniAppEntityShareMenu: View {
                         .foregroundStyle(darkChrome ? .white.opacity(0.84) : .primary)
                         .frame(width: 26, height: 26)
                         .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.small, style: .continuous)
                                 .fill(darkChrome ? Color.white.opacity(0.08) : MiniBoxTheme.subtleFill)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.small, style: .continuous)
                                 .strokeBorder(darkChrome ? Color.white.opacity(0.14) : MiniBoxTheme.hairline, lineWidth: 0.7)
                         )
                 } else {

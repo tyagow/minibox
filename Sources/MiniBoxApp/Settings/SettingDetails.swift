@@ -45,9 +45,9 @@ struct AIJobPicker: View {
                 if isSelected { Image(systemName: "checkmark").font(scale.font(12, weight: .bold)).foregroundStyle(SettingsLook.ink) }
             }
             .padding(.horizontal, 11).padding(.vertical, 8)
-            .background(isSelected ? SettingsLook.selected : SettingsLook.canvas, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(isSelected ? SettingsLook.ink.opacity(0.4) : SettingsLook.line))
-            .contentShape(RoundedRectangle(cornerRadius: 8))
+            .background(isSelected ? SettingsLook.selected : SettingsLook.canvas, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control))
+            .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control).strokeBorder(isSelected ? SettingsLook.ink.opacity(0.4) : SettingsLook.line))
+            .contentShape(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -307,8 +307,8 @@ struct FilterRulesEditor: View {
                 .font(scale.font(.body))
                 .padding(.horizontal, 10)
                 .frame(minHeight: max(28, 28 * scale.text))
-                .background(SettingsLook.card, in: RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(SettingsLook.edge))
+                .background(SettingsLook.card, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control))
+                .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control).strokeBorder(SettingsLook.edge))
                 .accessibilityLabel("Nova regra do filtro")
             Button("Filtrar") { add(.hide) }
                 .buttonStyle(SettingsButtonStyle(kind: .normal))

@@ -61,6 +61,47 @@ public extension MiniBoxTheme {
     }
 }
 
+// MARK: - Theater glass (moved here from MiniBoxVisualCanvasView.swift on 2026-12-15: it is a token set)
+
+/// The Radar glass, opaque, so the stage reads the same over any desktop and from 1 m away.
+/// Cards are deep navy glass; every Obsidian ink keeps its contrast on them (`VisualCanvasRenderTests`).
+public enum MiniBoxTheaterGlass {
+    public typealias SRGB = MiniBoxTheme.SRGB
+    /// The three stops of the Radar pane, without the desktop behind them.
+    public static let stageTop = SRGB(r: 0.118, g: 0.161, b: 0.298)     // #1E294C
+    public static let stageMiddle = SRGB(r: 0.098, g: 0.102, b: 0.212)  // #191A36
+    public static let stageBottom = SRGB(r: 0.055, g: 0.090, b: 0.153)  // #0E1727
+    /// Readable glass panels on the stage.
+    public static let cardSRGB = SRGB(r: 0.047, g: 0.078, b: 0.137)     // #0C1423
+    public static let cardOpacity = 0.72
+    /// Top bar and dock: a darker band so the controls stay calm.
+    public static let bandSRGB = SRGB(r: 0.039, g: 0.059, b: 0.106)     // #0A0F1B
+    public static let bandOpacity = 0.82
+    /// Secondary text placed straight on the stage gradient.
+    public static let stageMuted = SRGB(r: 0.81, g: 0.85, b: 0.92)      // #CFD9EB
+    public static let ink = SRGB(r: 1, g: 1, b: 1)
+
+    public static var stage: LinearGradient {
+        LinearGradient(colors: [stageTop.color, stageMiddle.color, stageBottom.color], startPoint: .top, endPoint: .bottom)
+    }
+    public static var card: Color { cardSRGB.color.opacity(cardOpacity) }
+    public static var band: Color { bandSRGB.color.opacity(bandOpacity) }
+    public static var rim: LinearGradient {
+        LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom)
+    }
+    public static let hairline = Color.white.opacity(0.12)
+
+    /// A card over the lightest stage stop, as the eye sees it: the worst case for light inks.
+    public static var cardOnStage: SRGB { blend(cardSRGB, over: stageTop, opacity: cardOpacity) }
+    public static var bandOnStage: SRGB { blend(bandSRGB, over: stageTop, opacity: bandOpacity) }
+
+    static func blend(_ top: SRGB, over base: SRGB, opacity: Double) -> SRGB {
+        SRGB(r: top.r * opacity + base.r * (1 - opacity),
+             g: top.g * opacity + base.g * (1 - opacity),
+             b: top.b * opacity + base.b * (1 - opacity))
+    }
+}
+
 /// Where a floating panel or popover goes and how big it may get. It hangs from the control that opened it,
 /// never covers the whole window, and keeps a margin from every edge. A place, not a panel, may fill the window.
 public enum MiniBoxFloatingPanelLayout {

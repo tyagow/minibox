@@ -66,9 +66,9 @@ struct VetoPresentationView: View {
             }
             .padding(.horizontal, metrics.space(12))
             .padding(.vertical, metrics.space(9))
-            .background(insetFill, in: RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous))
+            .background(insetFill, in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
+                RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
                     .strokeBorder(palette.divider, lineWidth: 0.75)
             )
         }
@@ -83,7 +83,7 @@ struct VetoPresentationView: View {
             spacing: metrics.space(10)
         ) {
             ForEach(Array(presentation.metrics.enumerated()), id: \.offset) { _, item in
-                let shape = RoundedRectangle(cornerRadius: metrics.corner(12), style: .continuous)
+                let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
                 VStack(alignment: .leading, spacing: metrics.space(4)) {
                     Text(item.label)
                         .font(metrics.font(11.5, weight: .medium))
@@ -135,7 +135,7 @@ struct VetoPresentationView: View {
 
     @ViewBuilder
     private var compareBody: some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
         VStack(spacing: 0) {
             HStack(spacing: metrics.space(8)) {
                 Text("")
@@ -166,7 +166,7 @@ struct VetoPresentationView: View {
                         .foregroundStyle(row.winner == "a" ? RadarGlass.metric : palette.primaryText)
                         .padding(.horizontal, row.winner == "a" ? metrics.space(6) : 0)
                         .padding(.vertical, row.winner == "a" ? metrics.space(2) : 0)
-                        .background(row.winner == "a" ? winTint : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .background(row.winner == "a" ? winTint : Color.clear, in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.small), style: .continuous))
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Text(row.colB)
                         .font(metrics.font(12.5, weight: row.winner == "b" ? .semibold : .regular))
@@ -174,7 +174,7 @@ struct VetoPresentationView: View {
                         .foregroundStyle(row.winner == "b" ? RadarGlass.metric : palette.primaryText)
                         .padding(.horizontal, row.winner == "b" ? metrics.space(6) : 0)
                         .padding(.vertical, row.winner == "b" ? metrics.space(2) : 0)
-                        .background(row.winner == "b" ? winTint : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .background(row.winner == "b" ? winTint : Color.clear, in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.small), style: .continuous))
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.horizontal, metrics.space(12))
@@ -247,7 +247,7 @@ struct VetoPresentationView: View {
         VStack(alignment: .leading, spacing: metrics.space(7)) {
             ForEach(Array(points.enumerated()), id: \.offset) { _, point in
                 HStack(alignment: .top, spacing: metrics.space(9)) {
-                    RoundedRectangle(cornerRadius: 1.5)
+                    Capsule()
                         .fill(RadarGlass.metric.opacity(0.75))
                         .frame(width: 2.5, height: metrics.space(14))
                         .padding(.top, metrics.space(2))
@@ -283,9 +283,9 @@ struct VetoPresentationView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, metrics.space(11))
                 .padding(.vertical, metrics.space(8))
-                .background(insetFill, in: RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous))
+                .background(insetFill, in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
+                    RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
                         .strokeBorder(palette.divider, lineWidth: 0.75)
                 )
             }
