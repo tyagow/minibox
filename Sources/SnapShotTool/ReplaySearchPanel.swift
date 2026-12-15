@@ -193,7 +193,8 @@ struct ReplaySearchPanel: View {
             results
             footer
         }
-        .background { MiniBoxGlassBackdrop(.popover).clipShape(shape) }
+        // Over the Replay frame inside a window that already blurs: the opaque stage hides the frame, never a second blur.
+        .background { MiniBoxGlassBackdrop(.panel).clipShape(shape) }
         .overlay(shape.strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 1))
         .clipShape(shape)
         .shadow(color: .black.opacity(0.45), radius: 22, y: 10)
