@@ -17,6 +17,12 @@ Formato de cada entrada: `### O que mudou` com itens `- `, e `### Como testar` c
 
 ### O que mudou
 
+### Como testar
+
+## Build 491 · 15/12/2026 11:48
+
+### O que mudou
+
 - Decisão de verdade: quando um card pede resposta, cada opção do card Decisão ganha um botão "Escolher". Clicar envia a resposta com os 4 segundos para desfazer, igual aos outros botões.
 - Se as opções do texto não batem com as respostas do card, os botões do card aparecem logo embaixo, em "O card pede uma resposta".
 - Relatório que só compara opções agora diz "Opções no relatório · só leitura · não pede resposta", e nada nele parece botão.
