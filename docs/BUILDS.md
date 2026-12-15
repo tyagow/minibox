@@ -29,6 +29,10 @@ Formato de cada entrada: `### O que mudou` com itens `- `, e `### Como testar` c
 - Estúdio: uma miniatura nunca aparece mais como um quadrado vazio. Enquanto a imagem carrega, ela mostra um quadro claro com um brilho suave que passa de um lado para o outro; quando a imagem chega, ela aparece com um esmaecer. Vale para as versões embaixo da imagem, para a Biblioteca, para a faixa fina da Biblioteca e para a Biblioteca que abre por cima da imagem em janela estreita.
 - Com "Reduzir movimento" ligado (Ajustes do Mac → Acessibilidade → Tela), o brilho fica parado no meio do quadro.
 - Uma imagem que não pode ser lida mostra o quadro claro com um desenho de foto, em vez de um quadrado escuro para sempre.
+- Radar, modo Foco: o topo agora é uma linha só, como no desenho escolhido. À esquerda fica o nome da seção ("Precisa de você", ou "Vale saber" quando só há novidades), depois "1 de 3" com as setas, e os modos do Radar na mesma altura. Saiu a frase "Um item por vez · ← → para passar, Return para abrir"; as teclas aparecem ao passar o mouse sobre o nome e sobre "1 de 3".
+- Radar, modo Foco: em janela pequena ou com letra grande, os botões de modo não ficam mais em cima do canto do cartão da frente.
+- Radar, modo Foco: os cartões dos lados somem suavemente por baixo do cartão da frente. Antes, a borda deles aparecia através do vidro do cartão da frente, como um segundo quadro.
+- Radar, modo Foco: uma resposta que está esperando os 4 segundos para ser enviada aparece num cartão do lado como uma linha só, "Enviando “Apagar”…". Antes, a barra inteira com "Desfazer" ficava espremida em três linhas num cartão onde não dá para clicar. "Desfazer" continua no cartão da frente.
 
 ### Como testar
 
@@ -37,6 +41,10 @@ Formato de cada entrada: `### O que mudou` com itens `- `, e `### Como testar` c
 3. Feche e abra o MiniBox e abra o Estúdio. Nas versões e na Biblioteca, cada miniatura aparece primeiro como um quadro claro com brilho e logo vira a imagem. Nenhuma fica como um quadrado escuro vazio.
 4. Deixe a janela estreita (menos de 900 pontos de largura), abra a Biblioteca pela faixa fina e veja o mesmo nas miniaturas que aparecem por cima da imagem.
 5. Ligue "Reduzir movimento" e abra o Estúdio de novo: o brilho das miniaturas que carregam fica parado.
+6. Abra o Radar com pelo menos três perguntas e aperte 3 (Foco). O topo é uma linha: "Precisa de você", "1 de 3" com setas e os modos do Radar, todos na mesma altura. Passe o mouse sobre "Precisa de você": aparecem as teclas.
+7. Deixe a janela com uns 1000 × 700 pontos e a letra em 144%: os modos do Radar ficam na linha do título, longe do cartão da frente.
+8. Olhe o lado direito do cartão da frente: não aparece mais nenhum quadro por trás do vidro.
+9. Clique numa resposta de uma pergunta e, antes de 4 segundos, aperte ← ou → para ela ir para o lado: o cartão do lado mostra só "Enviando …" numa linha. Volte com a outra seta e o "Desfazer" está no cartão da frente.
 
 ## Build 512 · 15/12/2026 13:24
 

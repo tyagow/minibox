@@ -6,6 +6,8 @@ struct TickerFocusOrder {
     let items: [TickerItem]
     let news: [TickerItem]
     let index: Int
+    /// True when the deck holds questions; false when it holds only reports.
+    let decides: Bool
 
     /// `beingRead`: a report the private AI has not judged yet waits off the Foco. Shown at once, it vanished a
     /// second later whenever the reading called it noise (Tiago, 2026-12-15: "card aparecendo rápido e some").
@@ -15,12 +17,16 @@ struct TickerFocusOrder {
         let decisions = visible.filter { placement($0) == .needsYou }
         let reports = visible.filter { placement($0) == .goodToKnow }
         news = decisions.isEmpty ? [] : reports
+        decides = !decisions.isEmpty
         items = decisions.isEmpty ? reports : decisions.sorted {
             if $0.hasPendingInteraction != $1.hasPendingInteraction { return $0.hasPendingInteraction }
             return $0.priority.sortRank < $1.priority.sortRank
         }
         index = items.firstIndex { $0.id == selection } ?? 0
     }
+
+    /// The deck's own section name, on the line of the lens segment (Mock D).
+    var title: String { decides ? "Precisa de você" : "Vale saber" }
 
     func item(at offset: Int) -> TickerItem? {
         guard !items.isEmpty else { return nil }
@@ -71,8 +77,8 @@ struct TickerFocusDeck: View {
                     }
                 }
                 .frame(width: width, alignment: .leading)
-                .frame(minHeight: max(0, proxy.size.height - 2 * inset))
-                .padding(.vertical, inset)
+                .frame(minHeight: max(0, proxy.size.height - inset - Self.lensLine(metrics).top))
+                .padding(.top, Self.lensLine(metrics).top).padding(.bottom, inset)
                 .padding(.horizontal, margin)
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -115,29 +121,37 @@ struct TickerFocusDeck: View {
             .foregroundStyle(RadarGlass.secondary).shadow(color: .black.opacity(0.5), radius: 2, y: 1)
     }
 
+    /// Where the lens segment of the surface sits: its top inset and its height (`TickerSurfaceView.lensSegment`).
+    /// The deck's heading uses the same line, so the segment never lands on the front card.
+    static func lensLine(_ metrics: MiniBoxScaleMetrics) -> (top: CGFloat, height: CGFloat) {
+        (metrics.space(26), metrics.controlHeight(30) + 2 * metrics.space(3))
+    }
+
+    /// One line, as in Mock D: the section name, then the pager. The keys live in the tooltips, not in a sentence.
     private func heading(_ order: TickerFocusOrder, width: CGFloat) -> some View {
         let layout = width < 480 * metrics.text ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+        let many = order.items.count > 1
+        let keys = many ? "← → passa · Return abre" : "Return abre"
         return layout {
-            let many = order.items.count > 1
-            // A narrow window gets the short hint instead of a cut one.
-            ViewThatFits(in: .horizontal) {
-                Text(many ? "Um item por vez · ← → para passar, Return para abrir" : "Um item por vez · Return para abrir")
-                Text(many ? "← → passa · Return abre" : "Return abre")
-            }
-            .font(metrics.font(16, weight: .medium)).foregroundStyle(RadarGlass.secondary).lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if order.items.count > 1 {
-                HStack(spacing: 4) {
-                    MiniBoxBarButton(icon: "chevron.left", "Item à esquerda", keycap: "←") { _ = move(order, by: 1) }
-                    Text("\(order.index + 1) de \(order.items.count)").monospacedDigit()
-                        .font(metrics.font(.body)).foregroundStyle(RadarGlass.secondary)
-                    MiniBoxBarButton(icon: "chevron.right", "Item à direita", keycap: "→") { _ = move(order, by: -1) }
-                }
-                .background(RadarGlass.row, in: Capsule())
-            }
+            title(order.title).lineLimit(1).minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(keys).accessibilityHint(keys)
+            if many { pager(order, keys: keys) }
         }
+        .frame(minHeight: Self.lensLine(metrics).height)
         // The heading line leaves the lens segment its corner.
         .padding(.trailing, max(0, lensReserve - (width < 1160 ? 20 : 32)))
+    }
+
+    private func pager(_ order: TickerFocusOrder, keys: String) -> some View {
+        HStack(spacing: 4) {
+            MiniBoxBarButton(icon: "chevron.left", "Item à esquerda", keycap: "←") { _ = move(order, by: 1) }
+            Text("\(order.index + 1) de \(order.items.count)").monospacedDigit()
+                .font(metrics.font(.body)).foregroundStyle(RadarGlass.secondary)
+                .help(keys)
+            MiniBoxBarButton(icon: "chevron.right", "Item à direita", keycap: "→") { _ = move(order, by: -1) }
+        }
+        .background(RadarGlass.row, in: Capsule())
     }
 
     /// Below this width the front card uses smaller type, so the title, the numbers and every answer fit.
@@ -190,6 +204,7 @@ struct TickerFocusDeck: View {
                         .accessibilityLabel("Ver " + controller.line(item))
                     }
                 }
+                .mask { wingMask(side: side, fade: Self.wingFade(wingWidth: wingWidth, exposed: exposed, size: size)) }
                 .scaleEffect(size)
                 .rotationEffect(.degrees(Double(-side * 2)))
                 .offset(x: side * (width - wingWidth) / 2)
@@ -197,6 +212,39 @@ struct TickerFocusDeck: View {
             }
         }
         .frame(width: width)
+    }
+
+    /// How a side card fades under the glass front card, in the side card's own (unscaled) points:
+    /// solid from its outer edge to `solid`, then a `fade` to clear. Nothing of it shows through the front card's glass
+    /// as a second frame (W16P), and the fade starts only under the front card, so the readable part stays whole.
+    static func wingFade(wingWidth: CGFloat, exposed: CGFloat, size: CGFloat) -> (solid: CGFloat, fade: CGFloat, clear: CGFloat) {
+        let width = wingWidth / size
+        let under = max(0, (wingWidth - exposed) / size)
+        let fade = min(under, 52 / size)
+        let solid = max(0, width - under + min(12 / size, under - fade))
+        return (solid, fade, max(0, width - solid - fade))
+    }
+
+    /// The mask of a side card. It reaches 40 pt past the card on every side but the front one, so its shadow stays.
+    @ViewBuilder private func wingMask(side: CGFloat, fade: (solid: CGFloat, fade: CGFloat, clear: CGFloat)) -> some View {
+        if side == 0 {
+            Color.black.padding(-40)
+        } else {
+            let gradient = LinearGradient(colors: [.black, .clear], startPoint: side < 0 ? .leading : .trailing,
+                                          endPoint: side < 0 ? .trailing : .leading)
+            HStack(spacing: 0) {
+                if side < 0 {
+                    Color.black
+                    gradient.frame(width: fade.fade)
+                    Color.clear.frame(width: fade.clear + 40)
+                } else {
+                    Color.clear.frame(width: fade.clear + 40)
+                    gradient.frame(width: fade.fade)
+                    Color.black
+                }
+            }
+            .padding(-40)
+        }
     }
 
     private func chips(_ news: [TickerItem], width: CGFloat) -> some View {
