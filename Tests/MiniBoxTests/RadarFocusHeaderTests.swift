@@ -18,7 +18,7 @@ struct RadarFocusHeaderTests {
         let reader: TickerReader
     }
 
-    private func fixture(_ body: (Fixture) async throws -> Void) async throws {
+    private func fixture(_ body: @MainActor (Fixture) async throws -> Void) async throws {
         let suite = "minibox.test.focusheader.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".json")
@@ -89,7 +89,7 @@ struct RadarFocusHeaderTests {
             #expect(f.main.answerInline(item, send) == .pending)
             let palette = TickerHUDPalette(accent: TickerTheme.radar)
             let size = NSSize(width: 520, height: 420)
-            func labels(_ layout: TickerRadarRow.Layout) async throws -> [String: CGRect] {
+            @MainActor func labels(_ layout: TickerRadarRow.Layout) async throws -> [String: CGRect] {
                 let row = TickerRadarRow(controller: f.main, palette: palette, item: item, layout: layout)
                     .frame(width: size.width).environment(\.colorScheme, .dark)
                 return try await Self.frames(of: ["Desfazer", "Enviando “Apagar”…"], in: row, size: size)
