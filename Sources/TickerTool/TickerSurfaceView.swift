@@ -99,6 +99,7 @@ private struct TickerSurfaceContent: View {
                         HStack(spacing: 0) {
                             rail.frame(width: railWidth)
                             VStack(spacing: 0) {
+                                overdueBanner
                                 content(split: split, width: width)
                                 if !deck && (selected == nil || controller.commandOpen) { commandBar }
                             }
@@ -108,6 +109,7 @@ private struct TickerSurfaceContent: View {
                         header(split: split, width: proxy.size.width)
                         if floating { Rectangle().fill(palette.line).frame(height: 1) }
                         if controller.commandOpen { commandBar }
+                        overdueBanner
                         // One calm lens row replaces the old view strip and the AI channel strip (two bars → one).
                         if selected == nil || split || isStage {
                             lensRow(width: proxy.size.width, showsChannels: showsChannelTabs(split: split))
@@ -189,26 +191,53 @@ private struct TickerSurfaceContent: View {
 
     // MARK: - Bar
 
+    @ViewBuilder
     private var bar: some View {
+        if controller.hasPendingDeliveryTicks {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                barContent(now: context.date)
+            }
+        } else {
+            barContent(now: Date())
+        }
+    }
+
+    private func barContent(now: Date) -> some View {
         let waiting = items.filter { reader.placement($0) == .needsYou }
         let incoming = controller.incomingDecision
         // A question that blocks an agent comes first, then known needs, then a message nobody has read yet.
         let lead = incoming.flatMap { $0.hasPendingInteraction ? $0 : nil } ?? waiting.first ?? incoming
-        let answered = lead == nil ? store.items.first { $0.id == controller.answeredID } : nil
+        let overdue = controller.overdueAnsweredItems(now: now)
+        let firstOverdue = overdue.first
+        let answered = (lead == nil && firstOverdue == nil) ? store.items.first { $0.id == controller.answeredID } : nil
+        let answeredEvaluation = answered.flatMap { controller.barDeliveryEvaluation(for: $0, now: now) }
         let unread = items.filter { !$0.isRead && reader.placement($0) == .goodToKnow }.count
         return HStack(spacing: metrics.space(9)) {
             if controller.archiveNoticeCount > 0 {
                 undoPill
+            } else if lead == nil, let overdueItem = firstOverdue,
+                      let eval = controller.barDeliveryEvaluation(for: overdueItem, now: now) {
+                TickerOverdueAttentionRow(
+                    source: overdueItem.source,
+                    evaluation: eval,
+                    extraCount: overdue.count - 1,
+                    compact: false,
+                    onOpen: { controller.open(overdueItem) },
+                    onDismiss: { controller.dismissOverdueAttention(for: overdueItem) }
+                )
             } else {
                 Button {
                     if let item = lead ?? answered { controller.open(item) } else { controller.present(view) }
                 } label: {
                     HStack(spacing: metrics.space(9)) {
-                        Circle().fill(lead.map { reader.placement($0) == .needsYou || reader.reading(for: $0) == nil } == true ? RadarGlass.amber : RadarGlass.metric)
+                        Circle()
+                            .fill(barDotColor(lead: lead, answeredEvaluation: answeredEvaluation))
                             .frame(width: metrics.icon(8), height: metrics.icon(8))
                         if let item = lead ?? answered {
                             Text(item.source).foregroundStyle(palette.secondaryText).lineLimit(1).fixedSize()
-                            Text(answered != nil ? TickerAILayerEngine.statusLabel(for: item) : controller.news(item) ?? controller.line(item)).lineLimit(1)
+                            Text(answeredEvaluation?.shortLabel ?? controller.news(item) ?? controller.line(item))
+                                .foregroundStyle(barTextColor(answeredEvaluation: answeredEvaluation))
+                                .lineLimit(1)
                         } else {
                             Text(unread == 0 ? "Tudo em dia" : "Tudo em dia · \(unread) para saber")
                                 .foregroundStyle(palette.secondaryText).lineLimit(1)
@@ -219,6 +248,19 @@ private struct TickerSurfaceContent: View {
                 .accessibilityLabel(lead?.text ?? answered?.text ?? "Abrir o Radar")
             }
             Spacer(minLength: 0)
+            if lead != nil, controller.archiveNoticeCount == 0,
+               let overdueItem = firstOverdue,
+               let eval = controller.barDeliveryEvaluation(for: overdueItem, now: now) {
+                TickerOverdueAttentionRow(
+                    source: overdueItem.source,
+                    evaluation: eval,
+                    extraCount: overdue.count - 1,
+                    compact: true,
+                    onOpen: { controller.open(overdueItem) },
+                    onDismiss: { controller.dismissOverdueAttention(for: overdueItem) }
+                )
+                .fixedSize()
+            }
             if let lead, controller.archiveNoticeCount == 0 { TickerQuickAnswers(controller: controller, item: lead) }
             if waiting.count > 1 {
                 Text("+\(waiting.count - 1)").monospacedDigit().foregroundStyle(palette.secondaryText).help("Outras esperando você")
@@ -235,6 +277,62 @@ private struct TickerSurfaceContent: View {
         .frame(maxWidth: .infinity).frame(height: metrics.controlHeight(42))
         .foregroundStyle(palette.primaryText)
         .miniBoxWindowDragHandle()
+    }
+
+    @ViewBuilder
+    private var overdueBanner: some View {
+        if controller.hasPendingDeliveryTicks {
+            TimelineView(.periodic(from: .now, by: 5)) { context in
+                overdueBannerContent(now: context.date)
+            }
+        } else {
+            overdueBannerContent(now: Date())
+        }
+    }
+
+    @ViewBuilder
+    private func overdueBannerContent(now: Date) -> some View {
+        let overdue = controller.overdueAnsweredItems(now: now)
+        if let first = overdue.first,
+           let eval = controller.barDeliveryEvaluation(for: first, now: now) {
+            let style = MiniBoxTheme.VetoGlass.deliveryToneStyle(for: .attention)
+            VStack(spacing: 0) {
+                TickerOverdueAttentionRow(
+                    source: first.source,
+                    evaluation: eval,
+                    extraCount: overdue.count - 1,
+                    compact: false,
+                    onOpen: { controller.open(first) },
+                    onDismiss: { controller.dismissOverdueAttention(for: first) }
+                )
+                .padding(.horizontal, metrics.space(14))
+                .padding(.vertical, metrics.space(8))
+                .background(MiniBoxTheme.VetoGlass.row)
+                Rectangle().fill(style.borderColor).frame(height: 1)
+            }
+        }
+    }
+
+    private func barDotColor(lead: TickerItem?, answeredEvaluation: TickerDeliveryPhase.Evaluation?) -> Color {
+        if let lead {
+            return (reader.placement(lead) == .needsYou || reader.reading(for: lead) == nil)
+                ? RadarGlass.amber
+                : RadarGlass.metric
+        }
+        if let answeredEvaluation {
+            return MiniBoxTheme.VetoGlass.deliveryToneStyle(for: answeredEvaluation.tone).dotColor
+        }
+        return RadarGlass.metric
+    }
+
+    private func barTextColor(answeredEvaluation: TickerDeliveryPhase.Evaluation?) -> Color {
+        guard let answeredEvaluation else { return palette.primaryText }
+        switch answeredEvaluation.tone {
+        case .attention, .failed:
+            return MiniBoxTheme.VetoGlass.deliveryToneStyle(for: answeredEvaluation.tone).inkColor
+        default:
+            return palette.primaryText
+        }
     }
 
     // MARK: - Header

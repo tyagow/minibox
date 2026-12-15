@@ -361,3 +361,131 @@ public struct TickerDeliveryTrack: View {
         .opacity(disabled ? 0.65 : 1)
     }
 }
+
+/// Persistent bar/Radar attention row for an escalated, unreceipted answer.
+/// Pairs Obsidian dark ink (`#071013`) with amber fill (R18) and stays visible until a receipt arrives or Tiago dismisses it.
+public struct TickerOverdueAttentionRow: View {
+    @Environment(\.miniboxScale) private var metrics
+
+    public let source: String
+    public let evaluation: TickerDeliveryPhase.Evaluation
+    public let extraCount: Int
+    public var compact: Bool
+    public let onOpen: () -> Void
+    public let onDismiss: () -> Void
+
+    public init(
+        source: String,
+        evaluation: TickerDeliveryPhase.Evaluation,
+        extraCount: Int = 0,
+        compact: Bool = false,
+        onOpen: @escaping () -> Void,
+        onDismiss: @escaping () -> Void
+    ) {
+        self.source = source
+        self.evaluation = evaluation
+        self.extraCount = max(0, extraCount)
+        self.compact = compact
+        self.onOpen = onOpen
+        self.onDismiss = onDismiss
+    }
+
+    private var style: MiniBoxTheme.DeliveryToneStyle {
+        MiniBoxTheme.VetoGlass.deliveryToneStyle(for: .attention)
+    }
+
+    public var body: some View {
+        if compact {
+            compactRow
+        } else {
+            fullRow
+        }
+    }
+
+    private var fullRow: some View {
+        HStack(spacing: metrics.space(8)) {
+            Button(action: onOpen) {
+                HStack(spacing: metrics.space(7)) {
+                    HStack(spacing: metrics.space(4)) {
+                        Image(systemName: style.symbolName)
+                            .font(.system(size: metrics.icon(10), weight: .bold))
+                        Text("Atenção")
+                            .font(metrics.font(.micro).weight(.bold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(style.badgeInkColor)
+                    .padding(.horizontal, metrics.space(7))
+                    .padding(.vertical, metrics.space(2))
+                    .background(style.badgeFillColor, in: Capsule())
+                    .fixedSize()
+
+                    Text(source)
+                        .font(metrics.font(.callout).weight(.semibold))
+                        .foregroundStyle(MiniBoxTheme.VetoGlass.primary)
+                        .lineLimit(1)
+                        .fixedSize()
+
+                    Text(evaluation.text)
+                        .font(metrics.font(.callout).weight(.medium))
+                        .foregroundStyle(style.inkColor)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    if extraCount > 0 {
+                        Text("+\(extraCount)")
+                            .font(metrics.font(.micro).weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(style.inkColor)
+                            .fixedSize()
+                    }
+                }
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("\(source): \(evaluation.text)")
+            .accessibilityLabel("Atenção: \(source), \(evaluation.text)")
+
+            dismissButton(size: 24, iconSize: 10)
+        }
+    }
+
+    private var compactRow: some View {
+        HStack(spacing: metrics.space(4)) {
+            Button(action: onOpen) {
+                HStack(spacing: metrics.space(5)) {
+                    Image(systemName: style.symbolName)
+                        .font(.system(size: metrics.icon(10), weight: .bold))
+                    Text(extraCount > 0 ? "\(source) · \(evaluation.shortLabel) +\(extraCount)" : "\(source) · \(evaluation.shortLabel)")
+                        .font(metrics.font(.micro).weight(.bold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .foregroundStyle(style.badgeInkColor)
+                .padding(.horizontal, metrics.space(8))
+                .frame(height: metrics.controlHeight(24))
+                .background(style.badgeFillColor, in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("Resposta sem confirmação: \(source) — \(evaluation.text)")
+            .accessibilityLabel("Atenção: \(source), \(evaluation.text)")
+
+            dismissButton(size: 22, iconSize: 9.5)
+        }
+    }
+
+    private func dismissButton(size: CGFloat, iconSize: CGFloat) -> some View {
+        Button(action: onDismiss) {
+            Image(systemName: "xmark")
+                .font(.system(size: metrics.icon(iconSize), weight: .bold))
+                .foregroundStyle(style.inkColor)
+                .frame(width: metrics.controlHeight(size), height: metrics.controlHeight(size))
+                .background(MiniBoxTheme.VetoGlass.row, in: Circle())
+                .overlay(Circle().strokeBorder(style.borderColor, lineWidth: 0.75))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .miniBoxIconLabel(name: "Dispensar aviso de entrega")
+    }
+}
