@@ -8,6 +8,8 @@ import SwiftUI
 @MainActor
 public protocol CaptureCanvasDelegate: AnyObject {
     @discardableResult func canvasDidActivateSelection(_ canvas: CaptureCanvasView, stitchPreserveOthers: Bool) -> Bool
+    func canvas(_ canvas: CaptureCanvasView, didChoose mode: SnapShotCaptureMode)
+    func canvas(_ canvas: CaptureCanvasView, didClickWindowAt point: CGPoint)
     func canvasDidReceivePointer(_ canvas: CaptureCanvasView)
     func canvas(_ canvas: CaptureCanvasView, didRequestCopy image: CGImage, pixelSize: CGSize)
     func canvas(_ canvas: CaptureCanvasView, didRequestSave image: CGImage)
@@ -53,16 +55,67 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             studioRailState.visionElementCount = 0
             ghostCurrentRawImage = nil
             invalidateComposite()
+            pickerHost?.isHidden = selectionRect != nil
             toolbarState.hasSelection = selectionRect != nil
             layoutToolbar()
             needsDisplay = true
         }
     }
 
+    private var pickerHost: FirstMouseHostingView<CaptureModePicker>?
+    private(set) var captureMode = SnapShotCaptureMode.area
+    var windowCandidates: [CaptureWindowCandidate] = [] {
+        didSet { needsDisplay = true }
+    }
+
+    func setCaptureMode(_ mode: SnapShotCaptureMode) {
+        windowCandidates = []
+        guard pickerHost == nil || captureMode != mode else { return }
+        captureMode = mode
+        let picker = CaptureModePicker(selection: .constant(mode)) { [weak self] mode in
+            guard let self else { return }
+            self.delegate?.canvas(self, didChoose: mode)
+        }
+        if let pickerHost {
+            pickerHost.rootView = picker
+        } else {
+            let host = FirstMouseHostingView(rootView: picker)
+            addSubview(host)
+            pickerHost = host
+        }
+        guard let host = pickerHost else { return }
+        let size = host.fittingSize
+        host.frame = CGRect(x: (bounds.width - size.width) / 2, y: 36, width: size.width, height: size.height).integral
+        host.isHidden = selectionRect != nil
+    }
+
+    func windowCandidate(at point: CGPoint) -> CaptureWindowCandidate? {
+        let frame = capturedDisplay.screen.frame
+        let global = CGPoint(x: frame.minX + point.x, y: frame.maxY - point.y)
+        let quartz = CaptureWindowResolver.appKitPointToQuartz(global, primaryScreenHeight: NSScreen.screens.first?.frame.height ?? 0)
+        return CaptureWindowResolver.resolveTopmostWindow(at: quartz, candidates: windowCandidates,
+                                                          excludingPID: ProcessInfo.processInfo.processIdentifier)
+    }
+
+    private var hoverTarget: (rect: CGRect, title: String)? {
+        guard selectionRect == nil, hasPointer, controlHost(at: currentMousePoint) == nil else { return nil }
+        switch captureMode {
+        case .area: return nil
+        case .monitor: return (bounds, "\(capturedDisplay.screen.localizedName) · 1 clique para capturar")
+        case .window:
+            guard let candidate = windowCandidate(at: currentMousePoint) else { return nil }
+            let screen = capturedDisplay.screen.frame
+            let rect = candidate.appKitBounds
+            let local = CGRect(x: rect.minX - screen.minX, y: screen.maxY - rect.maxY, width: rect.width, height: rect.height)
+            return (local.intersection(bounds), candidate.displayLabel)
+        }
+    }
+
     let toolbarState = CaptureToolbarState()
-    private var toolbarHostView: FirstMouseHostingView<FloatingToolbarView>?
+    private var toolbarHostView: FirstMouseHostingView<MiniBoxScaledRoot<FloatingToolbarView>>?
     let studioRailState = SnapshotStudioRailState()
-    private var studioHostView: FirstMouseHostingView<SnapshotStudioChatView>?
+    private var studioHostView: FirstMouseHostingView<MiniBoxScaledRoot<SnapshotStudioChatView>>?
+    private var studioDiscovery: Task<Void, Never>?
     private var studioProviderOptions: [SnapshotStudioProviderOption] = []
     private var studioState = SnapshotStudioState() {
         didSet {
@@ -80,7 +133,6 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private var comparisonRect = CGRect.zero
     private var previewTransform = CGAffineTransform.identity
     private var isPeeking = false
-    private let tooltipHost = TooltipHost(rootView: CaptureTooltipPill(tip: .init("")))
     private var studioTask: Task<Void, Never>?
     private struct StudioTurnSnapshot {
         let history: AnnotationHistory
@@ -131,11 +183,13 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     public override var isFlipped: Bool { true }
     public override var acceptsFirstResponder: Bool { true }
+    public override var mouseDownCanMoveWindow: Bool { false }
 
     public init(frame: NSRect, capturedDisplay: CapturedDisplay, preselectFullScreen: Bool = false) {
         self.capturedDisplay = capturedDisplay
         super.init(frame: frame)
         setupToolbar()
+        setCaptureMode(.area)
         if preselectFullScreen {
             selectFullScreen()
         }
@@ -173,7 +227,6 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         studioRailState.voice.stopListening(commitFinal: false)
         studioRailState.isThinking = false
         studioRailState.isEditingPrompt = false
-        toolbarState.hoveredTooltip = nil
         isPeeking = false
     }
 
@@ -210,7 +263,6 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         toolbarState.ghostActive = false
         toolbarState.isAIDeckOpen = false
         toolbarState.tickerDraft = nil
-        toolbarState.hoveredTooltip = nil
         toolbarState.visionElementCount = 0
         toolbarState.probeSnapshot = nil
         activeProbePoint = nil
@@ -365,28 +417,23 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         toolbarState.onSave = { [weak self] in self?.triggerSave() }
         toolbarState.onPin = { [weak self] in self?.triggerPin() }
         toolbarState.onAskPrism = { [weak self] in self?.triggerAskPrism() }
+        toolbarState.onOpenImageStudio = { [weak self] in self?.triggerOpenImageStudio() }
         toolbarState.onSendToTicker = { [weak self] in self?.triggerSendToTicker() }
         toolbarState.onCancel = { [weak self] in self?.triggerCancel() }
 
-        let host = FirstMouseHostingView(rootView: FloatingToolbarView(state: toolbarState, compact: true))
+        let host = FirstMouseHostingView(rootView: MiniBoxScaledRoot(FloatingToolbarView(state: toolbarState, compact: true)))
         addSubview(host)
         // Measure both arrangements once, outside the mouse-drag path.
         compactToolbarSize = host.fittingSize
-        host.rootView = FloatingToolbarView(state: toolbarState, compact: false)
+        host.rootView = MiniBoxScaledRoot(FloatingToolbarView(state: toolbarState, compact: false))
         wideToolbarSize = host.fittingSize
         host.isHidden = true
         self.toolbarHostView = host
 
         setupStudioRail()
-        tooltipHost.isHidden = true
-        addSubview(tooltipHost)
-        toolbarState.onHoverTooltip = { [weak self] tip in self?.showTooltip(tip) }
     }
 
     private func setupStudioRail() {
-        studioRailState.onHoverTooltip = { [weak self] tip in
-            self?.toolbarState.hoveredTooltip = tip
-        }
         studioRailState.onClose = { [weak self] in
             guard let self else { return }
             self.studioRailState.voice.stopListening(commitFinal: false)
@@ -491,7 +538,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         studioRailState.onSendToRadar = { [weak self] in self?.triggerSendToTicker() }
         studioRailState.onOpenFullChat = { [weak self] in self?.triggerAskPrism() }
 
-        let studioHost = FirstMouseHostingView(rootView: SnapshotStudioChatView(state: studioRailState))
+        let studioHost = FirstMouseHostingView(rootView: MiniBoxScaledRoot(SnapshotStudioChatView(state: studioRailState)))
         addSubview(studioHost)
         studioHost.isHidden = true
         self.studioHostView = studioHost
@@ -550,8 +597,8 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
         host.isHidden = false
         if toolbarState.tickerDraft != nil {
-            if host.rootView.compact {
-                host.rootView = FloatingToolbarView(state: toolbarState, compact: false)
+            if host.rootView.content.compact {
+                host.rootView = MiniBoxScaledRoot(FloatingToolbarView(state: toolbarState, compact: false))
             }
             let measured = host.fittingSize
             let size = CGSize(
@@ -563,8 +610,8 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             let wide = Self.toolbarFrame(size: wideToolbarSize, selection: sel, bounds: bounds)
             let compact = Self.toolbarFrame(size: compactToolbarSize, selection: sel, bounds: bounds)
             let useCompact = !bounds.contains(wide) || (wide.intersects(sel) && !compact.intersects(sel))
-            if host.rootView.compact != useCompact {
-                host.rootView = FloatingToolbarView(state: toolbarState, compact: useCompact)
+            if host.rootView.content.compact != useCompact {
+                host.rootView = MiniBoxScaledRoot(FloatingToolbarView(state: toolbarState, compact: useCompact))
             }
             host.frame = useCompact ? compact : wide
         }
@@ -576,7 +623,6 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         guard let studioHost = studioHostView else { return }
         guard toolbarState.isAIDeckOpen else {
             studioHost.isHidden = true
-            toolbarState.hoveredTooltip = nil
             return
         }
         studioHost.isHidden = false
@@ -595,7 +641,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     static func studioRailFrame(selection sel: CGRect, toolbar: CGRect, bounds: CGRect) -> CGRect {
         let safe = bounds.insetBy(dx: 14, dy: 14)
-        let w = min(SnapshotStudioChatView.railWidth, safe.width)
+        let w = min(SnapshotStudioChatView.railWidth(MiniBoxDisplayScale.shared.metrics), safe.width)
         let h = min(safe.height - 28, SnapshotStudioChatView.maxRailHeight)
         let gap: CGFloat = 14
         let y = max(safe.minY, min(sel.midY - h / 2, safe.maxY - h))
@@ -610,19 +656,6 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         let height = min(h, max(above, below))
         let top = above > below ? min(y, avoid.minY - height) : max(y, avoid.maxY)
         return CGRect(x: safe.maxX - w, y: top, width: w, height: height)
-    }
-
-    private func showTooltip(_ tip: CaptureHoverTooltip?) {
-        guard let tip else { tooltipHost.isHidden = true; return }
-        if let window { currentMousePoint = convert(window.mouseLocationOutsideOfEventStream, from: nil) }
-        tooltipHost.rootView = CaptureTooltipPill(tip: tip)
-        let size = tooltipHost.fittingSize
-        let safe = bounds.insetBy(dx: 8, dy: 8)
-        let x = min(safe.maxX - size.width, max(safe.minX, currentMousePoint.x - size.width / 2))
-        let above = currentMousePoint.y - 22 - size.height
-        let y = min(safe.maxY - size.height, max(safe.minY, above >= safe.minY ? above : currentMousePoint.y + 24))
-        tooltipHost.frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
-        tooltipHost.isHidden = false
     }
 
     static func toolbarFrame(size: CGSize, selection: CGRect, bounds: CGRect) -> CGRect {
@@ -674,10 +707,11 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         ctx.draw(capturedDisplay.image, in: bounds)
         ctx.restoreGState()
 
-        // 2. Dim outside selection (or dim whole screen before selection begins)
+        let target = hoverTarget
+        // 2. Dim outside the selection or the current one-click target.
         ctx.saveGState()
         ctx.setFillColor(CGColor(gray: 0, alpha: 0.46))
-        if let sel = selectionRect?.standardized, sel.width > 0, sel.height > 0 {
+        if let sel = selectionRect?.standardized ?? target?.rect, sel.width > 0, sel.height > 0 {
             let path = CGMutablePath()
             path.addRect(bounds)
             path.addRect(sel)
@@ -763,7 +797,9 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             if let probe = toolbarState.probeSnapshot, let pt = activeProbePoint {
                 drawProbeCard(probe, near: pt, in: ctx)
             }
-        } else if hasPointer {
+        } else if let target {
+            drawTarget(target.rect, title: target.title, in: ctx)
+        } else if hasPointer, captureMode == .area, controlHost(at: currentMousePoint) == nil {
             drawPreSelectionCrosshair(in: ctx)
         }
     }
@@ -782,23 +818,28 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         ctx.addLine(to: CGPoint(x: bounds.width, y: currentMousePoint.y))
         ctx.strokePath()
         ctx.restoreGState()
+    }
 
-        // Compact instruction pill near top-center
-        let text = toolbarState.stitchedCount > 0
-            ? "Costura (\(toolbarState.stitchedCount) guardado\(toolbarState.stitchedCount == 1 ? "" : "s"))  •  Arraste o próximo recorte  •  Esc sai"
-            : "Arraste para escolher  •  ⌘+arrastar costura  •  ⌘A tela inteira  •  Esc sai"
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
-            .foregroundColor: NSColor.white
-        ]
-        let attrStr = NSAttributedString(string: text, attributes: attrs)
-        let size = attrStr.size()
-        let pill = CGRect(
-            x: (bounds.width - size.width - 28) / 2,
-            y: 36,
-            width: size.width + 28,
-            height: size.height + 14
-        )
+    private func drawTarget(_ rect: CGRect, title: String, in ctx: CGContext) {
+        guard rect.width > 4, rect.height > 4 else { return }
+        let frame = rect.insetBy(dx: 2, dy: 2)
+        ctx.saveGState()
+        ctx.setLineWidth(2)
+        ctx.setStrokeColor(CGColor(red: 0.65, green: 0.92, blue: 1, alpha: 0.95))
+        ctx.setFillColor(CGColor(red: 0.4, green: 0.8, blue: 1, alpha: 0.08))
+        ctx.setShadow(offset: .zero, blur: 10, color: CGColor(red: 0.3, green: 0.8, blue: 1, alpha: 0.8))
+        ctx.addPath(CGPath(roundedRect: frame, cornerWidth: 10, cornerHeight: 10, transform: nil))
+        ctx.drawPath(using: .fillStroke)
+        ctx.restoreGState()
+
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        let attrStr = NSAttributedString(string: title, attributes: [
+            .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.white, .paragraphStyle: style
+        ])
+        let width = min(attrStr.size().width + 28, 460, bounds.width - 24)
+        let pill = CGRect(x: max(12, min(rect.midX - width / 2, bounds.width - width - 12)),
+                          y: min(bounds.height - 44, max(88, rect.minY + 14)), width: width, height: 30)
         let path = CGPath(roundedRect: pill, cornerWidth: pill.height / 2, cornerHeight: pill.height / 2, transform: nil)
         ctx.saveGState()
         ctx.addPath(path)
@@ -810,7 +851,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         ctx.strokePath()
         ctx.restoreGState()
 
-        attrStr.draw(at: CGPoint(x: pill.minX + 14, y: pill.minY + 7))
+        attrStr.draw(in: pill.insetBy(dx: 14, dy: 6))
     }
 
     private func drawSelectionChrome(_ sel: CGRect, in ctx: CGContext) {
@@ -890,12 +931,12 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         let x = min(bounds.maxX - 124, badgeRect.maxX + 8)
         let y = x > badgeRect.maxX ? badgeY : badgeRect.maxY + 4
         comparisonRect = CGRect(x: x, y: min(bounds.maxY - 32, y), width: 116, height: 26)
-        NSColor(calibratedWhite: 0.075, alpha: 0.98).setFill()
+        MiniBoxTheme.Obsidian.RGB.elevated.nsColor.withAlphaComponent(0.98).setFill()
         NSBezierPath(roundedRect: comparisonRect, xRadius: 9, yRadius: 9).fill()
         for (i, label) in ["Antes", "Depois"].enumerated() {
             let rect = CGRect(x: x + 2 + CGFloat(i) * 56, y: comparisonRect.minY + 2, width: 56, height: 22)
             if comparing == (i == 0) {
-                NSColor(white: 1, alpha: 0.14).setFill()
+                NSColor(MiniBoxTheme.hudHover).setFill()
                 NSBezierPath(roundedRect: rect, xRadius: 7, yRadius: 7).fill()
             }
             let text = NSAttributedString(string: label, attributes: attrs)
@@ -906,6 +947,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     // MARK: - Mouse Events
 
     private func controlHost(at point: CGPoint) -> NSView? {
+        if let pickerHost, !pickerHost.isHidden, pickerHost.frame.contains(point) { return pickerHost }
         if let rail = studioHostView, !rail.isHidden, rail.frame.contains(point) { return rail }
         if let bar = toolbarHostView, !bar.isHidden, bar.frame.contains(point) { return bar }
         return nil
@@ -923,10 +965,12 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    public override func mouseEntered(with event: NSEvent) { hasPointer = true }
+    public override func mouseEntered(with event: NSEvent) {
+        currentMousePoint = convert(event.locationInWindow, from: nil)
+        hasPointer = true
+    }
     public override func mouseExited(with event: NSEvent) {
         hasPointer = false
-        toolbarState.hoveredTooltip = nil
     }
 
     public override func mouseMoved(with event: NSEvent) {
@@ -984,7 +1028,6 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     public override func mouseDown(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
         guard controlHost(at: pt) == nil else { return }
-        toolbarState.hoveredTooltip = nil
         window?.makeFirstResponder(self)
         currentMousePoint = pt
         if comparisonRect.contains(pt), hasStudioChanges {
@@ -1011,6 +1054,11 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
         // No selection yet -> start dragging a new selection rectangle (⌘ preserves & stitches selection on another monitor)
         guard let sel = selectionRect?.standardized else {
+            switch captureMode {
+            case .monitor: selectFullScreen(); return
+            case .window: delegate?.canvas(self, didClickWindowAt: pt); return
+            case .area: break
+            }
             let stitch = event.modifierFlags.contains(.command)
             guard delegate?.canvasDidActivateSelection(self, stitchPreserveOthers: stitch) != false else { return }
             dragMode = .creatingSelection(anchor: pt)
@@ -1035,13 +1083,16 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             return
         }
 
-        if studioState.showOriginalComparison || isPeeking { return }
+        if isPeeking { return }
+        if studioState.showOriginalComparison {
+            studioState.showOriginalComparison = false
+        }
         // A frame or an override can inset the image inside the selection.
         let inkPoint = pt.applying(previewTransform.inverted())
         guard sel.contains(inkPoint) || toolbarState.activeTool == .select else { return }
-        // 2j · Arraste a Correção: ⌘⇧ + drag (or active Relocate Mode) grabs the element under pointer
-        let isCommandShift = event.modifierFlags.contains(.command) && event.modifierFlags.contains(.shift)
-        if isCommandShift || toolbarState.isRelocateMode {
+        // 2j · Arraste a Correção only runs when explicitly enabled via the UI toggle
+        // (never hijacks drawing on residual ⌘⇧ modifiers from the ⌘⇧X capture shortcut).
+        if toolbarState.isRelocateMode {
             let grabbed = pickRelocationSourceRect(at: inkPoint, within: sel)
             let grabOffset = CGPoint(x: inkPoint.x - grabbed.rect.minX, y: inkPoint.y - grabbed.rect.minY)
             dragMode = .relocatingElement(sourceRect: grabbed.rect, grabOffset: grabOffset, elementLabel: grabbed.label)
@@ -1281,6 +1332,12 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             return
         }
 
+        if selectionRect == nil, flags.intersection([.command, .option, .control, .shift]).isEmpty,
+           let mode = SnapShotCaptureMode.allCases.first(where: { $0.keycapHint == chars }) {
+            delegate?.canvas(self, didChoose: mode)
+            return
+        }
+
         if event.keyCode == 49, flags.isEmpty, hasStudioChanges {
             isPeeking = true
             needsDisplay = true
@@ -1322,6 +1379,9 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 return
             case "i":
                 if selectionRect != nil { triggerAskPrism() }
+                return
+            case "e":
+                if selectionRect != nil { triggerOpenImageStudio() }
                 return
             case "a":
                 selectFullScreen()
@@ -1504,7 +1564,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     }
 
     private var hasStudioChanges: Bool {
-        studioState.hasActiveEffects || studioState.overrideImage != nil || !history.items.isEmpty || !relocations.isEmpty
+        studioState.hasActiveEffects || studioState.overrideImage != nil || !relocations.isEmpty
     }
 
     private func studioComposite(for sel: CGRect) -> CGImage? {
@@ -1592,6 +1652,15 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             if case .pixelate = item.kind { return nil }
         }
         return toolbarState.probeSnapshot
+    }
+
+    /// Sends the selection, with its drawings and blurs, to the Veto Image Studio and closes the capture.
+    private func triggerOpenImageStudio() {
+        guard let (image, _) = exportSelectionImage() else { return }
+        let instruction = toolbarState.aiInstructionText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard SnapShotActions.openInStudio(image, source: sourceAppName.map { "SnapShot · \($0)" } ?? "SnapShot",
+                                           prompt: instruction.isEmpty ? nil : instruction) else { return }
+        triggerCancel()
     }
 
     private func triggerAskPrism() {
@@ -1748,7 +1817,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                     title: "Auto-enquadramento aplicado",
                     subtitle: "\(framed.matchedElements) elemento\(framed.matchedElements == 1 ? "" : "s") · margem \(Int(framed.paddingApplied)) pt",
                     symbolName: "viewfinder.rectangular",
-                    accent: Color(red: 0.44, green: 0.86, blue: 1.0),
+                    accent: MiniBoxTheme.PlaceAccent.snapshot.color,
                     duration: 1.8
                 )
             } else {
@@ -2015,7 +2084,8 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         let w = sz.width + 18
         let h = sz.height + 8
         let x = min(max(12, anchor.x - w / 2), bounds.width - w - 12)
-        let y = min(max(12, anchor.y - h - 10), bounds.height - h - 12)
+        let above = anchor.y - h - 10
+        let y = min(above >= 12 ? above : anchor.y + 10, bounds.height - h - 12)
         let pill = CGRect(x: x, y: y, width: w, height: h)
         let path = CGPath(roundedRect: pill, cornerWidth: h / 2, cornerHeight: h / 2, transform: nil)
         ctx.saveGState()
@@ -2134,8 +2204,8 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         )
         let cardW = ceil(bounding.width) + 22
         let cardH = ceil(bounding.height) + 18
-        let x = min(max(12, pt.x + 16), bounds.width - cardW - 12)
-        let y = min(max(12, pt.y + 16), bounds.height - cardH - 12)
+        let x = max(12, pt.x + 16 + cardW <= bounds.maxX - 12 ? pt.x + 16 : pt.x - cardW - 16)
+        let y = max(12, pt.y + 16 + cardH <= bounds.maxY - 12 ? pt.y + 16 : pt.y - cardH - 16)
         let cardRect = CGRect(x: x, y: y, width: cardW, height: cardH)
         let path = CGPath(roundedRect: cardRect, cornerWidth: 10, cornerHeight: 10, transform: nil)
 
@@ -2465,7 +2535,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             return
         }
         guard let sel = selectionRect?.standardized else {
-            NSCursor.crosshair.set()
+            (captureMode == .area ? NSCursor.crosshair : NSCursor.pointingHand).set()
             return
         }
         if sel.contains(pt) {
@@ -2486,7 +2556,15 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     // MARK: - Live AI Studio Execution
 
     private func refreshStudioProviders() {
-        let options = SnapshotStudioProviderCatalog.discoverProviders()
+        studioDiscovery?.cancel()
+        studioDiscovery = Task { [weak self] in
+            let options = await SnapshotStudioProviderCatalog.discoverProviders()
+            guard !Task.isCancelled else { return }
+            self?.applyStudioProviders(options)
+        }
+    }
+
+    private func applyStudioProviders(_ options: [SnapshotStudioProviderOption]) {
         studioProviderOptions = options
         let choices = options.map { opt -> SnapshotStudioRailState.ProviderChoice in
             var modelIDs = opt.models.map(\.id)
@@ -2508,11 +2586,11 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         }
         studioRailState.providers = choices
         let savedBackend = SnapshotStudioProviderCatalog.selectedBackend()
-        if studioRailState.selectedProviderID.isEmpty {
+        if !choices.contains(where: { $0.id == studioRailState.selectedProviderID }) {
             if let saved = savedBackend, let match = options.first(where: { $0.backend == saved }) {
                 studioRailState.selectedProviderID = match.id
                 studioRailState.selectedModel = match.model
-            } else if let first = choices.first(where: { $0.isLocal }) {
+            } else if let first = choices.first {
                 studioRailState.selectedProviderID = first.id
                 studioRailState.selectedModel = first.model
             }
@@ -2550,7 +2628,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             selected: SnapshotStudioProviderCatalog.selectedBackend(), input: trimmed
         )
         if SnapshotStudioAIDirector.requestsImageEdit(trimmed), !allowImageGen {
-            studioRailState.appendMessage(.init(isUser: false, text: "Para editar imagens, selecione Gemini ou OpenAI com uma chave configurada."))
+            studioRailState.appendMessage(.init(isUser: false, text: "Para editar imagens, conecte e selecione Gemini ou OpenAI em Ajustes → IA."))
             studioRailState.isProviderPickerOpen = true
             return
         }
@@ -2839,9 +2917,12 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
 /// Ensures toolbar buttons and the inline IA Studio Rail respond on the very first click inside a non-activating `.screenSaver` overlay.
 private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-}
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        // The hosting frame is the hit target. Let the toolbar, rail and picker cast shadows past it.
+        clipsToBounds = false
+    }
 
-private final class TooltipHost: NSHostingView<CaptureTooltipPill> {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
 }

@@ -4,15 +4,19 @@ import Foundation
 import MiniBoxCore
 import Network
 import Observation
+import OSLog
 
 /// The board, HUD drafts and local broker already run on MainActor. A local
 /// validation, reservation and commit is a single turn with no suspension.
 @MainActor @Observable
 public final class TickerMobileOperatorServer {
-    public static let shared = TickerMobileOperatorServer(store: .shared, pairing: .init())
+    // Observing status in the menu must not load pairing data when Mobile is off.
+    private static let sharedListener = TickerListener()
+    public static var sharedStatus: TickerServerStatus { sharedListener.status }
+    public static let shared = TickerMobileOperatorServer(store: .shared, pairing: .init(), listener: sharedListener)
     public static let enabledKey = "minibox.ticker.mobile.enabled"
     public static let portKey = "minibox.ticker.mobile.port"
-    public private(set) var status: TickerServerStatus = .stopped
+    public var status: TickerServerStatus { listener.status }
     public let pairing: TickerMobilePairingStore
     private let store: TickerStore
     private typealias Device = TickerMobilePairingStore.Device
@@ -20,7 +24,7 @@ public final class TickerMobileOperatorServer {
     private typealias JSON = [String: Any]
     private let generation = MiniBoxCapabilityRegistry.currentGeneration
     private static let limit = 65536
-    private var listener: NWListener?
+    private let listener: TickerListener
     private var connections: [UUID: Connection] = [:]
     private var challenges: [UUID: Challenge] = [:]
     private var streams: [UUID: Stream] = [:]
@@ -31,12 +35,15 @@ public final class TickerMobileOperatorServer {
     private var archived: [TickerItem] = []
     private var archiveDates: [UUID: Date] = [:]
     private var observing = false
+    private var historyRevision: Int
 
-    init(store: TickerStore, pairing: TickerMobilePairingStore) {
+    init(store: TickerStore, pairing: TickerMobilePairingStore, listener: TickerListener = TickerListener()) {
+        self.listener = listener
         self.store = store
         self.pairing = pairing
         active = store.items
         archived = store.archivedItems
+        historyRevision = store.history.revision
     }
 
     public func revoke(_ id: UUID) throws {
@@ -48,18 +55,59 @@ public final class TickerMobileOperatorServer {
         }
     }
 
+    nonisolated static func isBrowserVisit(_ request: TickerHTTPRequest) -> Bool {
+        guard request.method == "GET", !request.path.hasPrefix("/api/") else { return false }
+        return (request.headers["accept"] ?? "").lowercased().contains("text/html")
+    }
+
+    nonisolated static let browserPage: TickerHTTPResponse = {
+        let html = """
+        <!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">\
+        <meta name="viewport" content="width=device-width, initial-scale=1"><title>Veto</title>\
+        <style>body{font:17px -apple-system,system-ui,sans-serif;background:#0b0d10;color:#eef1f4;\
+        margin:0;padding:32px 24px;line-height:1.5}h1{font-size:24px}ol{padding-left:20px}\
+        b{color:#fff}p.muted{color:#aeb6bf}</style></head><body>\
+        <h1>Este endereço é do app Veto para iPhone</h1>\
+        <p>O navegador não abre o Radar. Ele só funciona dentro do app.</p>\
+        <ol><li>Instale o app <b>Veto</b> no iPhone.</li>\
+        <li>No Mac, abra o Veto → Ajustes → <b>Mobile (iPhone / iPad)</b> → <b>Conectar iPhone</b>.</li>\
+        <li>Aponte a câmera do iPhone para o novo QR: ele abre o app direto.</li>\
+        <li>Sem câmera? No app toque em <b>Digitar endereço Tailscale</b> e cole o endereço e o código que o Mac mostra.</li></ol>\
+        <p class="muted">Nenhum dado do Radar é mostrado aqui.</p></body></html>
+        """
+        return TickerHTTPResponse(statusCode: 200, statusText: "OK", contentType: "text/html; charset=utf-8",
+                                  body: Data(html.utf8),
+                                  extraHeaders: ["Cache-Control": "no-store",
+                                                 "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+                                                 "X-Content-Type-Options": "nosniff"])
+    }()
+
     private static func failure(_ error: MobileFailure) -> TickerHTTPResponse {
         .json(["error": String(describing: error)], statusCode: error.rawValue, statusText: "Error")
     }
 
     func handle(_ request: TickerHTTPRequest) async -> TickerHTTPResponse {
+        // A phone camera that opens an old QR, or this address typed in a browser, gets a plain
+        // page that says what to do instead of a bare "forbidden". The page holds no data.
+        if Self.isBrowserVisit(request) { return Self.browserPage }
+        let response: TickerHTTPResponse
         do {
-            return try await route(request)
+            response = try await route(request)
         } catch let error as MobileFailure {
-            return Self.failure(error)
+            response = Self.failure(error)
         } catch {
-            return Self.failure(.invalid)
+            response = Self.failure(.invalid)
         }
+        Self.log.notice("mobile \(request.method, privacy: .public) \(Self.route(request.path), privacy: .public) -> \(response.statusCode, privacy: .public) loopback=\(request.isLoopback, privacy: .public)")
+        return response
+    }
+
+    private static let log = Logger(subsystem: "com.tiago.minibox", category: "mobile")
+
+    /// The path with ids replaced, so the log shows the route and never a card id.
+    nonisolated static func route(_ path: String) -> String {
+        path.split(separator: "/").map { UUID(uuidString: String($0)) == nil && $0.count < 40 ? String($0) : ":id" }
+            .joined(separator: "/")
     }
 
     private func route(_ request: TickerHTTPRequest) async throws -> TickerHTTPResponse {
@@ -108,7 +156,23 @@ public final class TickerMobileOperatorServer {
             return .json(["item_id": item.id.uuidString, "revision": revision,
                           "canonical_body": body, "body_digest": MiniBoxContextVault.sha256Hex(body),
                           "source": item.source, "updated_at": item.updatedAt.ISO8601Format(),
-                          "thread_messages": item.interaction?.threadMessages.map { $0.toDictionary() } ?? []] as JSON)
+                          "thread_messages": conversation(item, privateTurns: device.scopes.contains("conversation.sync"))] as JSON)
+        case ("POST", "items", 5, "chat"):
+            try require("radar.read")
+            try require("conversation.sync")
+            let item = try find(path[3])
+            let fields = try JSONDecoder().decode([String: String].self, from: request.body)
+            guard let id = fields["id"].flatMap(UUID.init(uuidString:)),
+                  let role = fields["role"], role == "question" || role == "answer",
+                  let text = fields["text"], !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  let date = fields["timestamp"].flatMap({ try? Date($0, strategy: .iso8601) }),
+                  date <= Date().addingTimeInterval(300) else { throw MobileFailure.invalid }
+            let turn = TickerCoPilotTurn(id: id, role: role == "question" ? .human : .agent, text: text,
+                                          modelLabel: role == "question" ? "Você · privado" : "Sua IA · iPhone", timestamp: date)
+            guard store.history.append(card: item.id.uuidString, agent: item.conversationAgent, turn: turn) else {
+                throw MobileFailure.persistence
+            }
+            return .json(["ok": true])
         case ("GET", "events", 4, "stream"):
             try require("radar.read")
             return events(device, lastID: request.headers["last-event-id"])
@@ -141,6 +205,17 @@ public final class TickerMobileOperatorServer {
     private nonisolated static func validSegment(_ s: String) -> Bool {
         !s.isEmpty && s != "." && s != ".." && s.utf8.allSatisfy {
             (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || [45, 46, 58, 95, 126].contains($0)
+        }
+    }
+
+    private func conversation(_ item: TickerItem, privateTurns: Bool) -> [JSON] {
+        let events = store.history.timeline(item.id.uuidString)
+        if events.isEmpty { return item.interaction?.threadMessages.map { $0.toDictionary() } ?? [] }
+        return events.compactMap { event in
+            guard privateTurns || !event.kind.isPrivate else { return nil }
+            let label = event.choice == event.text || event.choice.isEmpty ? "" : event.choice + " · "
+            return ["id": event.id, "role": event.kind.rawValue, "author": event.author,
+                    "text": label + event.text, "timestamp": event.date.ISO8601Format()]
         }
     }
 
@@ -180,6 +255,7 @@ public final class TickerMobileOperatorServer {
                 if let data = try? asset(mock, variant).body { bytes.append(contentsOf: SHA256.hash(data: data)) }
             }
         }
+        bytes.append(contentsOf: store.history.latestEventID(item.id.uuidString).utf8)
         bytes.append(archived ? 1 : 0)
         if let status = item.interaction?.effectiveStatus { bytes.append(contentsOf: status.rawValue.utf8) }
         return Self.hash(bytes)
@@ -191,11 +267,22 @@ public final class TickerMobileOperatorServer {
         return MiniBoxContextVault.sha256Hex("\(item.id.uuidString)|\(interaction.interactionID)|\(token)")
     }
 
+    /// Whether this device may send answers for the card (the same test decides which actions it receives).
+    private func canSendAnswers(_ item: TickerItem, archived: Bool, device: Device) -> Bool {
+        !archived && item.isAnswerablePendingInteraction && device.scopes.contains("decision.respond")
+            && item.interaction?.ownerPrincipalID.isEmpty == false
+    }
+
+    /// The shared archive rule seen from one device: options it cannot send do not count.
+    private func archiveQuestion(_ item: TickerItem, archived: Bool, device: Device) -> MiniBoxArchiveQuestion {
+        let sendable = canSendAnswers(item, archived: archived, device: device) ? item.archiveOptionCount : 0
+        return item.archiveQuestion(optionCount: sendable)
+    }
+
     private func summary(_ item: TickerItem, archived: Bool, device: Device) throws -> JSON {
         let interaction = item.interaction
-        let canAnswer = !archived && item.isAnswerablePendingInteraction && device.scopes.contains("decision.respond")
         var actions: [JSON] = []
-        if canAnswer, let interaction, !interaction.ownerPrincipalID.isEmpty {
+        if canSendAnswers(item, archived: archived, device: device), let interaction {
             actions = interaction.actions.map { action in
                 var result = action.toDictionary()
                 result["requires_confirmation"] = action.requiresConfirmation
@@ -218,6 +305,8 @@ public final class TickerMobileOperatorServer {
             "is_read": item.isRead, "is_pinned": item.isPinned, "archived_at": date?.ISO8601Format() as Any,
             "has_pending_interaction": item.hasPendingInteraction, "interaction_id": interaction?.interactionID as Any,
             "round_hash": roundHash(item) as Any, "expires_at": expiry?.ISO8601Format() as Any, "actions": actions,
+            "interaction_status": interaction?.effectiveStatus.rawValue as Any,
+            "archive_question": archiveQuestion(item, archived: archived, device: device).rawValue,
             "receipt_phase": interaction?.agentReceipt?.phase.rawValue as Any,
             "receipt_detail": interaction?.agentReceipt?.detail as Any,
             "body_digest": MiniBoxContextVault.sha256Hex(canonicalBody(item)), "is_remote_stream": item.streamID != nil,
@@ -261,7 +350,7 @@ public final class TickerMobileOperatorServer {
                                          "title": mock.title as Any,
                                          "variants": variants, "viewport_width": mock.viewport.width,
                                          "viewport_height": mock.viewport.height, "default_variant_id": mock.defaultVariantID,
-                                         "allow_pins": mock.allowPins] as JSON
+                                         "allow_pins": item.streamID == nil && mock.allowPins] as JSON
             }
         }
         return result
@@ -349,6 +438,8 @@ public final class TickerMobileOperatorServer {
         let archived: Bool
         let operation_id: UUID
         let expected_revision: String
+        /// The phone asked "Arquivar sem decidir?" and the person said yes. Only an answerable round needs it.
+        let confirmed_open_question: Bool?
     }
 
     private func archive(_ request: TickerHTTPRequest, _ device: Device, _ value: String) throws -> TickerHTTPResponse {
@@ -360,7 +451,9 @@ public final class TickerMobileOperatorServer {
         let op = Operation(deviceID: device.id, digest: digest, round: nil)
         let archived = isArchived(item)
         guard try fingerprint(item, archived: archived) == command.expected_revision,
-              !command.archived || item.interaction?.effectiveStatus.isOpen != true,
+              // MiniBoxArchivePolicy: a question that cannot be answered never blocks archive.
+              !command.archived || MiniBoxArchivePolicy.allowsArchive(archiveQuestion(item, archived: archived, device: device),
+                                                                     confirmed: command.confirmed_open_question == true),
               command.archived || !archived || store.items.count < TickerStore.maxStoredItems else {
             return try finish(id, op, code: 409)
         }
@@ -520,6 +613,8 @@ public final class TickerMobileOperatorServer {
         else { return try finish(id, op, code: 422) }
 
         if item.streamID != nil {
+            // External streams have no negotiated support for structured pin reviews.
+            guard pins.isEmpty else { return try finish(id, op, code: 422) }
             // TickerDock consults this very same draft before it starts a send.
             let draft = store.decisions.draft(for: item)
             guard !draft.isSendingRemote, !draft.isSuperseded else { return try finish(id, op, code: 409) }
@@ -527,7 +622,7 @@ public final class TickerMobileOperatorServer {
             draft.isSendingRemote = true
             defer { draft.isSendingRemote = false }
             let result = await TickerRemoteStreamManager.shared.respond(to: item, actionID: action.id,
-                inputText: resolvedInput, selectedVariantID: answer.selected_variant_id, visualPins: pins,
+                inputText: resolvedInput, selectedVariantID: answer.selected_variant_id,
                 decisionAnswers: structuredDecisionAnswers)
             switch result {
             case .success(let receipt):
@@ -564,10 +659,12 @@ public final class TickerMobileOperatorServer {
     }
 
     private func syncBoard() {
-        guard store.lastPersistenceError == nil, active != store.items || archived != store.archivedItems else { return }
+        guard store.lastPersistenceError == nil, active != store.items || archived != store.archivedItems ||
+              historyRevision != store.history.revision else { return }
         let old = Set(archived.map(\.id))
         active = store.items
         archived = store.archivedItems
+        historyRevision = store.history.revision
         let current = Set(archived.map(\.id))
         archiveDates = archiveDates.filter { current.contains($0.key) }
         for id in current.subtracting(old) { archiveDates[id] = Date() }
@@ -582,13 +679,14 @@ public final class TickerMobileOperatorServer {
             _ = store.items
             _ = store.archivedItems
             _ = store.lastPersistenceError
+            _ = store.history.revision
         } onChange: { [weak self] in
             // Observation fires before mutation. Wait for the synchronous save
             // and any rollback to settle, then re-arm in the same actor turn.
             Task { @MainActor in
                 guard let self else { return }
                 self.observing = false
-                guard self.listener != nil || !self.streams.isEmpty else { return }
+                guard self.status.isRunning || !self.streams.isEmpty else { return }
                 self.syncBoard()
                 self.observeBoard()
             }
@@ -623,60 +721,39 @@ public final class TickerMobileOperatorServer {
 
     private var heartbeat: Task<Void, Never>?
 
-    public func start(port: Int = 4790) {
+    public func start(port: Int) {
+        guard !TickerInteractionRuntime.isRunningTests || listener !== Self.sharedListener else { return }
         stop()
-        guard let raw = UInt16(exactly: port), raw >= 1024, port != TickerConfigStore.defaultPort,
-              port != UserDefaults.standard.integer(forKey: TickerDefaultsKey.mcpPort),
-              let endpointPort = NWEndpoint.Port(rawValue: raw) else {
-            status = .failed("Porta inválida")
-            return
+        let reserved = port == TickerConfigStore.defaultPort || port == UserDefaults.standard.integer(forKey: TickerDefaultsKey.mcpPort)
+        listener.start(port: reserved ? nil : port, external: false, queue: .main, name: "do celular",
+                       ready: { [weak self] in self?.didBind() },
+                       disconnected: { [weak self] in self?.disconnect() }) { [weak self] connection in
+            guard let self, self.status.isRunning, self.connections.count < 64,
+                  TickerMCPServer.isLoopbackEndpoint(connection.endpoint) else { connection.cancel(); return }
+            let client = Connection(connection, server: self)
+            self.connections[client.id] = client
+            client.start()
         }
-        let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: endpointPort)
-        parameters.allowLocalEndpointReuse = true
-        do {
-            let server = try NWListener(using: parameters)
-            status = .starting
-            listener = server
-            epoch = UUID()
-            let run = epoch
-            server.stateUpdateHandler = { [weak self] state in
-                Task { @MainActor in
-                    guard let self, self.epoch == run, self.listener != nil else { return }
-                    switch state {
-                    case .ready:
-                        self.status = .running(port: port, external: false)
-                        self.syncBoard()
-                        self.observeBoard()
-                    case .failed, .waiting:
-                        self.stop()
-                        self.status = .failed("Porta indisponível")
-                    default: break
-                    }
-                }
+    }
+
+    private func didBind() {
+        epoch = UUID()
+        syncBoard()
+        observeBoard()
+        heartbeat = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                self?.broadcast(": heartbeat\n\n")
             }
-            server.newConnectionHandler = { [weak self] connection in
-                Task { @MainActor in
-                    guard let self, self.epoch == run, self.status.isRunning, self.connections.count < 64,
-                          TickerMCPServer.isLoopbackEndpoint(connection.endpoint) else { connection.cancel(); return }
-                    let client = Connection(connection, server: self)
-                    self.connections[client.id] = client
-                    client.start()
-                }
-            }
-            server.start(queue: .main)
-            heartbeat = Task { [weak self] in
-                while !Task.isCancelled {
-                    do { try await Task.sleep(for: .seconds(15)) } catch { return }
-                    self?.broadcast(": heartbeat\n\n")
-                }
-            }
-        } catch { status = .failed("Não foi possível abrir a porta") }
+        }
     }
 
     public func stop() {
-        listener?.cancel()
-        listener = nil
+        listener.stop()
+        disconnect()
+    }
+
+    private func disconnect() {
         heartbeat?.cancel()
         heartbeat = nil
         for client in connections.values { client.close() }
@@ -684,7 +761,6 @@ public final class TickerMobileOperatorServer {
         streams.removeAll()
         challenges.removeAll()
         pairing.cancelPairing()
-        status = .stopped
     }
 
     /// One request per connection. Reject ambiguous framing before dispatch.

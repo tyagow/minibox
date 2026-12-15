@@ -94,7 +94,7 @@ struct MobileSettingsView: View {
         }
         .font(scale.font(.body)).foregroundStyle(SettingsLook.ink)
         .buttonStyle(SettingsButtonStyle(kind: .normal))
-        .background(SettingsLook.canvas).environment(\.colorScheme, .dark)
+        .miniBoxPopoverGlass()
         .frame(width: min(640 * scale.text, 780), height: 610)
         .task {
             await refreshTailscaleStatus()
@@ -121,8 +121,8 @@ struct MobileSettingsView: View {
         }
         .padding(scale.space(14))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(SettingsLook.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 0.75))
+        .background(SettingsLook.card, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 0.75))
     }
 
     private func stepRow(_ number: String, _ text: String) -> some View {
@@ -162,6 +162,10 @@ struct MobileSettingsView: View {
 
             Toggle("Modo somente leitura (iPhone só vê o Radar, sem aprovar)", isOn: $readOnly)
                 .font(scale.font(.callout))
+            Text(readOnly ? "As conversas privadas ficam fora da sincronização." :
+                "O iPhone também poderá ler e salvar conversas privadas dos cartões.")
+                .font(scale.font(.callout)).foregroundStyle(SettingsLook.muted)
+                .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: scale.space(10)) {
                 Button {
@@ -214,7 +218,7 @@ struct MobileSettingsView: View {
                     } label: {
                         Text("Revogar").padding(.horizontal, 12).frame(minHeight: 30)
                             .foregroundStyle(token.foregroundColor)
-                            .background(token.backgroundColor, in: RoundedRectangle(cornerRadius: 7))
+                            .background(token.backgroundColor, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control))
                     }.buttonStyle(.plain).accessibilityLabel("Revogar \(device.name)")
                 }
             }
@@ -252,21 +256,22 @@ struct MobileSettingsView: View {
                 }
             }
             .padding(8)
-            .background(SettingsLook.card, in: RoundedRectangle(cornerRadius: 7))
+            .background(SettingsLook.card, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control))
         }
     }
 
     private func pairing(_ session: TickerMobilePairingStore.Session) -> some View {
         VStack(spacing: 10) {
-            if let image = qr(session.qr) {
+            if let image = qr(Data(session.link.utf8)) {
                 Image(nsImage: image).interpolation(.none).resizable().scaledToFit().frame(width: 228, height: 228)
-                    .padding(14).background(Color.white, in: RoundedRectangle(cornerRadius: 12))
+                    .padding(14).background(Color.white, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card))
                     .accessibilityLabel("QR Code de pareamento")
             }
             Text("Aponte a câmera do app Veto no iPhone e confira este código:")
                 .font(scale.font(.callout))
                 .foregroundStyle(SettingsLook.muted)
             Text(session.code).font(scale.font(26, weight: .bold).monospacedDigit())
+            manualPairing(session)
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 Text("Expira em \(max(0, Int(ceil(session.expiresAt.timeIntervalSince(context.date))))) s")
                     .font(scale.font(.caption))
@@ -280,6 +285,35 @@ struct MobileSettingsView: View {
         .task(id: session.expiresAt) {
             do { try await Task.sleep(for: .seconds(max(0, session.expiresAt.timeIntervalSinceNow))) } catch { return }
             if hub.pairing.session?.expiresAt == session.expiresAt { hub.pairing.cancelPairing() }
+        }
+    }
+
+    /// For an iPhone without the camera path: the app's "Digitar endereço" screen takes these two values.
+    private func manualPairing(_ session: TickerMobilePairingStore.Session) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Sem câmera? No app, toque em Digitar endereço Tailscale e cole:")
+                .font(scale.font(.caption))
+                .foregroundStyle(SettingsLook.muted)
+            copyRow("Endereço", session.origin)
+            copyRow("Código", session.manualCode)
+        }
+        .padding(8)
+        .background(SettingsLook.card, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control))
+    }
+
+    private func copyRow(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label).font(scale.font(.caption)).foregroundStyle(SettingsLook.muted)
+            Text(verbatim: value).font(scale.font(.caption).monospaced()).textSelection(.enabled)
+                .lineLimit(2).truncationMode(.middle)
+            Spacer()
+            Button("Copiar", systemImage: "doc.on.doc") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(value, forType: .string)
+                message = "\(label) copiado."
+                messageIsError = false
+            }
+            .accessibilityLabel("Copiar \(label.lowercased())")
         }
     }
 

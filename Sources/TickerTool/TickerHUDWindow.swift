@@ -41,26 +41,64 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     var commandUndo: TickerHUDUndo?
     var frozenItems: [TickerItem]?
     var incomingDecisionID: UUID?
-    /// The item the user answered last. The bar shows its receipt for two minutes.
+    var focusPreviewID: UUID?
+    var focusOrder: TickerFocusOrder {
+        TickerFocusOrder(displayItems, selection: focusPreviewID, placement: reader.placement, beingRead: { [reader] item in
+            reader.isReading(item) && !item.requestedByUser && !item.isPinned
+        })
+    }
+    /// The item the user answered last. The bar shows its receipt for two minutes (longer if overdue without receipt).
     var answeredID: UUID?
+    /// Overdue response revisions explicitly dismissed by the user from the persistent bar attention row.
+    var dismissedOverdueResponseIDs: Set<UUID> = []
     /// The card that just sent the user's words. It says so for a moment, then leaves.
     var sentID: UUID?
+    /// Answers sent from a row of the Lista. A sent row confirms in place for a moment, then moves to "Vale saber".
+    var inlineSends: [UUID: TickerInlineSend] = [:]
+    @ObservationIgnored var inlineSendTasks: [UUID: Task<Void, Never>] = [:]
+    /// Choices waiting in their undo window (open card, Teatro, Lista rows). Nothing is sent before the window ends.
+    let choiceUndo = TickerChoiceUndo()
     @ObservationIgnored private var leaveTask: Task<Void, Never>?
     /// Where the window is going while it moves by itself.
     @ObservationIgnored private var movingTo: NSRect?
-    var showFiltered = false
+    var showFiltered: Bool {
+        // Choosing a source explicitly shows its whole badge count until the user sets a preference.
+        get { layout.filteredExpanded ?? (channelFilter.selectedAI != nil) }
+        set { layout.filteredExpanded = newValue }
+    }
     var showingOutside = false
     /// Per-AI channel plus date, type and status. Empty by default, so the Radar shows what it always showed.
     var channelFilter = TickerAIChannelFilterState()
-    /// `visibleItems` until a channel filter is set; then only what matches it (archived items included when asked).
-    var channelFilteredItems: [TickerItem] {
-        guard channelFilter.isActive else { return visibleItems }
-        return channelFilter.filter(visibleItems, archived: store.archivedItems, now: Date())
+    var lens: TickerRadarLens?
+
+    /// An explicit source or saved view browses the active board even when focus hides it.
+    /// Date, type and status narrow both the badge and the rows, including archive-only searches.
+    private var channelPool: [TickerItem] {
+        var filters = channelFilter
+        filters.selectedAI = nil
+        return filters.filter(store.activeItems, archived: store.archivedItems, now: Date())
     }
-    /// One entry per AI that sent something, waiting channels first.
+
     var channelSummaries: [TickerAIChannelSummary] {
-        channelFilter.channels(from: store.items, archived: store.archivedItems)
+        channelFilter.channels(from: channelPool, archived: [])
     }
+
+    var browsing: Bool { channelFilter.isActive || lens != nil }
+
+    var displayItems: [TickerItem] {
+        if let source = channelFilter.selectedAI { return channelPool.filter { $0.sourceKey == source } }
+        if let lens { return channelPool.filter(lens.matches) }
+        if channelFilter.isActive { return channelPool }
+        return frozenItems ?? visibleItems
+    }
+
+    func browse(source: String? = nil, lens: TickerRadarLens? = nil) {
+        closeDetail()
+        channelFilter.selectedAI = source
+        self.lens = lens
+        layout.view = lens == .sources ? .columns : .list
+    }
+
     private var lastArchiveIDs: Set<UUID> = []
     private var archivedSelection: UUID?
     private(set) var archiveNoticeCount = 0
@@ -74,6 +112,9 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     private var quickPostPanel: TickerQuickPostPanel?
     public let presentationMode: MiniBoxPresentationModeStore
     @ObservationIgnored var fluid: TickerFluidCoordinator!
+    /// The controller Teatro speaks through. The main window's Radar points at the detached Radar's controller, so a
+    /// Teatro opened from either window keeps one reply target, one sent mark and one dictation state. Nil: this one.
+    @ObservationIgnored weak var theaterOwner: TickerHUDController?
     private var expiryTimer: Timer?
     private var frameBeforeGesture: NSRect?
     private var frameBeforeTemporaryExpand: NSRect?
@@ -86,8 +127,9 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         return frameBeforeMaximize != nil
     }
     /// The only geometry that survives a restart.
-    private var savedFrame: NSRect?
-    private let defaults: UserDefaults
+    private var savedFrame: NSRect? { defaults.string(forKey: Self.frameKey).map(NSRectFromString) }
+    /// The Radar's own preferences; the Teatro keeps its remembered toggles here too (minibox.ticker.*).
+    let defaults: UserDefaults
     /// The view and its options, kept for this place only.
     var layout: TickerRadarLayout { didSet { if layout != oldValue { layout.save(place, to: defaults) } } }
     /// Optional explicit AI model chosen in the Radar card composer (`nil` = private M5 Max / local Mac).
@@ -112,21 +154,17 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             keepOpenItemIDs.insert(id)
         }
     }
-    private static let frameKey = "minibox.ticker.surfaceFrame"
+    static var frameKey: String { "minibox.ticker.surfaceFrame.\(MiniBoxWindowPolicy.displaySet)" }
     private static let talkModelKey = "minibox.ticker.talkModelProfile"
 
-    /// 1 to 7, in the order of the icons.
+    /// 1 to 5, in the order of the segment's icons, the same in the main window and the detached one (TickerLensKeys).
     func presentView(key: String) -> Bool {
-        let views = TickerHUDPresentation.allCases.filter { place == .floating || $0 != .bar }
-        guard let number = Int(key), views.indices.contains(number - 1) else { return false }
-        closeDetail()
-        present(views[number - 1])
-        return true
+        chooseLens(key: key, modifiers: [], typing: false)
     }
 
     static let minSize = NSSize(width: 360, height: 48)
     static func minimumSize(_ metrics: MiniBoxScaleMetrics) -> NSSize {
-        NSSize(width: ceil(minSize.width * max(1, metrics.text)), height: minSize.height)
+        NSSize(width: ceil(minSize.width * max(1, metrics.text) / 8) * 8, height: minSize.height)
     }
     static let maxSize = NSSize(width: 4000, height: 2400)
 
@@ -140,6 +178,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         self.store = store
         storyController = TickerStoryController(defaults: defaults)
         handsFree = TickerHandsFreeCoordinator(defaults: defaults)
+        handsFree.whisperPlayer.briefSource = reader
         self.defaults = defaults
         self.reader = reader
         self.config = config
@@ -152,14 +191,10 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         super.init()
         fluid = TickerFluidCoordinator(
             controller: self,
-            defaults: defaults,
-            scene: isShared ? .shared : FluidSceneCoordinator()
+            scene: isShared ? .shared : FluidSceneCoordinator(defaults: defaults)
         )
-        if let value = defaults.string(forKey: Self.frameKey) {
-            savedFrame = NSRectFromString(value)
-        }
         if let data = defaults.data(forKey: Self.talkModelKey),
-           let decoded = try? JSONDecoder().decode(MiniBoxAIProfile.self, from: data) {
+           let decoded = try? JSONDecoder().decode(MiniBoxAIProfile.self, from: data), MiniBoxPrivateEndpoint.isPrivate(decoded) {
             selectedTalkModel = decoded
         }
         voice.onTranscript = { [weak self] text, _ in self?.command = text }
@@ -180,7 +215,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     }
 
     private func saveTalkModel() {
-        guard let selectedTalkModel else {
+        guard let selectedTalkModel, MiniBoxPrivateEndpoint.isPrivate(selectedTalkModel) else {
             defaults.removeObject(forKey: Self.talkModelKey)
             return
         }
@@ -192,13 +227,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     }
 
     /// The order on screen. J and K never stop on a row that is not visible.
-    private var queueOrder: [UUID] {
-        guard presentation == .list else { return queue.map(\.id) }
-        let source = channelFilter.isActive ? channelFilteredItems : (frozenItems ?? visibleItems)
-        let shown = source.filter { reader.placement($0) != .filtered }
-        let rows = groups(by: layout.listGrouping, storyController.rows(shown)).flatMap(\.items)
-        return (rows + (showFiltered ? source.filter { reader.placement($0) == .filtered } : [])).map(\.id)
-    }
+    private var queueOrder: [UUID] { queue.map(\.id) }
 
     func moveSelection(by step: Int) {
         let ids = queueOrder
@@ -264,7 +293,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             self?.archiveNoticeCount = 0
         }
         guard let archivedSelection else { return }
-        let current = visibleItems
+        let current = displayItems
         if place == .floating && presentationMode.isFluid {
             // In Modo Livre, advance only if another waiting or unread card needs attention; otherwise close cleanly.
             let nextAttention = current.first { reader.placement($0) == .needsYou || (!$0.isRead && reader.placement($0) != .filtered) }
@@ -383,15 +412,27 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         expandTemporarily()
     }
 
+    /// The visible frame of the screen under the pointer. Tests pin it, so the real mouse moving to another
+    /// monitor mid-test cannot summon the Radar there.
+    @ObservationIgnored var pointerScreenFrameOverride: NSRect?
+
     private var visibleFrame: NSRect {
-        (NSApp == nil ? nil : activeScreen()?.visibleFrame) ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        if let pinned = pointerScreenFrameOverride { return pinned }
+        return (NSApp == nil ? nil : activeScreen()?.visibleFrame) ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    }
+
+    /// The size the detached window opens with in a view before the user gives it one: larger text, a larger window.
+    static func firstFloatingSize(_ presentation: TickerHUDPresentation, text: CGFloat) -> CGSize {
+        let size = presentation.firstSize
+        let boost = min(1.38, 1 + (max(1, text) - 1) * 0.85)
+        return CGSize(width: MiniBoxWindowLayout.grid(size.width * boost), height: MiniBoxWindowLayout.grid(size.height * boost))
     }
 
     private func frame(for presentation: TickerHUDPresentation) -> NSRect {
         let anchor = hudPanel?.frame ?? savedFrame
         let visible: NSRect = {
-            if let anchor, NSApp != nil, let matched = dominantScreen(for: anchor) {
-                return matched.visibleFrame
+            if let anchor, NSApp != nil, let home = MiniBoxWindowPlacement.homeOnScreens(for: anchor) {
+                return home
             }
             return visibleFrame
         }()
@@ -399,9 +440,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         if presentation == .bar {
             size.width = min(size.width, visible.width * 0.68)
         } else {
-            let boost = min(1.38, 1 + (max(1, config.displayScale.metrics.text) - 1) * 0.85)
-            size = layout.sizes[presentation.rawValue]
-                ?? CGSize(width: (size.width * boost).rounded(), height: (size.height * boost).rounded())
+            size = layout.sizes[presentation.rawValue] ?? Self.firstFloatingSize(presentation, text: config.displayScale.metrics.text)
             size = CGSize(width: min(visible.width - 48, size.width), height: min(visible.height - 48, size.height))
         }
         let resolvedAnchor = anchor
@@ -461,7 +500,15 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     public func present(_ presentation: TickerHUDPresentation, userInitiated: Bool = true) {
         guard userInitiated || !isProtected, place == .floating || presentation != .bar else { return }
         if userInitiated { wokeItself = false }
-        if presentation != .bar { layout.view = presentation }
+        // Every entry into Foco starts on the deck, even when the same view is chosen again.
+        if presentation == .focus, let selected = state.selectedItemID { focusPreviewID = selected }
+        if userInitiated || presentation == .focus { closeDetail() }
+        if presentation != .bar {
+            if presentation != .focus { focusPreviewID = nil }
+            lens = nil
+            if presentation != .list && presentation != .columns { channelFilter.clear() }
+            layout.view = presentation
+        }
         guard place == .floating else { return }
         if isMaximized, presentation != .bar { return }
         let target = frame(for: presentation)
@@ -488,15 +535,94 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         presentFloating(frame(for: .bar))
     }
 
-    /// Keeps the receipt of the last answer in the bar, then gives the desktop back.
+    /// Active answered items that escalated without an agent receipt and have not been dismissed by the user.
+    func overdueAnsweredItems(now: Date = Date(), escalateAfter: TimeInterval = 60) -> [TickerItem] {
+        store.activeItems.filter { item in
+            guard let interaction = item.interaction,
+                  let response = interaction.response,
+                  !dismissedOverdueResponseIDs.contains(response.id) else { return false }
+            let evaluation = TickerDeliveryPhase.evaluate(
+                state: interaction,
+                sender: item.source,
+                hasLiveListener: false,
+                now: now,
+                escalateAfter: escalateAfter
+            )
+            return evaluation.needsEscalation
+        }
+        .sorted {
+            ($0.interaction?.response?.respondedAt ?? .distantPast)
+                < ($1.interaction?.response?.respondedAt ?? .distantPast)
+        }
+    }
+
+    /// True while any active answered card still ticks elapsed time or approaches the 60 s escalation deadline.
+    var hasPendingDeliveryTicks: Bool {
+        store.activeItems.contains { item in
+            guard let interaction = item.interaction, interaction.response != nil else { return false }
+            return TickerDeliveryPhase.needsPeriodicRefresh(for: interaction)
+        }
+    }
+
+    /// Single-evaluator delivery state for bar receipts and overdue attention rows.
+    func barDeliveryEvaluation(
+        for item: TickerItem,
+        now: Date = Date(),
+        escalateAfter: TimeInterval = 60
+    ) -> TickerDeliveryPhase.Evaluation? {
+        guard let interaction = item.interaction else { return nil }
+        return TickerDeliveryPhase.evaluate(
+            state: interaction,
+            sender: item.source,
+            hasLiveListener: false,
+            now: now,
+            escalateAfter: escalateAfter
+        )
+    }
+
+    /// Dismisses the persistent overdue attention row for this exact response revision.
+    func dismissOverdueAttention(for item: TickerItem) {
+        if let responseID = item.interaction?.response?.id {
+            dismissedOverdueResponseIDs.insert(responseID)
+        }
+        if answeredID == item.id {
+            answeredID = nil
+        }
+    }
+
+    /// Returns false when the answered item is overdue without a receipt so it persists past 120 s.
+    func shouldClearAnsweredReceipt(
+        for id: UUID,
+        now: Date = Date(),
+        escalateAfter: TimeInterval = 60
+    ) -> Bool {
+        guard let item = store.activeItems.first(where: { $0.id == id }),
+              let interaction = item.interaction,
+              let response = interaction.response,
+              !dismissedOverdueResponseIDs.contains(response.id) else {
+            return true
+        }
+        let evaluation = TickerDeliveryPhase.evaluate(
+            state: interaction,
+            sender: item.source,
+            hasLiveListener: false,
+            now: now,
+            escalateAfter: escalateAfter
+        )
+        return !evaluation.needsEscalation
+    }
+
+    /// Keeps the receipt of the last answer in the bar, then gives the desktop back unless overdue without receipt.
     func showReceipt(of id: UUID) {
         answeredID = id
         answeredTask?.cancel()
         answeredTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(120))
             guard !Task.isCancelled, let self else { return }
-            answeredID = nil
+            guard shouldClearAnsweredReceipt(for: id) else { return }
+            if answeredID == id { answeredID = nil }
             if wokeItself, presentation == .bar, !commandOpen, state.selectedItemID == nil,
+               overdueAnsweredItems().isEmpty,
                !visibleItems.contains(where: { reader.placement($0) == .needsYou }) { hideHUD() }
         }
     }
@@ -525,10 +651,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
                 target = clamped(candidate)
             } else {
                 // Summon Radar onto the monitor where the user just clicked instead of leaving it stranded on another screen.
-                let size = CGSize(
-                    width: min(pointerVisible.width - 48, max(candidate.width, 460)),
-                    height: min(pointerVisible.height - 48, max(candidate.height, 540))
-                )
+                let size = candidate.size
                 let summoned = NSRect(
                     x: (pointerVisible.midX - size.width / 2).rounded(),
                     y: (pointerVisible.maxY - size.height - 24).rounded(),
@@ -552,16 +675,18 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         let safeFrame = clamped(frame)
         if let panel = hudPanel {
             move(panel, to: safeFrame, animate: animate)
+            // MiniBox is never the active app here. orderFront(nil) does nothing then; this one shows the panel
+            // without taking the keyboard or the main window.
             panel.orderFrontRegardless()
             return
         }
         store.pruneExpired()
         startExpiryTimer()
-        let panel = TickerHUDPanel(contentRect: safeFrame, styleMask: [.borderless, .nonactivatingPanel],
+        let panel = TickerHUDPanel(contentRect: safeFrame, styleMask: [.borderless, .nonactivatingPanel, .resizable],
                                    backing: .buffered, defer: false)
-        panel.minSize = Self.minimumSize(config.displayScale.metrics)
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
+        panel.maxSize = Self.maxSize
+        // Clear, so the Radar glass of `TickerSurfaceView` is the panel's only surface.
+        MiniBoxWindowShellHost.prepare(panel)
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.level = .floating
@@ -575,7 +700,30 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             onBegin: { [weak self] in self?.beginGesture() },
             onEnd: { [weak self] window in self?.finishGesture(window.frame) }
         ))
+        MiniBoxWindowPolicy.shared.install(panel, minimum: Self.minimumSize(config.displayScale.metrics)) { [weak self, weak panel] frame, arranging in
+            guard let self, let panel else { return }
+            if arranging {
+                self.beginGesture()
+                self.finishGesture(frame)
+            } else {
+                let resting = self.savedFrame ?? frame
+                self.frameBeforeMaximize = nil
+                if self.frameBeforeTemporaryExpand != nil {
+                    self.frameBeforeTemporaryExpand = self.clamped(resting)
+                    self.temporaryFrame = frame
+                }
+                panel.setFrame(self.clamped(self.temporaryFrame ?? resting), display: true)
+            }
+        }
         panel.orderFrontRegardless()
+    }
+
+    public func windowWillStartLiveResize(_ notification: Notification) {
+        if notification.object as? NSWindow === hudPanel { beginGesture() }
+    }
+
+    public func windowDidEndLiveResize(_ notification: Notification) {
+        if let panel = hudPanel, notification.object as? NSWindow === panel { finishGesture(panel.frame) }
     }
 
     /// Copies one message that teaches any agent on this Mac to ask and report here.
@@ -588,7 +736,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
                              accent: copied ? MiniBoxTheme.signalGreen : MiniBoxTheme.signalAmber)
     }
 
-    /// Opt-in 6-second offline AudioBrief Whisper (`⌘⇧A`) for the open card or lead waiting card.
+    /// "Ouvir resumo" (`⌘⇧A`) for the open card or the lead waiting card.
     public func toggleAudioWhisper(for item: TickerItem? = nil) {
         let target = item
             ?? state.selectedItemID.flatMap { id in
@@ -623,6 +771,10 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     }
 
     public func windowWillClose(_ notification: Notification) {
+        if notification.object as? NSWindow === quickPostPanel {
+            quickPostPanel = nil
+            return
+        }
         guard let panel = notification.object as? NSWindow, panel === hudPanel else { return }
         // The panel has no close button, so macOS closes it only when MiniBox quits or updates.
         // Keep the user's choice, so the window comes back at the next launch.
@@ -646,36 +798,17 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         TickerSurfaceGeometry.clampFrame(frame, minSize: Self.minimumSize(config.displayScale.metrics), maxSize: Self.maxSize, in: visible)
     }
 
-    private func dominantScreen(for frame: NSRect) -> NSScreen? {
-        guard NSApp != nil else { return nil }
-        let screens = NSScreen.screens
-        guard !screens.isEmpty else { return nil }
-        let center = NSPoint(x: frame.midX, y: frame.midY)
-        if let containing = screens.first(where: { $0.frame.contains(center) }) {
-            return containing
-        }
-        return screens.max { lhs, rhs in
-            let la = lhs.frame.intersection(frame)
-            let ra = rhs.frame.intersection(frame)
-            let lArea = (la.isNull || la.isEmpty) ? 0 : la.width * la.height
-            let rArea = (ra.isNull || ra.isEmpty) ? 0 : ra.width * ra.height
-            if lArea != rArea { return lArea < rArea }
-            let ld = hypot(lhs.frame.midX - frame.midX, lhs.frame.midY - frame.midY)
-            let rd = hypot(rhs.frame.midX - frame.midX, rhs.frame.midY - frame.midY)
-            return ld > rd
-        }
-    }
-
+    /// The shared rule (MiniBoxWindowPlacement): whole on the monitor that shows at least 40 % of it, else centered on
+    /// the pointer's monitor. A place on an unplugged monitor never comes back half off the screen.
     private func clamped(_ frame: NSRect) -> NSRect {
         guard NSApp != nil else { return clampFrame(frame, in: visibleFrame) }
-        let screen = dominantScreen(for: frame) ?? activeScreen()
-        guard let visible = screen?.visibleFrame else { return frame }
-        return clampFrame(frame, in: visible)
+        guard !MiniBoxWindowPlacement.screens.isEmpty else { return frame }
+        return MiniBoxWindowPlacement.fitOnScreens(frame, minimum: Self.minimumSize(config.displayScale.metrics),
+                                                   maximum: Self.maxSize, margin: 8)
     }
 
     public func resetFloatingPosition() {
         defaults.removeObject(forKey: Self.frameKey)
-        savedFrame = nil
         frameBeforeTemporaryExpand = nil
         temporaryFrame = nil
         frameBeforeMaximize = nil
@@ -692,7 +825,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
 
     func updateMinimumSize(_ metrics: MiniBoxScaleMetrics) {
         guard let panel = hudPanel else { return }
-        panel.minSize = Self.minimumSize(metrics)
+        MiniBoxWindowPolicy.shared.updateMinimum(Self.minimumSize(metrics), for: panel)
         if panel.frame.width < panel.minSize.width { panel.setFrame(clamped(panel.frame), display: true) }
     }
 
@@ -775,14 +908,17 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         sentID = nil
         // The user opened another card, or writes already.
         guard state.selectedItemID == id, !hasUnsavedUserDraft else { return }
-        // One decision at a time: the next one comes without a click.
-        if [.focus, .paths].contains(presentation) { openNextDecision(after: id) } else { closeDetail() }
+        if presentation == .paths {
+            openNextDecision(after: id)
+        } else {
+            closeDetail()
+        }
     }
 
     /// Back to the thin bar, where the window is now.
     func collapse() {
-        closeDetail()
         if place == .floating && presentationMode.isFluid {
+            closeDetail()
             fluid.showStrip(userInitiated: true)
             return
         }
@@ -791,7 +927,6 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
 
     private func saveFrame(_ frame: NSRect) {
         guard frameBeforeTemporaryExpand == nil else { return }
-        savedFrame = frame
         defaults.set(NSStringFromRect(frame), forKey: Self.frameKey)
     }
 
@@ -839,7 +974,9 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             return
         }
 
-        let size = NSSize(width: 468, height: 294)
+        // The panel grows with the text size, so the form keeps the room it has at 1.0×.
+        let text = config.displayScale.metrics.text
+        let size = NSSize(width: ceil(512 * text), height: ceil(296 * text))
         let screen = activeScreen() ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let origin = NSPoint(
@@ -848,14 +985,14 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         )
 
         let panel = TickerQuickPostPanel(
-            contentRect: NSRect(origin: origin, size: size),
-            styleMask: [.borderless, .nonactivatingPanel],
+            contentRect: FluidSpatialLayout.clamp(NSRect(origin: origin, size: size), to: visible),
+            styleMask: MiniBoxWindowPolicy.panelStyle,
             backing: .buffered,
             defer: false
         )
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
+        panel.title = "Escrever um aviso no Radar"
+        MiniBoxWindowShellHost.prepare(panel)
+        panel.delegate = self
         panel.level = .floating
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -884,7 +1021,10 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             },
             onCancel: { [weak self] in self?.dismissQuickPost() }
         )
-        panel.contentView = NSHostingView(rootView: view)
+        let host = NSHostingView(rootView: MiniBoxScaledRoot(view, store: config.displayScale))
+        host.sizingOptions = []
+        panel.contentView = host
+        MiniBoxWindowPolicy.shared.install(panel, key: "minibox.ticker.post", minimum: CGSize(width: ceil(496 * text), height: ceil(320 * text)))
         MiniBoxWindowDragInstaller.install(on: panel)
         panel.alphaValue = 0
         panel.makeKeyAndOrderFront(nil)
@@ -927,7 +1067,13 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
 
 
 private final class TickerHUDPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
+    // Ordering a nonactivating panel must never borrow another app's keyboard.
+    // Only a click inside this Radar can begin a keyboard session.
+    private let allowsKeyboard = !TickerInteractionRuntime.isRunningTests
+    override var canBecomeKey: Bool {
+        guard allowsKeyboard else { return false }
+        return isKeyWindow || (NSApp.currentEvent?.window === self && NSApp.currentEvent?.type == .leftMouseDown)
+    }
     override var canBecomeMain: Bool { false }
 
     private var triageController: TickerHUDController? {
@@ -976,25 +1122,33 @@ private final class TickerQuickPostPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
+    /// AppKit may not split this titled panel across monitors stacked one above the other (MiniBoxWindowPlacement).
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        MiniBoxWindowPlacement.constrain(frameRect, in: self) { super.constrainFrameRect(frameRect, to: screen) }
+    }
+
     override func cancelOperation(_ sender: Any?) {
         onEscape?()
     }
 }
 
-// MARK: - Obsidian Surface (R18)
+// MARK: - Radar glass (R18)
 
-/// The only Ticker surface: opaque Obsidian, as in `docs/STYLE_GUIDE.md`. Text stays readable over any desktop.
+/// Foregrounds are measured on both gradient stops over a white desktop.
+/// The Radar glass lives in MiniBoxCore so every window outside the main window can wear it (docs/DESIGN_SYSTEM.md §6.4).
+typealias RadarGlass = MiniBoxTheme.VetoGlass
+
+/// Standalone windows still use the opaque Obsidian layers.
 struct TickerHUDPalette {
     let accent: Color
-    let canvas = Color(red: 11 / 255, green: 13 / 255, blue: 18 / 255)
-    let card = Color(red: 19 / 255, green: 22 / 255, blue: 30 / 255)
-    let primaryText = Color(red: 237 / 255, green: 241 / 255, blue: 247 / 255)
-    let secondaryText = Color(red: 182 / 255, green: 190 / 255, blue: 203 / 255)
-    let tertiaryText = Color(red: 154 / 255, green: 163 / 255, blue: 178 / 255)
-    let divider = Color.white.opacity(0.11)
-    /// Obsidian layers: canvas `#0B0D12` → elevated `#12151C` (docks, headers) → raised `#191D26` (selected rows and tabs).
-    let elevated = Color(red: 18 / 255, green: 21 / 255, blue: 28 / 255)
-    let raised = Color(red: 25 / 255, green: 29 / 255, blue: 38 / 255)
+    let canvas = MiniBoxTheme.Obsidian.canvas
+    let card = MiniBoxTheme.Obsidian.elevated
+    let primaryText = RadarGlass.primary
+    let secondaryText = RadarGlass.secondary
+    let tertiaryText = RadarGlass.tertiary
+    let divider = RadarGlass.hairline
+    let elevated = MiniBoxTheme.Obsidian.elevated
+    let raised = MiniBoxTheme.Obsidian.raised
     /// Hairline between groups and rows.
     let line = Color.white.opacity(0.07)
     /// Hover wash on a calm row or a ghost button.
@@ -1009,7 +1163,8 @@ struct TickerHUDPalette {
     }
 }
 
-private struct TickerQuickPostView: View {
+struct TickerQuickPostView: View {
+    @Environment(\.miniboxScale) private var metrics
     @Bindable var config: TickerConfigStore
     let onPost: (String, String, String, String, TickerPriority, String) -> Void
     let onCancel: () -> Void
@@ -1030,8 +1185,6 @@ private struct TickerQuickPostView: View {
     }
 
     var body: some View {
-        let cardShape = RoundedRectangle(cornerRadius: MiniBoxTheme.radiusLG, style: .continuous)
-
         VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 8) {
                 Circle()
@@ -1040,87 +1193,81 @@ private struct TickerQuickPostView: View {
                     .shadow(color: palette.accent.opacity(0.55), radius: 3)
 
                 Text("Escrever um aviso no Radar")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(metrics.font(13, weight: .semibold))
                     .foregroundStyle(palette.primaryText)
 
                 Spacer()
 
                 Button(action: onCancel) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 9.5, weight: .bold))
+                        .font(.system(size: 9.5, weight: .bold))  // fixed: glyph fills a 20 pt button
                         .foregroundStyle(palette.secondaryText)
                         .frame(width: 20, height: 20)
                         .background(Circle().fill(palette.card))
                 }
                 .buttonStyle(.plain)
+                .miniBoxIconLabel(name: "Fechar", shortcut: "Esc", side: .bottom)
             }
             .miniBoxWindowDragHandle()
 
             // Headline
-            TextField("Headline, update, or reminder…", text: $headline)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 13, design: config.fontStyle.fontDesign))
+            // Drawn field, segments and buttons: they grow with the text size like the words (docs/DESIGN_SYSTEM.md §4).
+            TextField("Aviso, novidade ou lembrete…", text: $headline)
+                .textFieldStyle(.miniBoxField)
+                .font(metrics.font(13, design: config.fontStyle.fontDesign))
                 .focused($headlineFocused)
                 .onSubmit(submitIfValid)
 
             // Optional Details
-            TextField("Optional context or details…", text: $details, axis: .vertical)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 11.5))
+            TextField("Contexto ou detalhes (opcional)…", text: $details, axis: .vertical)
+                .textFieldStyle(.miniBoxField)
+                .font(metrics.font(11.5))
                 .lineLimit(2...4)
 
             // Source, Channel & Priority Row
             HStack(spacing: 8) {
-                TextField("Source", text: $source)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 11.5))
-                    .frame(width: 108)
+                TextField("Origem", text: $source)
+                    .textFieldStyle(.miniBoxField)
+                    .font(metrics.font(11.5))
+                    .frame(width: 108 * metrics.text)
 
                 HStack(spacing: 3) {
                     Text("#")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .font(metrics.font(11, weight: .semibold, design: .monospaced))
                         .foregroundStyle(palette.tertiaryText)
-                    TextField("channel", text: $channel)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 11.5, design: .monospaced))
+                    TextField("canal", text: $channel)
+                        .textFieldStyle(.miniBoxField)
+                        .font(metrics.font(11.5, design: .monospaced))
                 }
-                .frame(width: 112)
+                .frame(width: 112 * metrics.text)
 
-                Picker("", selection: $priority) {
-                    ForEach(TickerPriority.allCases) { p in
-                        Text(p.displayName).tag(p)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                MiniBoxSegmentedPicker("Prioridade", selection: $priority, options: TickerPriority.allCases) { $0.displayName }
             }
 
             // Optional Link & Submit Row
             HStack(spacing: 8) {
-                TextField("Optional https:// link…", text: $linkURL)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 11.5, design: .monospaced))
+                TextField("Link https:// (opcional)…", text: $linkURL)
+                    .textFieldStyle(.miniBoxField)
+                    .font(metrics.font(11.5, design: .monospaced))
                     .onSubmit(submitIfValid)
 
-                Button("Cancel", action: onCancel)
+                Button("Cancelar", action: onCancel)
+                    .buttonStyle(.miniBoxSecondary)
                     .keyboardShortcut(.cancelAction)
 
-                Button("Post") {
+                // The R18 primary pair, not the coral accent: white on coral is under 4.5:1.
+                Button("Publicar") {
                     submitIfValid()
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(palette.accent)
+                .buttonStyle(.miniBoxPrimary)
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(!canSubmit)
             }
         }
         .padding(16)
-        .frame(width: 468)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .miniBoxWindowDragHandle(headerHeight: 44)
-        .background(palette.canvas)
-        .clipShape(cardShape)
-        .overlay(cardShape.strokeBorder(palette.divider, lineWidth: 0.85))
-        .environment(\.colorScheme, .dark)
+        .miniBoxWindowShell(.system)
         .onAppear {
             headlineFocused = true
         }
@@ -1154,7 +1301,7 @@ internal func openTickerItemInPiQuickChat(_ item: TickerItem) {
     if !opened {
         ToastHUD.shared.show(
             title: "Quick Chat (⚡ Pi) indisponível",
-            subtitle: "O Chat está desligado. Ligue nos ajustes do MiniBox.",
+            subtitle: "O Chat está desligado. Ligue nos ajustes do Veto.",
             symbolName: "bolt.horizontal.fill",
             accent: TickerTheme.urgent
         )

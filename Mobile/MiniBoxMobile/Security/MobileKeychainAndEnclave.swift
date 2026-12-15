@@ -180,7 +180,7 @@ public final class MobileSecureEnclaveSigner {
 
     private var tag: Data { Data("com.tiago.minibox.mobile.signing.\(hubID)".utf8) }
 
-    /// Creates the key if needed and returns its public key in X9.63 uncompressed form (65 bytes).
+    /// Creates the key if needed and returns its DER-encoded SubjectPublicKeyInfo.
     public func publicKeyCreatingIfNeeded() throws -> Data {
         if let existing = try? existingPrivateKey(context: nil) { return try exportPublicKey(of: existing) }
         var cfError: Unmanaged<CFError>?
@@ -332,6 +332,26 @@ public actor MobileProtectedStore {
         return try? decoder.decode(type, from: data)
     }
 
+    /// Pending private turns survive a disconnect. Unpair removes this file with the evidence cache.
+    private var pendingURL: URL { root.appendingPathComponent("pending-chat.json") }
+
+    func pendingChat() -> [UUID: [MobileConversationLine]] {
+        read([UUID: [MobileConversationLine]].self, from: pendingURL) ?? [:]
+    }
+
+    func enqueue(_ line: MobileConversationLine, for id: UUID) throws {
+        var pending = pendingChat()
+        pending[id, default: []].append(line)
+        try write(pending, to: pendingURL)
+    }
+
+    func sent(_ line: MobileConversationLine, for id: UUID) throws {
+        var pending = pendingChat()
+        pending[id]?.removeAll { $0.id == line.id }
+        if pending[id]?.isEmpty == true { pending[id] = nil }
+        try write(pending, to: pendingURL)
+    }
+
     // Snapshot. Persisted only after it was applied successfully, together with its cursor.
 
     public func saveSnapshot(_ board: MobileBoard) throws {
@@ -399,7 +419,7 @@ public actor MobileProtectedStore {
     /// Unpair or observed revocation: delete cached bodies, snapshot and drafts.
     public func wipe() {
         let fileManager = FileManager.default
-        for name in ["snapshot.json", "drafts", "evidence"] {
+        for name in ["snapshot.json", "drafts", "evidence", "pending-chat.json"] {
             try? fileManager.removeItem(at: root.appendingPathComponent(name))
         }
         for folder in ["drafts", "evidence"] {

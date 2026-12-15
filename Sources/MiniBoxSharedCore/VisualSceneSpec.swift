@@ -5,7 +5,7 @@ public enum GridLayout: String, Codable, Equatable, Sendable {
 }
 
 public enum VisualLensID: String, Codable, Equatable, Sendable {
-    case auto, compare, bars, quadrant, matrix, spine, claims
+    case auto, compare, bars, quadrant, matrix, spine, claims, score, choice, steps
 }
 
 public struct LensOption: Codable, Equatable, Sendable {
@@ -53,6 +53,9 @@ public enum VisualBlockKind: Codable, Equatable, Sendable {
     case stageSpine(StageSpineSpec)
     case flowGraph(FlowGraphSpec)
     case evidenceClaims(EvidenceClaimsSpec)
+    case scoreRing(ScoreRingSpec)
+    case choiceCards(ChoiceSpec)
+    case stepTrack(StepTrackSpec)
 }
 
 public struct DeltaStripSpec: Codable, Equatable, Sendable {
@@ -199,9 +202,32 @@ public struct EvidenceClaimsSpec: Codable, Equatable, Sendable {
             self.span = span
             self.isUnsupported = isUnsupported
         }
+
+        /// What the reader sees. `quote` stays the raw source line so the proof lookup keeps working.
+        public var displayText: String { MiniBoxPlainText.line(quote) }
+        public var role: MiniBoxPlainText.Role { MiniBoxPlainText.role(quote) }
     }
     public let claims: [Claim]
     public init(claims: [Claim]) { self.claims = claims }
+
+    /// Every readable source line in order. Code blocks, rules and table separators are not sentences a reader can check.
+    public static func reading(_ document: IndexedSourceDocument) -> Self {
+        var claims: [Claim] = []
+        for message in document.messages {
+            var fence: Substring?
+            for (i, line) in message.lines.enumerated() where !line.evidenceTrimmed.isEmpty {
+                let trimmed = line.evidenceTrimmed
+                if let open = fence {
+                    if trimmed.hasPrefix(open) { fence = nil }
+                    continue
+                }
+                if let marker = MiniBoxPlainText.fenceMarker(trimmed) { fence = marker; continue }
+                guard !MiniBoxPlainText.isDecorative(line) else { continue }
+                claims.append(.init(quote: line, span: message.span(i), isUnsupported: line.denotesUnknown))
+            }
+        }
+        return .init(claims: claims)
+    }
 }
 
 public enum VisualReprojectionResult: Codable, Equatable, Sendable {
@@ -360,6 +386,12 @@ private struct SceneEvidence {
                 return .init(quote: claim.quote, span: span, isUnsupported: claim.isUnsupported)
             }
             return claims.isEmpty ? nil : .evidenceClaims(.init(claims: claims))
+        case .scoreRing(let spec):
+            return ProseStory.verify(spec, in: document).map(VisualBlockKind.scoreRing)
+        case .choiceCards(let spec):
+            return ProseStory.verify(spec, in: document).map(VisualBlockKind.choiceCards)
+        case .stepTrack(let spec):
+            return ProseStory.verify(spec, in: document).map(VisualBlockKind.stepTrack)
         }
     }
 
@@ -372,17 +404,18 @@ private struct SceneEvidence {
 
     func matrixRows() -> [ExceptionMatrixSpec.Row] {
         var rows: [ExceptionMatrixSpec.Row] = []
-        for table in evidence.tables {
-            for row in table.rows where !row.cells[0].isEmpty {
-                for status in row.cells.dropFirst() {
-                    let key = status.evidenceKey
-                    let exception = key.contains(/\b(blind|unprotected|uncovered|missing|fail|failed|no|sem|cego|cega|desprotegido|nao)\b/)
-                    if exception || key.contains(/\b(ok|protected|covered|pass|yes|sim|protegido|conforme)\b/) {
-                        rows.append(.init(label: row.cells[0], status: status, isException: exception, span: row.span))
-                        break
-                    }
-                }
+        // Only explicit two-column status reports can be represented without losing cells.
+        // "Sem time Apple", "NO" in code and "não" in prose are not failure signals.
+        for table in evidence.tables where table.headers.count == 2 {
+            guard ["status", "estado", "situacao", "cobertura", "coverage"].contains(table.headers[1].evidenceKey) else { continue }
+            var statuses: [ExceptionMatrixSpec.Row] = []
+            for row in table.rows where row.cells.count == 2 && !row.cells[0].isEmpty {
+                let key = row.cells[1].evidenceKey
+                let exception = ["blind", "unprotected", "uncovered", "failed", "fail", "cego", "cega", "desprotegido", "falhou", "critico"].contains(key)
+                guard exception || ["ok", "protected", "covered", "pass", "protegido", "conforme"].contains(key) else { break }
+                statuses.append(.init(label: row.cells[0], status: row.cells[1], isException: exception, span: row.span))
             }
+            if statuses.count == table.rows.count { rows += statuses }
         }
         return rows
     }
@@ -401,13 +434,13 @@ private struct SceneEvidence {
             let rows = matrixRows()
             return rows.isEmpty ? nil : .exceptionMatrix(.init(rows: rows))
         case .claims:
-            var claims: [EvidenceClaimsSpec.Claim] = []
-            for message in document.messages {
-                for (i, line) in message.lines.enumerated() where !line.evidenceTrimmed.isEmpty {
-                    claims.append(.init(quote: line, span: message.span(i), isUnsupported: line.denotesUnknown))
-                }
-            }
-            return .evidenceClaims(.init(claims: claims))
+            return .evidenceClaims(.reading(document))
+        case .score:
+            return ProseStory.score(document).map(VisualBlockKind.scoreRing)
+        case .choice:
+            return ProseStory.choice(document).map(VisualBlockKind.choiceCards)
+        case .steps:
+            return ProseStory.steps(document).map(VisualBlockKind.stepTrack)
         case .bars:
             for table in evidence.tables {
                 let headers = table.headers.dropFirst()
@@ -487,6 +520,7 @@ public enum VisualLensReprojector {
         let source = SceneEvidence(document: document, evidence: evidence)
         let options: [LensOption] = [
             .init(id: .matrix, label: "Exceções"), .init(id: .compare, label: "Comparar"),
+            .init(id: .score, label: "Placar"), .init(id: .choice, label: "Decisão"), .init(id: .steps, label: "Passos"),
             .init(id: .spine, label: "Etapas"), .init(id: .quadrant, label: "Gráfico 2D"),
             .init(id: .bars, label: "Barras"), .init(id: .claims, label: "Frases")
         ]
@@ -501,6 +535,9 @@ public enum VisualLensReprojector {
         case .compare: "Faltam valores comparáveis de antes e depois."
         case .matrix: "Faltam registros de cobertura ou exceção."
         case .spine: "Faltam 3 etapas identificadas e uma carga medida."
+        case .score: "Falta um placar escrito como \"38 de 40\"."
+        case .choice: "Faltam 2 opções com o que o texto diz de cada uma."
+        case .steps: "Faltam 3 passos em ordem."
         case .claims, .auto: "Não há trechos para exibir."
         }
         return .unsupported(reason: reason)

@@ -18,8 +18,9 @@ struct TickerContextPicker: View {
                     .background(.mint.opacity(0.12), in: Capsule())
                     .overlay(Capsule().strokeBorder(.mint.opacity(0.28)))
             }
+            .buttonStyle(.plain)
             .foregroundStyle(.mint)
-            .popover(isPresented: $picking) { picker }
+            .popover(isPresented: $picking) { picker.miniBoxPopoverGlass() }
             ForEach(context.sources.filter { $0.id.source != "prism" }) { source in
                 chip(source.label, sources: [source])
             }
@@ -37,18 +38,18 @@ struct TickerContextPicker: View {
                         Text(source.evidence).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     }
                 }.padding(metrics.space(16)).frame(maxWidth: .infinity, alignment: .leading)
-            }.frame(width: 350, height: 230)
+            }.frame(width: 350, height: 230).miniBoxPopoverGlass()
         }
     }
 
     private func chip(_ label: String, sources: [TickerContextSource]) -> some View {
         HStack(spacing: metrics.space(7)) {
-            Button(label) { inspecting = sources.first }
+            Button(label) { inspecting = sources.first }.buttonStyle(.plain)
             Button {
                 for source in sources { remove(source.id) }
-            } label: { Image(systemName: "xmark").font(.system(size: metrics.icon(9), weight: .bold)) }
-            .help("Remover \(label)")
-        }.padding(.horizontal, metrics.space(9)).padding(.vertical, metrics.space(5)).background(.secondary.opacity(0.13), in: Capsule())
+            } label: { Image(systemName: "xmark").font(metrics.iconFont(9, weight: .bold)) }
+            .miniBoxIconLabel(name: "Remover \(label)")
+        }.buttonStyle(.plain).padding(.horizontal, metrics.space(9)).padding(.vertical, metrics.space(5)).background(.secondary.opacity(0.13), in: Capsule())
     }
 
     private func remove(_ ref: MiniBoxContextReference) {
@@ -61,7 +62,7 @@ struct TickerContextPicker: View {
                 Label("Contexto local", systemImage: "lock").font(metrics.font(.headline))
                 Spacer()
                 MiniBoxContextButton()
-                Button("Pronto") { picking = false }.foregroundStyle(.mint)
+                Button("Pronto") { picking = false }.buttonStyle(.plain).foregroundStyle(.mint)
             }
             Text("Só o texto que você revisar e enviar chega ao agente.").font(metrics.font(.caption)).foregroundStyle(.secondary)
             ScrollView {
@@ -95,6 +96,8 @@ struct TickerContextPicker: View {
                 Text(label).lineLimit(2).multilineTextAlignment(.leading)
                 Spacer()
             }.contentShape(Rectangle())
-        }.disabled(!attached && context.sources.count >= 12)
+        }
+        .buttonStyle(.plain)
+        .disabled(!attached && context.sources.count >= 12)
     }
 }

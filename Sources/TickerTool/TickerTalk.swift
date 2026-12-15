@@ -108,8 +108,8 @@ enum TickerTalkRoute: Equatable, Sendable {
 
 /// One line of the conversation about a message. Three can speak: the user, the private AI and the sender.
 struct TickerTalkLine: Identifiable, Equatable {
-    enum Speaker { case user, privateAI, sender }
-    let id: UUID
+    enum Speaker { case user, privateAI, sender, receipt }
+    let id: String
     let speaker: Speaker
     /// Empty when the user only pressed a button.
     let text: String
@@ -122,22 +122,47 @@ struct TickerTalkLine: Identifiable, Equatable {
     static func make(_ item: TickerItem, local: [TickerCoPilotTurn]) -> [Self] {
         let shared = (item.interaction?.threadMessages ?? []).map { message -> Self in
             let choice = message.actionLabel == TickerCardAction.needMoreContext.label ? nil : message.actionLabel
-            return .init(id: message.id, speaker: message.role == .human ? .user : .sender,
+            return .init(id: message.id.uuidString, speaker: message.role == .human ? .user : .sender,
                          text: message.text == choice ? "" : message.text, choice: choice, modelLabel: nil, isShared: true, date: message.timestamp)
         }
         let own = local.map {
-            Self(id: $0.id, speaker: $0.role == .human ? .user : .privateAI, text: $0.text, choice: nil, modelLabel: $0.modelLabel, isShared: false, date: $0.timestamp)
+            Self(id: $0.id.uuidString, speaker: $0.role == .human ? .user : .privateAI, text: $0.text, choice: nil, modelLabel: $0.modelLabel, isShared: false, date: $0.timestamp)
         }
         return (shared + own).sorted { $0.date < $1.date }
     }
 }
 
 extension TickerHUDController {
-    func conversation(_ item: TickerItem) -> [TickerTalkLine] { TickerTalkLine.make(item, local: engine.talks[item.id] ?? []) }
+    func resetExternalModel() {
+        if let profile = selectedTalkModel, !MiniBoxPrivateEndpoint.isPrivate(profile) { selectedTalkModel = nil }
+    }
+
+    func conversation(_ item: TickerItem, receipts: Bool = false) -> [TickerTalkLine] {
+        let history = store.history
+        let saved = history.timeline(item.id.uuidString)
+        guard !saved.isEmpty, history.problem == nil else {
+            return TickerTalkLine.make(item, local: engine.talks[item.id] ?? [])
+        }
+        let lastPost = saved.last { $0.kind == .post }?.id
+        return saved.compactMap { event in
+            let speaker: TickerTalkLine.Speaker
+            switch event.kind {
+            case .post where !receipts || event.id == lastPost: return nil
+            case .agent, .post: speaker = .sender
+            case .human, .question: speaker = .user
+            case .answer: speaker = .privateAI
+            default:
+                guard receipts else { return nil }
+                speaker = .receipt
+            }
+            let choice = event.choice == TickerCardAction.needMoreContext.label || event.choice.isEmpty ? nil : event.choice
+            return .init(id: event.id, speaker: speaker, text: event.text == choice ? "" : event.text,
+                         choice: choice, modelLabel: event.author, isShared: !event.kind.isPrivate, date: event.date)
+        }
+    }
     /// Changes when the conversation grows, so the newest line stays in sight.
     func talkSize(_ item: TickerItem) -> Int {
-        (item.interaction?.threadMessages.count ?? 0)
-            + (engine.talks[item.id]?.count ?? 0)
+        store.history.timeline(item.id.uuidString).count
             + (engine.thinking.contains(item.id) ? 1 : 0)
             + ((engine.streamingText[item.id]?.count ?? 0) / 80)
     }
@@ -154,6 +179,7 @@ extension TickerHUDController {
         let context = context(for: item).text
         let consent = TickerInferenceConsent(draft: draft, store: store, expectedContext: context)
         let chosenModel = selectedTalkModel
+        resetExternalModel()
         draft.inputText = ""
         return Task {
             await engine.chatDirect(words, about: item, context: context, consent: consent, modelOverride: chosenModel)
@@ -169,6 +195,7 @@ extension TickerHUDController {
         let context = context(for: item).text
         let consent = TickerInferenceConsent(draft: draft, store: store, expectedContext: context)
         let chosenModel = selectedTalkModel
+        resetExternalModel()
         draft.inputText = ""
         return Task {
             switch await engine.talk(words, about: item, context: context, consent: consent, modelOverride: chosenModel) {
@@ -183,7 +210,11 @@ extension TickerHUDController {
     @discardableResult
     func askSender(_ words: String, about item: TickerItem) -> Bool {
         guard case .committed = TickerResponseBroker.shared.say(words, itemID: item.id, store: store) else {
-            engine.note("Não consegui mandar para \(item.source). Tente de novo.", about: item.id)
+            let error = "Não consegui mandar para \(item.source). Tente de novo."
+            store.decisions.draft(for: item).inputText = words
+            store.history.append(card: item.id.uuidString, agent: item.conversationAgent,
+                                 turn: .init(role: .agent, text: error, modelLabel: "Radar"), kind: .wake)
+            engine.note(error, about: item.id)
             return false
         }
         didRespond(to: item.id)
@@ -198,14 +229,14 @@ extension TickerHUDController {
         guard let resolution = handsFree.handleVoiceCommand(text, for: item, requireExplicitIntent: true) else { return false }
         store.decisions.draft(for: item).inputText = ""
         if resolution.target == .theater {
-            TickerTheaterWindowController.shared.open(item: item, controller: self)
+            openTheater(item)
         } else if place == .floating && presentationMode.isFluid {
             fluid?.applyPerspective(for: item)
         }
         ToastHUD.shared.show(
             title: Self.voiceLensToastTitle(resolution),
             symbolName: resolution.symbolName,
-            accent: TickerTheme.radar
+            accent: RadarGlass.amber
         )
         return true
     }
@@ -258,19 +289,29 @@ extension TickerHUDController {
 }
 
 struct TickerConversationView: View {
+    @Environment(\.miniboxIsGlassShell) private var isGlass
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let controller: TickerHUDController
     let palette: TickerHUDPalette
     let item: TickerItem
-    @State private var expanded: Set<UUID> = []
-    static let privateAI = Color.mint
+    @State private var expanded: Set<String> = []
+    static let privateAI = RadarGlass.metric
 
     var body: some View {
-        let lines = controller.conversation(item)
-        VStack(alignment: .leading, spacing: metrics.space(14)) {
+        let lines = controller.conversation(item, receipts: true)
+        VStack(alignment: .leading, spacing: metrics.space(isGlass ? 10 : 14)) {
+            if let key = item.wakeKey, let origin = item.origin {
+                TickerWakePreference(key: key, origin: origin)
+            }
+            if let error = controller.store.history.problem {
+                Text(error).foregroundStyle(MiniBoxTheme.actionToken(for: .warning).foregroundColor)
+            }
             ForEach(lines) { line in
                 switch line.speaker {
+                case .receipt:
+                    Label(line.text + " · " + line.date.formatted(date: .omitted, time: .shortened), systemImage: "clock")
+                        .font(metrics.font(.caption)).foregroundStyle(palette.secondaryText).textSelection(.enabled)
                 case .user: user(line)
                 case .privateAI: privateAI(line, offersSender: line.id == lines.last?.id)
                 case .sender: sender(line, isLast: line.id == lines.last { $0.speaker == .sender }?.id)
@@ -287,7 +328,7 @@ struct TickerConversationView: View {
                             .foregroundStyle(Self.privateAI)
                     }
                     if !liveText.isEmpty {
-                        MiniBoxMarkdownView(markdown: liveText, accent: Self.privateAI)
+                        MiniBoxMarkdownView(markdown: liveText, accent: Self.privateAI, isGlass: isGlass)
                     }
                 }
                 .padding(.trailing, metrics.space(20))
@@ -295,6 +336,11 @@ struct TickerConversationView: View {
         }
         .font(metrics.font(.body)).foregroundStyle(palette.primaryText)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, lines.isEmpty ? 0 : metrics.space(isGlass ? 9 : 12))
+        .padding(.horizontal, isGlass ? 0 : metrics.space(16))
+        .overlay(alignment: .top) {
+            if isGlass && !lines.isEmpty { Rectangle().fill(RadarGlass.hairline).frame(height: 0.5) }
+        }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: lines.count)
     }
 
@@ -305,14 +351,14 @@ struct TickerConversationView: View {
 
     private func user(_ line: TickerTalkLine) -> some View {
         VStack(alignment: .trailing, spacing: metrics.space(3)) {
-            label(line.isShared ? "Você → \(item.source)" : "Você", line.date, line.isShared ? TickerTheme.radar : palette.secondaryText)
+            label(line.isShared ? "Você → \(item.source) · enviada ao Radar" : "Você · privado", line.date, line.isShared ? RadarGlass.amber : palette.secondaryText)
             VStack(alignment: .leading, spacing: metrics.space(3)) {
                 if let choice = line.choice { Label(choice, systemImage: "checkmark").fontWeight(.semibold) }
                 if !line.text.isEmpty { Text(line.text) }
             }
             .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             .padding(.horizontal, metrics.space(12)).padding(.vertical, metrics.space(8))
-            .background(line.isShared ? TickerTheme.radar.opacity(0.16) : .white.opacity(0.1), in: RoundedRectangle(cornerRadius: metrics.corner(12), style: .continuous))
+            .background(line.isShared ? RadarGlass.amber.opacity(0.16) : .white.opacity(0.1), in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous))
         }
         .padding(.leading, metrics.space(44)).frame(maxWidth: .infinity, alignment: .trailing)
     }
@@ -320,8 +366,8 @@ struct TickerConversationView: View {
     private func privateAI(_ line: TickerTalkLine, offersSender: Bool) -> some View {
         VStack(alignment: .leading, spacing: metrics.space(6)) {
             label(line.modelLabel ?? "Sua IA", line.date, Self.privateAI)
-            MiniBoxMarkdownView(markdown: line.text, accent: Self.privateAI)
-            if offersSender, item.canReachSender, let question = controller.engine.talks[item.id]?.last(where: { $0.role == .human })?.text {
+            MiniBoxMarkdownView(markdown: line.text, accent: Self.privateAI, isGlass: isGlass)
+            if offersSender, item.canReachSender, let question = controller.conversation(item).last(where: { $0.speaker == .user && !$0.isShared })?.text {
                 TickerPill(title: "Enviar pergunta p/ \(item.source)") { controller.askSender(question, about: item) }
                     .help("Manda direto para o worker: “\(question)”").padding(.top, metrics.space(2))
             }
@@ -333,16 +379,16 @@ struct TickerConversationView: View {
         let reading = isLast ? controller.reader.reading(for: item)?.sentence : nil
         let isLong = line.text.count > 260
         return VStack(alignment: .leading, spacing: metrics.space(5)) {
-            label(item.source, line.date, TickerTheme.radar)
+            label(item.source, line.date, RadarGlass.amber)
             if isLong, let reading { Text(reading).fontWeight(.semibold).fixedSize(horizontal: false, vertical: true) }
             TickerEditorialText.markdown(line.text).foregroundStyle(isLong && reading != nil ? palette.secondaryText : palette.primaryText)
                 .lineLimit(isLong && !expanded.contains(line.id) ? 5 : nil)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             if isLong, !expanded.contains(line.id) {
-                Button("Ver tudo") { expanded.insert(line.id) }.foregroundStyle(TickerTheme.radar).font(metrics.font(.callout))
+                Button("Ver tudo") { expanded.insert(line.id) }.buttonStyle(.plain).foregroundStyle(RadarGlass.amber).font(metrics.font(.callout))
             }
         }
         .padding(.leading, metrics.space(11)).padding(.trailing, metrics.space(16))
-        .overlay(alignment: .leading) { Capsule().fill(TickerTheme.radar).frame(width: 2.5) }
+        .overlay(alignment: .leading) { Capsule().fill(RadarGlass.amber).frame(width: 2.5) }
     }
 }

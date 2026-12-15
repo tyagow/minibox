@@ -1,0 +1,152 @@
+[
+  {
+    "id": "status_01",
+    "label": "status",
+    "text": "Deploy do build 412 concluído às 14:05. 38 de 40 testes passaram; 2 falharam no módulo de sync por timeout de rede (8 s). Rollback não foi necessário. Próximo passo: subir o timeout para 15 s e rodar de novo amanhã cedo."
+  },
+  {
+    "id": "status_02",
+    "label": "status",
+    "text": "Backup noturno do acervo de fotos terminou às 03:20. 12.480 arquivos verificados, 184 GB enviados para o disco externo, 0 erros de leitura e 310 GB livres restantes. Próxima execução automática no domingo às 02:00."
+  },
+  {
+    "id": "status_03",
+    "label": "status",
+    "text": "Indexação da biblioteca pessoal de PDFs fechou em 100%: 642 documentos processados em 11 min, 14 sem texto embutido ficaram marcados para OCR e uso de disco ficou em 1,8 GB. Próximo passo: rodar OCR nos 14 pendentes."
+  },
+  {
+    "id": "compare_01",
+    "label": "compare",
+    "text": "Decisão pendente: guardar o cache local em SQLite ou Postgres. SQLite: zero servidor, leitura em 3 ms, 1 arquivo. Postgres: sincroniza entre 2 Macs, mas pede 1 processo extra e 120 MB de RAM. Recomendação do agente: SQLite agora, migrar só se entrar segundo Mac."
+  },
+  {
+    "id": "compare_02",
+    "label": "compare",
+    "text": "Escolha de pneu para a bike de trilha: Modelo A pesa 620 g, custa R$ 280 e dura cerca de 1.800 km em terra batida; Modelo B pesa 740 g, custa R$ 210 e aguenta 2.500 km com melhor aderência no molhado. Recomendação: Modelo B pelo custo menor e proteção contra furo."
+  },
+  {
+    "id": "compare_03",
+    "label": "compare",
+    "text": "Dúvida para hospedar o blog estático pessoal: Cloudflare Pages (grátis, build em 25 s, limite de 500 deploys/mês) ou servidor caseiro com Caddy (R$ 0 extra, controle total, exige manter DNS e energia 24h). Recomendação: Cloudflare Pages pela estabilidade sem manutenção."
+  },
+  {
+    "id": "flow_01",
+    "label": "flow",
+    "text": "Novo fluxo de resumo automático: primeiro o agente envia o relatório completo; depois a IA local limpa repetições; em seguida o painel mostra 1 linha curta; ao clicar abre o cartão com números; por fim a resposta volta para o agente."
+  },
+  {
+    "id": "flow_02",
+    "label": "flow",
+    "text": "Pipeline de captura de notas de voz: gravação no celular entra na pasta sincronizada, o transcritor local converte áudio em texto, o classificador extrai tags e tarefas, o resumo vai para o caderno em Markdown e o áudio original é arquivado."
+  },
+  {
+    "id": "flow_03",
+    "label": "flow",
+    "text": "Como funciona a importação de extratos: o arquivo CSV entra na pasta de entrada, o script normaliza datas e moedas, detecta lançamentos duplicados, aplica regras de categoria e grava o consolidado mensal."
+  },
+  {
+    "id": "timeline_01",
+    "label": "timeline",
+    "text": "Cronograma da reforma da oficina: 05/04 compra da madeira e bancada; 12/04 instalação elétrica e 6 tomadas; 19/04 pintura das paredes; 26/04 montagem das prateleiras e organização das ferramentas. Entrega final prevista para 28/04."
+  },
+  {
+    "id": "timeline_02",
+    "label": "timeline",
+    "text": "Roteiro do sábado de pedal na serra: 06:30 saída de casa; 07:45 chegada na base da trilha; 08:15 início da subida de 14 km; 11:30 almoço na vila; 14:00 retorno de carro. Previsão de chegada em casa às 15:30."
+  },
+  {
+    "id": "timeline_03",
+    "label": "timeline",
+    "text": "Histórico da versão 2.0 do app de receitas: 02/03 protótipo inicial; 15/03 busca offline pronta; 01/04 teste com 12 amigos; 18/04 correção de 9 bugs de layout; 30/04 lançamento planejado na loja."
+  },
+  {
+    "id": "trend_01",
+    "label": "trend",
+    "text": "Evolução do consumo elétrico da casa nos últimos 5 meses: jan 410 kWh, fev 395 kWh, mar 360 kWh, abr 330 kWh e mai 298 kWh. Queda acumulada de 27% após trocar 2 lâmpadas halógenas e ajustar o timer do aquecedor."
+  },
+  {
+    "id": "trend_02",
+    "label": "trend",
+    "text": "Tempo médio de abertura do app nas últimas 4 versões: v1.1 levou 920 ms, v1.2 caiu para 780 ms, v1.3 marcou 610 ms e v1.4 chegou em 440 ms. Melhora constante de 52% no arranque."
+  },
+  {
+    "id": "trend_03",
+    "label": "trend",
+    "text": "Horas de leitura registradas por semana no último mês: semana 1 teve 3,5 h, semana 2 subiu para 4,2 h, semana 3 alcançou 5,0 h e semana 4 fechou em 6,1 h. Tendência de alta de 74% no período."
+  },
+  {
+    "id": "risk_01",
+    "label": "risk",
+    "text": "Auditoria do servidor doméstico encontrou 3 riscos: disco principal com 94% cheio (crítico), certificado SSL vence em 6 dias (atenção) e backup na nuvem atualizado ontem sem falhas (ok). Próximo passo: liberar 40 GB e renovar o certificado hoje."
+  },
+  {
+    "id": "risk_02",
+    "label": "risk",
+    "text": "Revisão de segurança antes da viagem de 10 dias: fechadura eletrônica com bateria em 18% (alto), rega automática sem teste há 3 meses (médio) e câmeras externas gravando normal (baixo). Ação imediata: trocar pilhas da fechadura."
+  },
+  {
+    "id": "risk_03",
+    "label": "risk",
+    "text": "Checagem de riscos na migração de notas: 12 links internos quebram sem redirecionamento (crítico), 3 anexos passam de 50 MB (atenção) e metadados de data preservados 100% (ok). Corrigir os 12 links antes de virar a chave."
+  },
+  {
+    "id": "checklist_01",
+    "label": "checklist",
+    "text": "Checklist para liberar o site da pousada: domínio apontado (feito), fotos em WebP otimizadas (feito), formulário de reserva testado (feito), política de cancelamento revisada (pendente) e mapa de acesso atualizado (pendente). 3 de 5 itens concluídos."
+  },
+  {
+    "id": "checklist_02",
+    "label": "checklist",
+    "text": "Plano de revisão da bicicleta antes do feriado: trocar corrente (feito), sangrar freio traseiro (feito), calibrar suspensão em 95 psi (pendente), apertar raios da roda traseira (pendente) e conferir kit de remendo (feito). Faltam 2 tarefas."
+  },
+  {
+    "id": "checklist_03",
+    "label": "checklist",
+    "text": "Lista de preparo da oficina de áudio: instalar espuma acústica (feito), testar microfone condensador (feito), configurar preset de voz (bloqueado pelo cabo XLR), gravar vinheta de 15 s (pendente). Comprar cabo XLR de 3 m amanhã."
+  },
+  {
+    "id": "incident_01",
+    "label": "incident",
+    "text": "Incidente no servidor de mídia: serviço ficou fora do ar por 24 min às 21:10. Sintoma: tela travada ao carregar catálogo. Causa raiz: arquivo de log cresceu para 18 GB e lotou a partição /var. Correção: log rotacionado e limite fixado em 500 MB."
+  },
+  {
+    "id": "incident_02",
+    "label": "incident",
+    "text": "Falha na irrigação da horta às 06:00: válvulas não abriram por 2 dias seguidos. Causa raiz: sensor de umidade travou lendo 99% após infiltração na caixa. Impacto: 3 canteiros secaram parcialmente. Correção: sensor trocado e caixa vedada com silicone."
+  },
+  {
+    "id": "incident_03",
+    "label": "incident",
+    "text": "Queda na sincronização de fotos ontem à noite: 310 envios falharam entre 22:00 e 23:15. Causa raiz: token OAuth expirou sem renovação automática após troca de horário. Mitigação: renovação forçada e alerta criado para avisar 24 h antes de vencer."
+  },
+  {
+    "id": "before_after_01",
+    "label": "before_after",
+    "text": "Resultado da otimização de imagens do portfólio: tamanho total caiu de 480 MB para 92 MB (-81%), carregamento da capa caiu de 4,2 s para 0,9 s e nota de desempenho subiu de 68 para 97. Nenhuma perda visual notada."
+  },
+  {
+    "id": "before_after_02",
+    "label": "before_after",
+    "text": "Troca de peças para aliviar peso da bike: peso total caiu de 13,4 kg para 11,8 kg (-1,6 kg). Garfo passou de 2,4 kg para 1,5 kg e par de pneus caiu de 1,7 kg para 1,2 kg. Investimento total de R$ 1.450."
+  },
+  {
+    "id": "dependencies_01",
+    "label": "dependencies",
+    "text": "Mapa de dependências da reforma da cozinha: a marcenaria só mede após o piso estar pronto; a pedra da bancada depende da marcenaria instalada; o cooktop e a cuba só entram depois da pedra. Gargalo atual: entrega do porcelanato."
+  },
+  {
+    "id": "dependencies_02",
+    "label": "dependencies",
+    "text": "Ordem obrigatória dos módulos do app local: o banco de busca depende do parser de Markdown; o painel de tags depende do banco de busca; a exportação PDF depende tanto do parser quanto dos temas. Bloqueador central: fechar o parser primeiro."
+  },
+  {
+    "id": "poster_01",
+    "label": "poster",
+    "text": "Síntese da pesquisa de 14/12 sobre visuais locais: modelos pequenos acertam 100% quando preenchem um JSON curto de 6 campos, mas erram letras quando desenham a imagem inteira. A melhor saída combina texto nativo rápido com geração de imagem só sob demanda."
+  },
+  {
+    "id": "poster_02",
+    "label": "poster",
+    "text": "Resumo das notas sobre sono e foco após 30 dias de experimento: dormir antes das 23h elevou a clareza matinal, cortar café após 14h zerou despertares noturnos e caminhar 20 min ao sol firmou o ritmo. Três hábitos simples explicaram quase todo o ganho."
+  }
+]

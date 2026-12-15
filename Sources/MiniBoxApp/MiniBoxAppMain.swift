@@ -1,4 +1,5 @@
 import AppKit
+import DiskSweepTool
 import MiniBoxCatalog
 import MiniBoxCore
 import PrismTool
@@ -11,7 +12,9 @@ import TickerTool
 final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
     private let registry = MiniAppRegistry()
     private let palette = CommandPaletteController()
-    private lazy var center = MiniBoxCenterController { [registry] in MiniBoxCatalog.centerActions(in: registry) }
+    private lazy var center: MiniBoxCenterController = MiniBoxCenterController { [unowned self] in
+        MiniBoxCatalog.centerActions(in: self.registry) { [unowned self] place in self.main.show(MainPlace(rawValue: place)) }
+    }
     private lazy var settingsNavigation = SettingsNavigationModel(registry: registry, center: center)
     private lazy var navigation = MainNavigation(
         registry: registry,
@@ -20,10 +23,15 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
         },
         problems: { [unowned self] in self.settingsNavigation.problemCount }
     )
-    private lazy var main = MainWindowController(navigation: navigation) { [unowned self] in mainView }
+    private lazy var main = MainWindowController(navigation: navigation, routeKey: { [unowned self] event, window in
+        MainRadarKeys.route(event, in: window, place: navigation.place,
+                            radar: (registry.app(withID: "ticker") as? TickerMiniApp)?.mainRadar)
+    }) { [unowned self] in mainView }
     private lazy var statusMenu = StatusMenuController(registry: registry, commands: commands)
     /// The news, and mini-apps of other people that have a view but no place in the rail.
     private var otherWindows: [String: NSWindow] = [:]
+    /// Observers of the Image Studio bus, kept for the life of the app.
+    private var imageStudioTokens: [NSObjectProtocol] = []
 
     static func main() {
         if CommandLine.arguments.contains("--smoke-check") { Foundation.exit(SmokeCheck.run()) }
@@ -49,7 +57,14 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
     )
 
     private var mainView: AnyView {
-        let view = MainWindowView(navigation: navigation, updater: .shared, onSearch: commands.search) { [unowned self] in
+        let view = MainWindowView(
+            navigation: navigation,
+            updater: .shared,
+            onSearch: commands.search,
+            onDiskHealth: { [weak self] in
+                (self?.registry.app(withID: "disk-sweep") as? DiskSweepMiniApp)?.openWindow()
+            }
+        ) { [unowned self] in
             SettingsHome(navigation: settingsNavigation)
                 .safeAreaInset(edge: .bottom, spacing: 0) { MobileSettingsView() }
         }
@@ -60,19 +75,46 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
         AppPreferences.registerDefaults()
         applyDockPolicy(showInDock: UserDefaults.standard.bool(forKey: AppPreferences.showInDockKey))
         NSApp.mainMenu = .main(commands: commands)
+        NSApp.windowsMenu = NSApp.mainMenu?.item(withTitle: "Janela")?.submenu
 
         registry.onOpenStandaloneWindow = { [weak self] app in
             guard let view = app.makeMainView() else { return }
-            self?.showWindow(app.id, title: app.name, size: NSSize(width: 900, height: 640), view: view)
+            self?.showWindow(app.id, title: app.name, size: NSSize(width: 904, height: 640), view: view)
         }
         commands.shortcuts.forEach(registry.registerSystemShortcut)
         AppRegistration.registerAll(into: registry)
+        (registry.app(withID: "ticker") as? TickerMiniApp)?.startServices()
         if UserDefaults.standard.bool(forKey: TickerMobileOperatorServer.enabledKey) {
             let port = UserDefaults.standard.object(forKey: TickerMobileOperatorServer.portKey) as? Int ?? 4790
             TickerMobileOperatorServer.shared.start(port: port)
         }
         (registry.app(withID: "snapshot") as? SnapShotMiniApp)?.onOpenGallery = { [weak self] in self?.main.show(.snapshot) }
         (registry.app(withID: "prism") as? PrismMiniApp)?.onOpenMainWindow = { [weak self] in self?.main.show(.chat) }
+        if let diskSweep = registry.app(withID: "disk-sweep") as? DiskSweepMiniApp {
+            diskSweep.onOpenMainWindow = { [weak self, weak diskSweep] in
+                guard let self, let diskSweep, let view = diskSweep.makeMainView() else { return }
+                self.showWindow(diskSweep.id, title: diskSweep.name, size: NSSize(width: 860, height: 700), view: view)
+            }
+            diskSweep.onPostRadarReport = { [weak registry] report in
+                guard let ticker = registry?.app(withID: "ticker") as? TickerMiniApp else { return }
+                _ = ticker.store.post(
+                    text: report.headline,
+                    details: report.summary,
+                    fullContent: report.markdown,
+                    source: "Saúde do Mac",
+                    channel: "system",
+                    messageType: report.isAlert ? "alert" : "report",
+                    priority: report.isAlert ? .urgent : .normal,
+                    dedupeKey: report.dedupeKey,
+                    symbolName: report.symbolName
+                )
+            }
+            diskSweep.startBackgroundMonitor()
+        }
+        (registry.app(withID: "prism") as? PrismMiniApp)?.latestCaptureForStudio = { [weak self] in
+            (self?.registry.app(withID: "snapshot") as? SnapShotMiniApp)?.latestStudioHandoff()
+        }
+        wireImageStudio()
         if let tickerApp = registry.app(withID: "ticker") as? TickerMiniApp {
             tickerApp.onOpenConnections = { [weak self] in self?.showSettings(.agents) }
             tickerApp.onOpenAISettings = { [weak self] in self?.showSettings(.ai) }
@@ -92,7 +134,10 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
         AppSearch.register(registry: registry, navigation: navigation, commands: commands)
         settingsNavigation.registerSearch { [weak self] in self?.main.show(.settings) }
 
-        statusMenu.onCount = { [weak self] in self?.center.badge = $0 }
+        statusMenu.onStatus = { [weak self] count, problem in
+            self?.center.badge = count
+            self?.center.warning = problem
+        }
         statusMenu.start()
         Task { await MiniBoxSplashTierState.shared.refresh() }
         MiniBoxUpdater.shared.onStateDidChange = { [weak self] in self?.statusMenu.refreshIcon() }
@@ -104,6 +149,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        (registry.app(withID: "ticker") as? TickerMiniApp)?.mcpServer.stop()
         TickerMobileOperatorServer.shared.stop()
     }
 
@@ -121,6 +167,21 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
 
     private func applyDockPolicy(showInDock: Bool) {
         NSApp.setActivationPolicy(showInDock ? .regular : .accessory)
+    }
+
+    /// SnapShot sends a picture on the bus; the Chat page opens with it in the Image Studio.
+    private func wireImageStudio() {
+        SnapShotActions.registerEntityActions()
+        imageStudioTokens.append(MiniBoxImageStudioBus.addReceiver { [weak self] handoff in
+            guard let self, let prism = self.registry.app(withID: "prism") as? PrismMiniApp else { return }
+            self.main.show(.chat)
+            prism.openImageStudio(handoff)
+        })
+        imageStudioTokens.append(NotificationCenter.default.addObserver(
+            forName: MiniBoxImageStudioBus.openImageSettingsNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.showSettings(.ai, entry: MiniBoxImageStudioBus.imageSettingsEntryID) }
+        })
     }
 
     private func showSettings(_ pane: SettingsPane, entry: String? = nil, details: Bool = false) {
@@ -141,17 +202,22 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
 
     private func showWindow(_ id: String, title: String, size: NSSize, view: AnyView) {
         let window = otherWindows[id] ?? {
-            let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                                  backing: .buffered, defer: false)
+            // Centered on the pointer's monitor. A saved place then goes through MiniBoxWindowPlacement in install(_:).
+            let home = MiniBoxWindowPlacement.pointerScreen ?? MiniBoxWindowPlacement.screens.first
+                ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            let window = MiniBoxPlacedWindow(contentRect: MiniBoxWindowPlacement.centered(size, in: home),
+                                             styleMask: MiniBoxWindowPolicy.style.subtracting(.fullSizeContentView),
+                                             backing: .buffered, defer: false)
             window.title = title
-            window.isReleasedWhenClosed = false
-            window.minSize = NSSize(width: size.width * 0.9, height: size.height * 0.85)
-            window.center()
-            window.contentView = NSHostingView(rootView: view)
+            MiniBoxWindowShellHost.prepare(window)
+            let host = NSHostingView(rootView: view.miniBoxWindowShell(.system))
+            host.sizingOptions = []
+            window.contentView = host
+            MiniBoxWindowPolicy.shared.install(window, key: "minibox.\(id).standalone", minimum: CGSize(width: 640, height: 480))
             MiniBoxWindowDragInstaller.install(on: window)
             return window
         }()
         otherWindows[id] = window
-        window.showHere()
+        MiniBoxWindowPolicy.shared.show(window, on: MiniBoxWindowPolicy.currentScreen)
     }
 }

@@ -82,10 +82,14 @@ if [[ -n "$FILTER" ]]; then
 fi
 
 # Each test has its own preference domain with a UUID in its name, and macOS keeps the empty file. Remove only those.
+# Leftovers only: several runs share this Mac's $TMPDIR and preference folder (one per worktree or agent), and a run that
+# ends must never delete the folders and defaults of a run still in progress. A test makes and removes its own folder in
+# seconds, and a full run stays under two hours, so nothing touched in the last 3 hours is swept.
 sweep() {
   local prefs="$HOME/Library/Preferences" uuid='[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}'
-  find -E "$prefs" -maxdepth 1 -type f -regex "$prefs/(com\.tiago\.)?minibox[^/]*${uuid}[^/]*\.plist" -delete 2>/dev/null || true
-  find -E "${TMPDIR:-/tmp}" -maxdepth 1 -regex ".*/minibox\.(test|preview)\.[^/]*${uuid}" -exec rm -rf {} + 2>/dev/null || true
+  find -E "$prefs" -maxdepth 1 -type f -mmin +180 -regex "$prefs/(com\.tiago\.)?minibox[^/]*${uuid}[^/]*\.plist" -delete 2>/dev/null || true
+  find -E "${TMPDIR:-/tmp}" -maxdepth 1 -mmin +180 -regex ".*/minibox\.(test|preview)\.[^/]*${uuid}" -exec rm -rf {} + 2>/dev/null || true
+  find -E "${TMPDIR:-/tmp}/minibox-tests" -mindepth 1 -maxdepth 1 -mmin +180 -regex ".*${uuid}" -exec rm -rf {} + 2>/dev/null || true
 }
 trap sweep EXIT
 

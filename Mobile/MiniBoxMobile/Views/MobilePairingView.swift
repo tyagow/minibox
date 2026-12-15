@@ -22,201 +22,209 @@ struct MobilePairingView: View {
     @State private var cameraDenied = false
 
     var body: some View {
-        NavigationStack {
+        GeometryReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: MobileObsidian.Spacing.lg) {
-                    header
-                    switch step {
-                    case .intro: intro
-                    case .scanning: scanner
-                    case .manual: manualForm
-                    case .confirm(let code, let hubName, let host): confirmation(code: code, hubName: hubName, host: host)
-                    case .failed(let message): failure(message)
+                VStack(alignment: .leading, spacing: 20) {
+                    Label("Veto", systemImage: "waveform")
+                        .font(.title3.bold()).padding(.leading, 7)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    VStack(spacing: 20) {
+                        Image(systemName: "macbook")
+                            .font(.system(size: 44, weight: .light))
+                            .overlay { Image(systemName: "apple.logo").font(.system(size: 13)).offset(y: -2) }
+                            .frame(width: 80, height: 80)
+                            .vetoGlass(radius: 23, fill: Veto.inset)
+                            .accessibilityHidden(true)
+                        header
+                        if let reason = store.banner {
+                            Text(reason).font(.subheadline).foregroundStyle(Veto.amber)
+                        }
+                        switch step {
+                        case .intro, .scanning: scanner
+                        case .manual: manualForm
+                        case .confirm(let code, let hubName, let host):
+                            confirmation(code: code, hubName: hubName, host: host)
+                        case .failed(let message): failure(message)
+                        }
+                        Label("Conexão privada pela sua rede Tailscale", systemImage: "lock")
+                            .font(.footnote).foregroundStyle(Veto.mist)
+                            .multilineTextAlignment(.center)
                     }
+                    .padding(.horizontal, 16).padding(.vertical, 27)
+                    .frame(maxWidth: .infinity)
+                    .vetoGlass(radius: 24)
                 }
-                .padding(MobileObsidian.Spacing.lg)
-                .frame(maxWidth: 560)
-                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 20).padding(.vertical, 10)
+                .frame(maxWidth: 540)
+                .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .top)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .background(MobileObsidian.canvas.ignoresSafeArea())
-            .toolbar(.hidden, for: .navigationBar)
+            .scrollDismissesKeyboard(.interactively)
         }
+        .background(VetoStage())
+        .foregroundStyle(.white)
         .onDisappear { pairingTask?.cancel() }
+        .onAppear { consumeLink() }
+        .onChange(of: store.pendingPairingLink) { _, _ in consumeLink() }
     }
 
-    // MARK: Sections
+    private var cameraInstruction: String {
+        return step == .intro ? "Toque para escanear o QR no MiniBox do Mac" : "Aponte a câmera para o QR no MiniBox do Mac"
+    }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.sm) {
-            Image(systemName: "square.stack.3d.up.fill")
-                .font(.system(size: 34, weight: .semibold))
-                .foregroundStyle(MobileObsidian.emerald)
-                .accessibilityHidden(true)
-            Text("Veto no iPhone")
-                .font(.largeTitle.weight(.bold))
-                .foregroundStyle(MobileObsidian.ink)
-            Text("Veja o que precisa de você, confira a prova e responda uma vez. O Mac continua sendo o dono do Radar.")
-                .font(.body)
-                .foregroundStyle(MobileObsidian.muted)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 7) {
+                Circle().fill(Veto.coral).frame(width: 8, height: 8)
+                Text("Parear com o Mac").font(.title2.bold()).dynamicTypeSize(...DynamicTypeSize.accessibility2)
+            }
+            if step == .intro || step == .scanning {
+                Text(cameraInstruction)
+                    .font(.footnote).foregroundStyle(Veto.pearl)
+            }
+        }
+        .padding(.leading, 15).padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .leading) { Capsule().fill(Veto.coral).frame(width: 5) }
+    }
+
+    @ViewBuilder private var scanner: some View {
+        if cameraDenied && step == .scanning {
+            Text("O Veto não tem acesso à câmera. Libere em Ajustes ou digite o endereço.")
+                .foregroundStyle(Veto.amber)
+            Button("Abrir Ajustes") {
+                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            }.buttonStyle(VetoButtonStyle())
+        } else {
+            ZStack {
+                if step == .scanning {
+                    MobileQRScannerRepresentable(onPayload: handleScanned)
+                        .accessibilityLabel("Câmera procurando o QR do Mac")
+                } else {
+                    Button(action: startScanning) {
+                        Image(systemName: "qrcode")
+                            .font(.system(size: 74, weight: .regular))
+                            .foregroundStyle(Veto.pearl.opacity(0.86))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Escanear QR do Mac")
+                }
+                Image(systemName: "viewfinder")
+                    .resizable().scaledToFit()
+                    .fontWeight(.ultraLight)
+                    .foregroundStyle(Veto.pearl)
+                    .shadow(color: Veto.coral, radius: 3)
+                    .shadow(color: Veto.coral, radius: 7)
+                    .padding(.vertical, 36)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .aspectRatio(1.36, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .vetoGlass(radius: 24, fill: .clear)
+            .padding(.horizontal, 18)
+        }
+        Button("Digitar endereço Tailscale") { step = .manual }
+            .buttonStyle(VetoButtonStyle())
+            .padding(.horizontal, 6)
+        if step == .scanning {
+            Button("Voltar") { step = .intro }.buttonStyle(VetoButtonStyle())
         }
     }
 
-    private var intro: some View {
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.md) {
-            stepRow(number: 1, text: "No Mac, abra Ajustes → Mobile → Parear iPhone.")
-            stepRow(number: 2, text: "Escaneie o QR. Ele vale por 90 segundos e uma única vez.")
-            stepRow(number: 3, text: "Confira o código de 6 dígitos nas duas telas e aprove no Mac.")
-            Button {
-                startScanning()
-            } label: {
-                Label("Escanear QR do Mac", systemImage: "qrcode.viewfinder")
-            }
-            .buttonStyle(MobileActionButtonStyle(.primaryMint, fillWidth: true))
-            Button {
-                step = .manual
-            } label: {
-                Label("Digitar endereço Tailscale", systemImage: "keyboard")
-            }
-            .buttonStyle(MobileActionButtonStyle(.secondary, fillWidth: true))
-            Text("A conexão usa só HTTPS dentro da sua tailnet. Nada passa por servidores públicos.")
-                .font(.footnote)
-                .foregroundStyle(MobileObsidian.muted)
-        }
-    }
-
-    private func stepRow(number: Int, text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: MobileObsidian.Spacing.sm) {
-            Text("\(number)")
-                .font(.subheadline.weight(.bold).monospacedDigit())
-                .foregroundStyle(MobileObsidian.emerald)
-                .frame(width: 28, height: 28)
-                .background(MobileObsidian.ActionRole.positive.surface, in: Circle())
-            Text(text)
-                .font(.body)
-                .foregroundStyle(MobileObsidian.ink)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private var scanner: some View {
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.md) {
-            if cameraDenied {
-                Text("O Veto não tem acesso à câmera. Libere em Ajustes ou digite o endereço.")
-                    .foregroundStyle(MobileObsidian.amber)
-                Button("Abrir Ajustes") {
-                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-                }
-                .buttonStyle(MobileActionButtonStyle(.warning, fillWidth: true))
-            } else {
-                MobileQRScannerRepresentable { payload in
-                    handleScanned(payload)
-                }
-                .aspectRatio(1, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: MobileObsidian.Radius.lg, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: MobileObsidian.Radius.md, style: .continuous)
-                        .strokeBorder(MobileObsidian.emerald, lineWidth: 3)
-                        .padding(48)
-                        .accessibilityHidden(true)
-                }
-                .accessibilityLabel("Câmera procurando o QR do Mac")
-                Text("Aponte para o QR na tela do Mac.")
-                    .font(.subheadline)
-                    .foregroundStyle(MobileObsidian.muted)
-            }
-            Button("Digitar endereço") { step = .manual }
-                .buttonStyle(MobileActionButtonStyle(.secondary, fillWidth: true))
-            Button("Voltar") { step = .intro }
-                .buttonStyle(MobileActionButtonStyle(.secondary, fillWidth: true))
-        }
+    private func digits(_ code: String) -> some View {
+        Text(Self.grouped(code))
+            .font(.system(size: 36, weight: .medium, design: .monospaced))
+            .tracking(2)
+            .foregroundStyle(Veto.mint)
+            .accessibilityLabel("Código \(code.map(String.init).joined(separator: " "))")
     }
 
     private var manualForm: some View {
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.md) {
+        VStack(alignment: .leading, spacing: Veto.Spacing.md) {
             Text("Endereço do Mac")
                 .font(.headline)
-                .foregroundStyle(MobileObsidian.ink)
-            TextField("https://seu-mac.tailnet.ts.net:8443", text: $manualOrigin)
+                .foregroundStyle(Veto.ink)
+            TextField("https://seu-mac.tailnet.ts.net:8443", text: $manualOrigin,
+                      prompt: Text("https://seu-mac.tailnet.ts.net:8443").foregroundColor(Veto.pearl))
                 .textContentType(.URL)
                 .keyboardType(.URL)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .padding(MobileObsidian.Spacing.sm)
-                .frame(minHeight: MobileObsidian.minTouch)
-                .mobileInsetSurface()
-                .foregroundStyle(MobileObsidian.ink)
-            Text("Código de pareamento (abaixo do QR no Mac)")
+                .padding(Veto.Spacing.sm)
+                .frame(minHeight: Veto.minTouch)
+                .vetoGlass()
+                .foregroundStyle(Veto.ink)
+            Text("Chave de pareamento abaixo do QR")
                 .font(.headline)
-                .foregroundStyle(MobileObsidian.ink)
-            TextField("xxxx-xxxx-xxxx-…", text: $manualCode)
+                .foregroundStyle(Veto.ink)
+            TextField("abcd efgh ijkl …", text: $manualCode,
+                      prompt: Text("abcd efgh ijkl …").foregroundColor(Veto.pearl))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .font(.body.monospaced())
-                .padding(MobileObsidian.Spacing.sm)
-                .frame(minHeight: MobileObsidian.minTouch)
-                .mobileInsetSurface()
-                .foregroundStyle(MobileObsidian.ink)
+                .padding(Veto.Spacing.sm)
+                .frame(minHeight: Veto.minTouch)
+                .vetoGlass()
+                .foregroundStyle(Veto.ink)
             Text("Só endereços HTTPS terminados em .ts.net são aceitos.")
                 .font(.footnote)
-                .foregroundStyle(MobileObsidian.muted)
+                .foregroundStyle(Veto.mist)
             Button("Continuar") { submitManual() }
-                .buttonStyle(MobileActionButtonStyle(.primaryMint, fillWidth: true))
+                .buttonStyle(VetoButtonStyle(primary: true))
                 .disabled(manualOrigin.isEmpty || manualCode.isEmpty)
             Button("Voltar") { step = .intro }
-                .buttonStyle(MobileActionButtonStyle(.secondary, fillWidth: true))
+                .buttonStyle(VetoButtonStyle())
         }
     }
 
     private func confirmation(code: String, hubName: String, host: String) -> some View {
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.md) {
+        VStack(alignment: .leading, spacing: Veto.Spacing.md) {
             Text("Confira no Mac")
                 .font(.title2.weight(.semibold))
-                .foregroundStyle(MobileObsidian.ink)
+                .foregroundStyle(Veto.ink)
             Text("\(hubName) · \(host)")
                 .font(.subheadline)
-                .foregroundStyle(MobileObsidian.muted)
-            Text(Self.grouped(code))
-                .font(.system(size: 48, weight: .bold, design: .monospaced))
-                .foregroundStyle(MobileObsidian.emerald)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, MobileObsidian.Spacing.lg)
-                .mobileCardSurface()
-                .accessibilityLabel("Código \(code.map(String.init).joined(separator: " "))")
-            Text("Se o Mac mostra o mesmo código, aprove lá. Se for diferente, cancele: alguém pode estar no meio.")
+                .foregroundStyle(Veto.mist)
+            digits(code).frame(maxWidth: .infinity)
+            Text("Se o código for igual, aprove no Mac. Se for diferente, cancele o pareamento.")
                 .font(.body)
-                .foregroundStyle(MobileObsidian.ink)
-            HStack(spacing: MobileObsidian.Spacing.sm) {
-                ProgressView().tint(MobileObsidian.emerald)
+                .foregroundStyle(Veto.ink)
+            HStack(spacing: Veto.Spacing.sm) {
+                ProgressView().tint(Veto.mint)
                 Text("Aguardando aprovação no Mac…")
                     .font(.subheadline)
-                    .foregroundStyle(MobileObsidian.muted)
+                    .foregroundStyle(Veto.mist)
             }
             Button("Cancelar") {
                 pairingTask?.cancel()
                 step = .intro
             }
-            .buttonStyle(MobileActionButtonStyle(.destructive, fillWidth: true))
+            .buttonStyle(VetoButtonStyle())
         }
     }
 
     private func failure(_ message: String) -> some View {
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.md) {
+        VStack(alignment: .leading, spacing: Veto.Spacing.md) {
             Label(message, systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(MobileObsidian.amber)
-                .padding(MobileObsidian.Spacing.md)
+                .foregroundStyle(Veto.amber)
+                .padding(Veto.Spacing.md)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(MobileObsidian.ActionRole.warning.surface,
-                            in: RoundedRectangle(cornerRadius: MobileObsidian.Radius.md, style: .continuous))
-            Button("Tentar de novo") { step = .intro }
-                .buttonStyle(MobileActionButtonStyle(.secondary, fillWidth: true))
+                .background(Veto.ActionRole.warning.surface,
+                            in: RoundedRectangle(cornerRadius: Veto.Radius.md, style: .continuous))
+            Button("Tentar de novo") { step = manualOrigin.isEmpty ? .intro : .manual }
+                .buttonStyle(VetoButtonStyle())
         }
     }
 
     // MARK: Actions
 
     private func startScanning() {
+        #if DEBUG
+        if store.fixtureMode { return }
+        #endif
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
             cameraDenied = false
@@ -230,6 +238,17 @@ struct MobilePairingView: View {
         default:
             cameraDenied = true
             step = .scanning
+        }
+    }
+
+    /// The iPhone camera opened this app with the Mac's QR link.
+    private func consumeLink() {
+        guard let link = store.pendingPairingLink else { return }
+        store.pendingPairingLink = nil
+        do {
+            begin(try MobileWireBridge.pairingOffer(fromQR: link))
+        } catch {
+            step = .failed(Self.message(for: error))
         }
     }
 
@@ -285,8 +304,8 @@ struct MobilePairingView: View {
         switch error as? MobilePairingOfferError {
         case .unreadable?: return "Este QR não é de pareamento do Veto."
         case .unsupportedVersion?: return "Versão de pareamento incompatível. Atualize o Veto no Mac e no iPhone."
-        case .badOrigin(.notTailnetHost)?: return "Use o endereço MagicDNS da sua tailnet (termina em .ts.net)."
-        case .badOrigin?: return "Endereço inválido. Use só https://host[:porta], sem caminho nem parâmetros."
+        case .badOrigin(.notTailnetHost)?: return "Use o endereço do Mac no Tailscale. Ele termina em .ts.net."
+        case .badOrigin?: return "Use o endereço HTTPS do Mac, sem nada depois do nome e da porta."
         case .badSecret?: return "Código de pareamento inválido."
         case .expired?: return "O QR expirou. Gere um novo no Mac."
         case nil: return "Não foi possível ler o pareamento."
@@ -330,7 +349,7 @@ final class MobileQRScannerController: UIViewController, AVCaptureMetadataOutput
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = UIColor(red: 0x0B / 255, green: 0x0D / 255, blue: 0x12 / 255, alpha: 1)
+        view.backgroundColor = .clear
         configure()
     }
 

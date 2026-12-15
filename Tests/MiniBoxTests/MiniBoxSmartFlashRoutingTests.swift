@@ -118,7 +118,7 @@ struct MiniBoxSmartFlashRoutingTests {
         let m5 = try await MockInferenceServer(answer: Self.reading)
         let m4 = try await MockInferenceServer()
         let item = TickerItem(text: "Deploy pronto", fullContent: "password=hunter2-super-secret")
-        let answer = await TickerReader.answer(MiniBoxReading.instructions, await TickerReader.evidence(item).text,
+        let answer = await TickerReader.answer(MiniBoxReading.instructions, TickerReader.evidence(item).text,
                                                route: .init(preferred: flash(m5.baseURL), local: splash(m4.baseURL)))
         #expect(MiniBoxReading.parse(answer ?? "", source: "Deploy pronto")?.sentence == "Deploy pronto")
         #expect(m5.chats.count == 1 && m4.requests.isEmpty)

@@ -1,25 +1,92 @@
+import AppKit
 import SwiftUI
 import Testing
 @testable import MiniBoxApp
 @testable import MiniBoxCore
 @testable import PrismTool
+@testable import TickerTool
 
 @MainActor
 @Suite("Craft Pass C1 & C5 — Obsidian Window Rail & Calm Chat Composer")
 struct WindowAndChatCraftTests {
-    @Test("C1 rail palette matches unified Obsidian hex values")
-    func railPaletteHexTokens() {
-        #expect(MainRailPalette.voidSRGB.hex == "#07080B")
-        #expect(MainRailPalette.raisedSRGB.hex == "#191D26")
-        #expect(MainRailPalette.darkInkSRGB.hex == "#071013")
+    @Test("Glass shell palette: dark-ink badges, and a smoked veil light enough for the desktop to glow through")
+    func glassPaletteHexTokens() {
+        // The pressed bar button is Obsidian void (#07080B), not a third near-black (#050507 until 2026-12-15).
+        #expect(MainGlassPalette.darkroomSRGB == MiniBoxTheme.Obsidian.RGB.void)
+        #expect(MainGlassPalette.darkInkSRGB.hex == "#071013")
+        #expect(MainGlassPalette.veilOpacity == MiniBoxTheme.GlassShell.tintOpacity)
+        #expect((0.0...0.10).contains(MainGlassPalette.veilOpacity))
+        #expect(MiniBoxTheme.GlassShell.tintSRGB.hex == "#384A63")
     }
 
-    @Test("C1 unread and alert rail badges strictly pass R18 WCAG contrast with darkInk")
-    func railBadgeContrastPassesR18() {
-        let coralRatio = MiniBoxTheme.wcagContrastRatio(MainRailPalette.darkInkSRGB, MainRailPalette.badgeCoralSRGB)
-        let amberRatio = MiniBoxTheme.wcagContrastRatio(MainRailPalette.darkInkSRGB, MainRailPalette.badgeAmberSRGB)
+    @Test("Pages paint nothing inside the glass shell and keep their solid canvas alone")
+    func glassAwareFillFollowsTheShell() {
+        var alone = EnvironmentValues()
+        var shell = EnvironmentValues()
+        shell.miniboxIsGlassShell = true
+        alone.miniboxIsGlassShell = false
+        let canvas = MiniBoxGlassAwareFill.miniboxPageCanvas
+        #expect(canvas.resolve(in: alone) == MiniBoxTheme.Obsidian.canvas)
+        #expect(canvas.resolve(in: shell) == .clear)
+        let card = MiniBoxGlassAwareFill(solid: .red, glass: MiniBoxTheme.GlassShell.card)
+        #expect(card.resolve(in: shell) == MiniBoxTheme.GlassShell.card)
+        #expect(EnvironmentValues().miniboxIsGlassShell == false)
+    }
+
+    @Test("The opaque page walls are gone from the pages inside the main window")
+    func noOpaqueWallsInsideTheShell() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        func source(_ path: String) throws -> String { try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8) }
+        let snapshot = try source("Sources/SnapShotTool/SnapShotPage.swift")
+        let radar = try source("Sources/TickerTool/TickerSurfaceView.swift")
+        let settings = try source("Sources/MiniBoxApp/Settings/SettingsHome.swift")
+        let bar = try source("Sources/MiniBoxCore/MiniBoxPlaceBar.swift")
+        #expect(!snapshot.contains(".background(Ink.canvas)"))
+        #expect(!radar.contains(".background(palette.canvas)"))
+        #expect(!settings.contains(".background(SettingsLook.canvas)"))
+        #expect(!bar.contains(".background(MiniBoxTheme.Obsidian.canvas)"))
+        let window = try source("Sources/MiniBoxApp/MainWindowView.swift")
+        #expect(window.contains(".environment(\\.miniboxIsGlassShell, true)"))
+        #expect(window.contains("view.blendingMode = .behindWindow"))
+    }
+
+    @Test("Radar uses the main window header without a second strip")
+    func radarUsesShellHeader() {
+        for (text, density) in [(1.0, MiniBoxVisualDensity.balanced), (1.25, .balanced), (1.44, .xl)] {
+            let metrics = MiniBoxScaleMetrics(text: text, density: density)
+            let main = TickerRadarChrome.chromeAboveFirstCard(metrics, floating: false)
+            let detached = TickerRadarChrome.chromeAboveFirstCard(metrics, floating: true)
+            #expect(main == 0)
+            #expect(detached == metrics.controlHeight(TickerRadarChrome.floatingHeaderHeight) + TickerRadarChrome.hairline)
+        }
+    }
+
+    @Test("Glass pill badges and quiet pill text pass R18 WCAG contrast")
+    func glassBadgeContrastPassesR18() {
+        let coralRatio = MiniBoxTheme.wcagContrastRatio(MainGlassPalette.darkInkSRGB, MainGlassPalette.badgeCoralSRGB)
+        let amberRatio = MiniBoxTheme.wcagContrastRatio(MainGlassPalette.darkInkSRGB, MainGlassPalette.badgeAmberSRGB)
         #expect(coralRatio >= 5.3)
         #expect(amberRatio >= 5.3)
+        #expect(MiniBoxTheme.wcagContrastRatio(MainGlassPalette.quietSRGB, MainGlassPalette.darkroomSRGB) >= 4.5)
+    }
+
+    @Test("Glass bar is 44 pt at 100% and grows a little with large text")
+    func glassBarHeight() {
+        #expect(MainGlassPalette.barHeight(MiniBoxScaleMetrics(text: 1, density: .balanced)) == 44)
+        #expect(MainGlassPalette.barHeight(MiniBoxScaleMetrics(text: 1.44, density: .xl)) <= 56)
+    }
+
+    @Test("Window buttons sit centered on the 44 pt glass bar, 14 pt in and 20 pt apart")
+    func trafficLightsCentered() {
+        let size = NSSize(width: 14, height: 16)
+        let close = MainWindowController.trafficLightOrigin(index: 0, buttonSize: size, superviewHeight: 44)
+        let zoom = MainWindowController.trafficLightOrigin(index: 2, buttonSize: size, superviewHeight: 44)
+        #expect(close == NSPoint(x: 14, y: 14))
+        #expect(zoom.x == 54)
+        #expect(MainWindowController.trafficLightBarHeight == 44)
+        // A taller bar for large text moves the buttons down with its centre.
+        let tall = MainWindowController.trafficLightOrigin(index: 0, buttonSize: size, superviewHeight: 54, barHeight: 54)
+        #expect(tall.y == 19)
     }
 
     @Test("C5 chat palette matches unified Obsidian surfaces and passes WCAG contrast")

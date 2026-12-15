@@ -14,6 +14,9 @@ final class SettingsContext {
     let center: MiniBoxCenterController
     let defaults: UserDefaults
     let jobs: AIJobs
+    var mcpServers: [MiniBoxMCPClient.Server]
+    var mcpTools: [MiniBoxMCPClient.Server: [MiniBoxMCPClient.Tool]] = [:]
+    var mcpBusy: MiniBoxMCPClient.Server?
     let agents: AgentConnections
     let permissions: SystemPermissions
     let radar: TickerMiniApp?
@@ -25,16 +28,32 @@ final class SettingsContext {
     let captures: SnapShotStorage
     let scale: MiniBoxDisplayScale
     let updater: MiniBoxUpdater
+    /// The app-wide transparency (Ajustes › Estilo e tema). Tests give their own.
+    let appearance: MiniBoxAppearance
     let loginItem: LoginItem
     /// False when another program took the keys.
     let shortcutWorks: @MainActor (String) -> Bool
     let undo = SettingsUndo()
     /// Shows the Chat. The window that hosts the settings sets it.
     @ObservationIgnored var openChat: @MainActor () -> Void = {}
+    /// True when the natural voice (Edge) can run on this Mac. Tests and previews give their own answer.
+    @ObservationIgnored var edgeVoiceProbe: @MainActor () -> Bool = { NeuralVoiceSynthesizer.discoverEdgeTTS() != nil }
     /// Values in `UserDefaults` are not observable. Each change counts one more, and the screen reads this number.
     private(set) var revision = 0
     /// Key checks and other short work, by entry.
     private(set) var notes: [String: SettingState] = [:]
+    /// The session whose reset waits for its second click, in Agentes → Sessões das IAs.
+    var confirmingReset: String?
+    /// Tests replace the reset so no test reaches the shared principal store.
+    @ObservationIgnored var resetSessionOverride: (@MainActor (String) -> Bool)?
+    /// Tests answer the folder panel instead of a person.
+    @ObservationIgnored var pickFolderOverride: (@MainActor (String) -> URL?)?
+
+    /// Resets a local session through the Radar's own handler, the only caller the server trusts.
+    func resetSession(_ session: String) -> Bool {
+        if let resetSessionOverride { return resetSessionOverride(session) }
+        return radar?.mcpHandler.handle(.radarResetKey(sessionID: session)).statusCode == 200
+    }
     @ObservationIgnored private var noteExpiry: [String: Task<Void, Never>] = [:]
 
     var ticker: TickerConfigStore { agents.config }
@@ -45,11 +64,12 @@ final class SettingsContext {
          jobs: AIJobs? = nil, agents: AgentConnections? = nil, permissions: SystemPermissions? = nil,
          computers: TickerPrincipalStore? = nil, teamServers: TickerRemoteStreamManager? = nil,
          urgency: TickerUrgencyStore? = nil, reader: TickerReader? = nil, captures: SnapShotStorage? = nil,
-         scale: MiniBoxDisplayScale? = nil, updater: MiniBoxUpdater? = nil,
+         scale: MiniBoxDisplayScale? = nil, updater: MiniBoxUpdater? = nil, appearance: MiniBoxAppearance? = nil,
          loginItem: LoginItem = .system, shortcutWorks: (@MainActor (String) -> Bool)? = nil) {
         self.registry = registry
         self.center = center
         self.defaults = defaults
+        mcpServers = MiniBoxMCPClient.Server.saved(defaults)
         radar = registry.app(withID: "ticker") as? TickerMiniApp
         chat = registry.app(withID: "prism") as? PrismMiniApp
         self.jobs = jobs ?? AIJobs()
@@ -62,6 +82,7 @@ final class SettingsContext {
         self.captures = captures ?? .shared
         self.scale = scale ?? .shared
         self.updater = updater ?? .shared
+        self.appearance = appearance ?? .shared
         self.loginItem = loginItem
         self.shortcutWorks = shortcutWorks ?? { registry.isHotkeyRegistered(for: $0) }
         loadCustomAI()
@@ -185,14 +206,6 @@ final class SettingsContext {
         }
     }
 
-    /// Makes the password of one computer and copies the steps for it.
-    func pair(_ name: String, seesEverything: Bool, host: String) {
-        let (record, password) = computers.createPrincipal(name: name, scope: seesEverything ? .fullSuite : .tickerOnly)
-        if !ticker.requireAuthToken { changeServer { $0.requireAuthToken = true } }
-        copy(agents.pairingGuide(host: host, password: password), "agents-pair",
-             "Passo a passo de \(record.name) copiado. Cole no outro computador.")
-    }
-
     // MARK: Reset
 
     /// Keys, captures, conversations, agents and texts the user wrote stay as they are.
@@ -210,6 +223,7 @@ final class SettingsContext {
             voice.resetDefaults()
             for key in Self.plainKeys { defaults.removeObject(forKey: key) }
             scale.replace(with: .init())
+            appearance.preset = .glass
             updater.autoCheckEnabled = true
             updater.autoInstallEnabled = false
             for app in registry.apps { registry.setEnabled(true, for: app.id) }
@@ -234,6 +248,7 @@ final class SettingsContext {
         let voice = VoiceSettings(voice)
         let plain = Self.plainKeys.map { ($0, defaults.object(forKey: $0)) }
         let display = scale.preference, checks = updater.autoCheckEnabled, installs = updater.autoInstallEnabled
+        let style = appearance.level
         let off = registry.disabledIDs, custom = registry.customHotkeys, cleared = registry.clearedHotkeyIDs
         let dot = center.isDotVisible
         let hidden = center.choices(from: MiniBoxCatalog.centerActions(in: registry)).filter { !$0.isShown }
@@ -249,6 +264,7 @@ final class SettingsContext {
             voice.apply(to: self.voice)
             for (key, value) in plain { defaults.set(value, forKey: key) }
             scale.replace(with: display)
+            appearance.level = style
             updater.autoCheckEnabled = checks
             updater.autoInstallEnabled = installs
             for id in off { registry.setEnabled(false, for: id) }

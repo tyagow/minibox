@@ -58,6 +58,8 @@ public final class PrismWorkspaceStore {
     public nonisolated static let savedProjectsKey = "minibox.prism.savedProjects"
     public nonisolated static let recentFoldersKey = "minibox.prism.recentFolders"
     public nonisolated static let autoPiFullPowerKey = "minibox.prism.autoPiFullPower"
+    /// The folder a new chat starts with. Off (absent) by default.
+    public nonisolated static let defaultFolderKey = "minibox.prism.defaultFolder"
     public nonisolated static let maxRecentFolders = 12
 
     private nonisolated static let ignoredDirectoryNames: Set<String> = [
@@ -85,6 +87,9 @@ public final class PrismWorkspaceStore {
         }
     }
 
+    /// The folder every new chat starts with, or nil. A folder that no longer exists counts as nil.
+    public private(set) var defaultFolder: String?
+
     private let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) {
@@ -96,6 +101,25 @@ public final class PrismWorkspaceStore {
         }
         loadSavedProjects()
         loadRecentFolders()
+        defaultFolder = defaults.string(forKey: Self.defaultFolderKey).flatMap { Self.validateDirectory($0)?.path }
+    }
+
+    /// Sets or clears the folder new chats start with. A path that is not a folder clears nothing and sets nothing.
+    public func setDefaultFolder(_ path: String?) {
+        guard let path else {
+            defaultFolder = nil
+            defaults.removeObject(forKey: Self.defaultFolderKey)
+            return
+        }
+        guard let url = Self.validateDirectory(path) else { return }
+        defaultFolder = url.path
+        defaults.set(url.path, forKey: Self.defaultFolderKey)
+    }
+
+    /// True when `path` is the default folder.
+    public func isDefaultFolder(_ path: String?) -> Bool {
+        guard let path, let defaultFolder else { return false }
+        return Self.normalizedDirectoryPath(path) == Self.normalizedDirectoryPath(defaultFolder)
     }
 
     // MARK: - Saved Projects & Recents Mutations

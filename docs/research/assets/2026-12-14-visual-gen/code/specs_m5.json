@@ -1,0 +1,119 @@
+{
+ "status": {
+  "seconds": 7.9,
+  "valid_json": true,
+  "usage": {
+   "prompt_tokens": 244,
+   "completion_tokens": 458,
+   "total_tokens": 702,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "prefix_tokens": 0,
+    "state_source": null,
+    "lost_state": false,
+    "reuse_end": "nothing_matched",
+    "reuse_end_tokens": 0
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 364
+   }
+  },
+  "spec": {
+   "kind": "status",
+   "title": "Deploy 412 concluído",
+   "big": "38/40",
+   "items": [
+    {
+     "label": "Testes aprovados",
+     "value": "38 de 40",
+     "tone": "good"
+    },
+    {
+     "label": "Falhas Radar",
+     "value": "2 timeouts",
+     "tone": "bad"
+    },
+    {
+     "label": "Rollback",
+     "value": "Não necessário",
+     "tone": "good"
+    }
+   ],
+   "steps": [],
+   "next": "Subir timeout para 15s amanhã"
+  }
+ },
+ "compare": {
+  "seconds": 3.2,
+  "valid_json": true,
+  "usage": {
+   "prompt_tokens": 247,
+   "completion_tokens": 200,
+   "total_tokens": 447,
+   "prompt_tokens_details": {
+    "cached_tokens": 160,
+    "prefix_tokens": 160,
+    "state_source": "memory",
+    "lost_state": false,
+    "reuse_end": "prefix_end",
+    "reuse_end_tokens": 160
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 127
+   }
+  },
+  "spec": {
+   "kind": "compare",
+   "title": "Cache: SQLite ou Postgres",
+   "big": "SQLite",
+   "items": [
+    {
+     "label": "SQLite",
+     "value": "3ms, 1 arquivo",
+     "tone": "good"
+    },
+    {
+     "label": "Postgres",
+     "value": "120MB RAM extra",
+     "tone": "bad"
+    }
+   ],
+   "steps": [],
+   "next": "Migrar só se houver segundo Mac"
+  }
+ },
+ "flow": {
+  "seconds": 5.2,
+  "valid_json": true,
+  "usage": {
+   "prompt_tokens": 228,
+   "completion_tokens": 355,
+   "total_tokens": 583,
+   "prompt_tokens_details": {
+    "cached_tokens": 160,
+    "prefix_tokens": 160,
+    "state_source": "memory",
+    "lost_state": false,
+    "reuse_end": "prefix_end",
+    "reuse_end_tokens": 160
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 288
+   }
+  },
+  "spec": {
+   "kind": "flow",
+   "title": "Fluxo do Radar de Resumo",
+   "big": "1 linha",
+   "items": [],
+   "steps": [
+    "Agente envia relatório",
+    "IA remove ruído",
+    "Radar mostra 1 linha",
+    "Tiago toca no detalhe",
+    "Resposta volta ao agente"
+   ],
+   "next": "Resposta fecha o ciclo"
+  }
+ }
+}

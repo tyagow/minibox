@@ -312,9 +312,10 @@ struct SnapshotStudioChatViewTests {
         let (state, suite) = makeIsolatedState()
         defer { cleanupSuite(suite) }
 
-        state.providers = sampleProviders()
-        state.selectedProviderID = "openai"
-        state.selectedModel = "gpt-5.2"
+        state.providers = [ProviderChoice(id: "claude", displayName: "Claude Code", shortName: "Claude",
+                                          model: "auto", supportsVision: false, badge: "Conectado via CLI")]
+        state.selectedProviderID = "claude"
+        state.selectedModel = "auto"
         state.activeTab = .studioAI
 
         let view = SnapshotStudioChatView(state: state)

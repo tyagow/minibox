@@ -1,4 +1,5 @@
 import Foundation
+import MiniBoxSharedCore
 
 // App-local view models. Wire DTOs from MiniBoxSharedCore are mapped into these
 // in one place (`Networking/MobileWireBridge.swift`), so a wire field rename
@@ -34,6 +35,7 @@ public enum MobileScope: String, Codable, Sendable, CaseIterable {
     case archiveWrite = "archive.write"
     case decisionRespond = "decision.respond"
     case previewRead = "preview.read"
+    case conversationSync = "conversation.sync"
     case wakeRegister = "wake.register"
 }
 
@@ -236,12 +238,19 @@ public struct MobileRadarCard: Codable, Equatable, Hashable, Sendable, Identifia
     public let receiptPhase: MobileReceiptPhase?
     public let canArchive: Bool
     public let isArchived: Bool
+    public let isRead: Bool?
+    public let isPinned: Bool?
+    /// The round's status as the Mac last reported it ("pending", "expired", "responded"…). Nil from older Macs.
+    public let roundStatus: String?
+
+    public var isFiltered: Bool { !isPendingDecision && isRead == true && isPinned != true }
 
     public init(id: UUID, revision: String, source: String, title: String, summary: String?,
                 createdAt: Date, updatedAt: Date, isPendingDecision: Bool, interactionID: String?,
                 roundID: String?, expiresAt: Date?, actions: [MobileRadarAction], bodyDigest: String?,
                 decisionSheet: MobileDecisionSheet?, visualMock: MobileVisualMock?,
-                receiptPhase: MobileReceiptPhase?, canArchive: Bool, isArchived: Bool) {
+                receiptPhase: MobileReceiptPhase?, canArchive: Bool, isArchived: Bool, isRead: Bool? = nil, isPinned: Bool? = nil,
+                roundStatus: String? = nil) {
         self.id = id
         self.revision = revision
         self.source = source
@@ -260,14 +269,37 @@ public struct MobileRadarCard: Codable, Equatable, Hashable, Sendable, Identifia
         self.receiptPhase = receiptPhase
         self.canArchive = canArchive
         self.isArchived = isArchived
+        self.isRead = isRead
+        self.isPinned = isPinned
+        self.roundStatus = roundStatus
     }
 
-    /// An answerable round: pending, has an interaction, not expired at `now`.
-    public func isAnswerable(at now: Date) -> Bool {
-        guard isPendingDecision, interactionID != nil else { return false }
-        if let expiresAt, expiresAt <= now { return false }
-        return true
+    /// Options this phone can actually send. An empty decision sheet, or a sheet without a send action, offers none.
+    public var optionCount: Int {
+        MiniBoxArchivePolicy.optionCount(actionCount: actions.count, decisionSheetItemCount: decisionSheet?.items.count)
     }
+
+    /// The card's question at `now`, by the rule the Mac uses too (`MiniBoxArchivePolicy`).
+    /// The Mac lists an open round as not pending when it offers this phone nothing to send: that reads as `noOptions`.
+    public func question(at now: Date) -> MiniBoxArchiveQuestion {
+        guard interactionID != nil else { return .none }
+        let status = roundStatus.map(MiniBoxArchivePolicy.RoundStatus.init(raw:)) ?? (isPendingDecision ? .open : .closed)
+        return MiniBoxArchivePolicy.question(status: status, expiresAt: expiresAt,
+                                             optionCount: isPendingDecision ? optionCount : 0, now: now)
+    }
+
+    /// An answerable round: open, in time and with at least one option this phone can send.
+    public func isAnswerable(at now: Date) -> Bool {
+        question(at: now) == .answerable
+    }
+}
+
+public struct MobileConversationLine: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let role: String
+    public let author: String
+    public let text: String
+    public let timestamp: Date
 }
 
 /// The immutable evidence body for one item revision. `body` is indexed byte-for-byte.
@@ -278,8 +310,11 @@ public struct MobileEvidence: Codable, Equatable, Sendable {
     public let body: String
     public let sourceLabel: String
     public let capturedAt: Date?
+    public var conversation: [MobileConversationLine]?
 
-    public init(itemID: UUID, revision: String, digest: String, body: String, sourceLabel: String, capturedAt: Date?) {
+    public init(itemID: UUID, revision: String, digest: String, body: String, sourceLabel: String, capturedAt: Date?,
+                conversation: [MobileConversationLine]? = nil) {
+        self.conversation = conversation
         self.itemID = itemID
         self.revision = revision
         self.digest = digest
@@ -326,7 +361,16 @@ public struct MobileBoard: Codable, Equatable, Sendable {
 public enum MobileConnectionState: Equatable, Sendable {
     case live
     case reconnecting(attempt: Int)
-    case offline
+    case offline(MobileHubError)
     case unauthorized
     case unpaired
+
+    var label: String {
+        switch self {
+        case .live: "Ao vivo"
+        case .reconnecting: "Reconectando…"
+        case .offline: "Sem conexão com o Mac"
+        case .unauthorized, .unpaired: "Sem acesso"
+        }
+    }
 }

@@ -50,10 +50,12 @@ struct MiniBoxCenterLayout: Equatable {
     let dot: CGPoint
     let area: CGRect
     let scale: CGFloat
+    /// The Center is drawn at Tiago's reading scale (`scale`), so its words use the same scale through the type API.
+    var metrics: MiniBoxScaleMetrics { MiniBoxScaleMetrics(text: Double(scale)) }
     let slots: [Slot]
 
     static func dotSide(_ scale: CGFloat) -> CGFloat { 52 * scale }
-    static func inset(_ scale: CGFloat) -> CGFloat { 21 * scale }
+    static func inset(_ scale: CGFloat) -> CGFloat { dotSide(scale) / 2 }
     static let nameLength: CGFloat = 240
     private static let restingName: CGFloat = 190
 
@@ -232,7 +234,36 @@ final class MiniBoxCenterModel {
     var drops: [MiniBoxCenterMotion.Drop] = []
     var isOpen = false
     var hot: Int?
-    var badge = 0
+
+    var warning: String?
+    var badge = 0 {
+        didSet { if badge > oldValue { show(.attention) } }
+    }
+    enum Flash { case attention, success }
+    private(set) var flash: Flash?
+    @ObservationIgnored private var fade: Task<Void, Never>?
+    private var jobs: Set<UUID> = []
+    var working: Bool { !jobs.isEmpty }
+
+    func signal(_ event: MiniBoxCenterController.Signal) {
+        switch event {
+        case .started(let id): jobs.insert(id)
+        case .cancelled(let id): jobs.remove(id)
+        case .finished(let id):
+            if jobs.remove(id) != nil { show(.success) }
+        }
+    }
+
+    private func show(_ effect: Flash) {
+        fade?.cancel()
+        flash = effect
+        fade = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(effect == .attention ? 250 : 600))
+            guard !Task.isCancelled else { return }
+            self?.flash = nil
+        }
+    }
+
     /// The name of the app the center reads, when it opened at the pointer and not at the dot.
     var subject: String?
     /// Kept places that stayed empty.
@@ -244,54 +275,110 @@ final class MiniBoxCenterModel {
 }
 
 private enum Ink {
-    static let body = Color(red: 0.072, green: 0.078, blue: 0.104)
-    static let lifted = Color(red: 0.15, green: 0.16, blue: 0.205)
-    static let radar = Color(red: 1, green: 0.54, blue: 0.39)
-    static let chat = Color(red: 0.73, green: 0.67, blue: 1)
+    static let body = MiniBoxTheme.Obsidian.elevated
+    static let lifted = MiniBoxTheme.Obsidian.raised
+    static let rim = MiniBoxTheme.Obsidian.faint.opacity(0.75)
+    static let radar = MiniBoxTheme.PlaceAccent.radar.color
+    static let chat = MiniBoxTheme.PlaceAccent.chat.color
 }
 
 // MARK: - Dot
 
-/// Quiet until it is needed. With people or AIs waiting, its core turns warm and shows how many.
+/// A mid-tone outer rim holds its contrast on either wallpaper. Only live work spins.
 struct MiniBoxCenterDot: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let model: MiniBoxCenterModel
     let scale: CGFloat
+    /// The Center is drawn at Tiago's reading scale (`scale`), so its words use the same scale through the type API.
+    var metrics: MiniBoxScaleMetrics { MiniBoxScaleMetrics(text: Double(scale)) }
+
+    private var active: Bool { model.isOpen && model.subject == nil }
+    private var success: Bool { model.flash == .success }
+    private var tint: Color {
+        if success { return MiniBoxTheme.signalGreen }
+        if model.badge > 0 { return Ink.radar }
+        return model.working ? Ink.chat : .white
+    }
 
     var body: some View {
-        let waiting = model.badge > 0
-        let side = (waiting ? 27 : 22) * scale
+        let side = 36 * scale
         Button(action: model.onPress) {
             ZStack {
-                Circle().fill(Ink.body)
-                Circle().strokeBorder(ring(waiting), lineWidth: 1.2 * scale)
-                if waiting {
-                    Text(model.badge > 99 ? "99" : "\(model.badge)")
-                        .font(.system(size: 12.5 * scale, weight: .bold, design: .rounded)).foregroundStyle(Ink.radar)
-                        .contentTransition(.numericText())
-                } else {
-                    Circle().fill(LinearGradient(colors: [Ink.radar, Ink.chat], startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .frame(width: 7.5 * scale, height: 7.5 * scale)
+                ripple
+                Circle().fill(RadialGradient(colors: [Ink.chat.opacity(0.36), Ink.lifted, Ink.body],
+                                             center: .topLeading, startRadius: 0, endRadius: side))
+                    .background(Ink.body, in: Circle())
+                Circle().strokeBorder(Ink.rim, lineWidth: 1.5 * scale)
+                Circle().strokeBorder(LinearGradient(colors: [tint, tint.opacity(active ? 0.6 : 0.18), tint.opacity(0.7)],
+                                                     startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.2 * scale)
+                    .padding(1.5 * scale)
+                if success {
+                    Circle().strokeBorder(tint, lineWidth: 2 * scale).padding(1.5 * scale)
+                        .shadow(color: tint, radius: 3 * scale)
                 }
+                if model.working { CenterWorkingRim(scale: scale, still: reduceMotion).transition(.identity) }
+                core
             }
             .frame(width: side, height: side)
-            .scaleEffect(isActive ? 1.22 : 1)
-            .shadow(color: .black.opacity(0.45), radius: 5 * scale, y: 2 * scale)
-            .opacity(isActive || waiting ? 1 : 0.72)
+            .scaleEffect(active && !reduceMotion ? 1.1 : 1)
+            .shadow(color: .black.opacity(0.4), radius: 4 * scale, y: 2 * scale)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.6), value: isActive)
-        .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.7), value: model.badge)
-        .accessibilityLabel("Central do Veto")
-        .accessibilityValue(waiting ? "\(model.badge) esperando você" : "")
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.pop, value: active)
+        .animation(.easeOut(duration: 0.2), value: success)
+        .miniBoxIconLabel(name: model.warning ?? "Abrir a Central do Veto")
+        .accessibilityValue([model.warning ?? "", model.badge > 0 ? "\(model.badge) esperando você" : "", model.working ? "Pensando" : "", success ? "Concluído" : ""]
+            .filter { !$0.isEmpty }.joined(separator: ", "))
     }
 
-    private var isActive: Bool { model.isOpen && model.subject == nil }
+    private var ripple: some View {
+        let pulse = model.flash == .attention
+        return Circle().strokeBorder(Ink.radar, lineWidth: 2 * scale)
+            .scaleEffect(reduceMotion || pulse ? 1.14 : (active ? 1.29 : 1.42))
+            .opacity(pulse ? 1 : 0)
+            .animation(pulse ? nil : .easeOut(duration: 0.58), value: pulse)
+    }
 
-    private func ring(_ waiting: Bool) -> AnyShapeStyle {
-        waiting ? AnyShapeStyle(Ink.radar.opacity(0.8)) : AnyShapeStyle(.white.opacity(isActive ? 0.5 : 0.24))
+    @ViewBuilder private var core: some View {
+        if model.warning != nil {
+            let token = MiniBoxTheme.actionToken(for: .warning)
+            Image(systemName: "exclamationmark.triangle.fill").font(metrics.font(15))
+                .foregroundStyle(token.foregroundColor)
+                .frame(width: 28 * scale, height: 28 * scale).background(token.backgroundColor, in: Circle())
+        } else if model.badge > 0 {
+            Text(model.badge > 99 ? "99+" : "\(model.badge)")
+                .font(metrics.font(14, weight: .bold, design: .rounded))
+                .lineLimit(1).minimumScaleFactor(0.7).frame(width: 25 * scale)
+                .foregroundStyle(Ink.radar)
+        } else if success {
+            Image(systemName: "checkmark").font(metrics.font(15, weight: .bold))
+                .foregroundStyle(tint)
+        } else {
+            Circle().fill(LinearGradient(colors: [Ink.radar, Ink.chat], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .frame(width: 12 * scale, height: 12 * scale)
+                .shadow(color: Ink.chat.opacity(0.6), radius: 4 * scale)
+        }
+    }
+}
+
+private struct CenterWorkingRim: View {
+    let scale: CGFloat
+    let still: Bool
+    @State private var spinning = false
+
+    var body: some View {
+        Circle().trim(from: 0, to: 0.32)
+            .stroke(Ink.chat, style: StrokeStyle(lineWidth: 3 * scale, lineCap: .round))
+            .padding(-3 * scale)
+            .shadow(color: Ink.chat.opacity(0.4), radius: 3 * scale)
+            .rotationEffect(.degrees(spinning ? 360 : 0))
+            .onChange(of: still, initial: true) { _, calm in
+                withAnimation(calm ? nil : .linear(duration: 2.6).repeatForever(autoreverses: false)) {
+                    spinning = !calm
+                }
+            }
     }
 }
 
@@ -334,11 +421,11 @@ struct MiniBoxCenterBloom: View {
             Circle().fill(LinearGradient(colors: [Ink.radar, Ink.chat], startPoint: .topLeading, endPoint: .bottomTrailing))
                 .frame(width: 8 * layout.scale, height: 8 * layout.scale)
             if !model.waiting.isEmpty, !reduceMotion {
-                Image(systemName: "circle.dotted").font(.system(size: 22 * layout.scale, weight: .medium)).foregroundStyle(.mint)
+                Image(systemName: "circle.dotted").font(layout.metrics.font(22, weight: .medium)).foregroundStyle(.mint)
                     .symbolEffect(.variableColor.iterative.reversing)
             }
             if layout.form == .ring, !subject.isEmpty {
-                Text(subject).font(.system(size: 10.5 * layout.scale, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                Text(subject).font(layout.metrics.font(10.5, weight: .semibold)).lineLimit(1).truncationMode(.middle)
                     .foregroundStyle(.white).padding(.horizontal, 7 * layout.scale).padding(.vertical, 2.5 * layout.scale)
                     .background(Ink.body.opacity(0.94), in: Capsule())
                     .frame(maxWidth: 104 * layout.scale).offset(y: 30 * layout.scale)
@@ -417,19 +504,23 @@ struct MiniBoxCenterBloom: View {
         let drop = model.drops[index]
         let isHot = model.hot == index
         let side = layout.slots[index].name
-        let quick: Animation? = reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.8)
+        let quick: Animation? = reduceMotion ? nil : MiniBoxTheme.Motion.pop
         // The name starts near its icon and slides out.
         let gap = (layout.radius * max(1, drop.size) + 8 * layout.scale) - (1 - drop.name) * 12 * layout.scale
         let isOtherHot = model.hot != nil && !isHot
+        let anchor = CGPoint(x: point.x + side.x * gap, y: point.y + side.y * gap)
+        let area = CGRect(origin: .zero, size: layout.area.size)
         Button { model.onPick(index) } label: {
             bubble(action, isHot, layout).frame(width: layout.radius * 2, height: layout.radius * 2)
                 .animation(quick, value: isHot)
                 .scaleEffect(max(0.01, drop.size))
         }
         .buttonStyle(.plain)
+        .miniBoxIconLabel(name: action.isWaiting ? "Pensando" : action.title,
+                          shortcut: action.isWaiting ? nil : String(action.key).uppercased())
         .position(point)
         .zIndex(isHot ? 2 : 0)
-        .accessibilityLabel(action.isWaiting ? "Pensando" : action.title).accessibilityHint(action.detail)
+        .accessibilityHint(action.detail)
         .accessibilityHidden(model.gone.contains(index))
         Color.clear.frame(width: 0, height: 0)
             .overlay(alignment: side.alignment) {
@@ -437,8 +528,15 @@ struct MiniBoxCenterBloom: View {
                     .animation(quick, value: isHot)
                     .opacity(isOtherHot && side.isVertical && layout.form == .row ? 0.35 : 1)
                     .animation(quick, value: isOtherHot)
+                    .visualEffect { content, proxy in
+                        let x = anchor.x - (1 - side.x) * proxy.size.width / 2
+                        let y = anchor.y - (1 - side.y) * proxy.size.height / 2
+                        let frame = CGRect(origin: CGPoint(x: x, y: y), size: proxy.size)
+                        let safe = FluidSpatialLayout.clamp(frame, to: area, margin: 8)
+                        return content.offset(x: safe.minX - x, y: safe.minY - y)
+                    }
             }
-            .position(x: point.x + side.x * gap, y: point.y + side.y * gap)
+            .position(anchor)
             .opacity(drop.name)
             .zIndex(isHot ? 3 : 1)
             .accessibilityHidden(true)
@@ -464,7 +562,7 @@ struct MiniBoxCenterBloom: View {
                     ),
                     lineWidth: (isHot ? 1.6 : 1.1) * layout.scale
                 )
-            Image(systemName: action.symbol).font(.system(size: 15.5 * layout.scale, weight: .semibold))
+            Image(systemName: action.symbol).font(layout.metrics.font(15.5, weight: .semibold))
                 .foregroundStyle(isHot ? Ink.body : action.color)
                 .contentTransition(.symbolEffect(.replace))
                 .symbolEffect(.bounce, value: isHot)
@@ -473,7 +571,7 @@ struct MiniBoxCenterBloom: View {
         .shadow(color: isHot ? action.color.opacity(0.70) : .black.opacity(0.35), radius: (isHot ? 14 : 6) * layout.scale, y: (isHot ? 0 : 2) * layout.scale)
         .overlay(alignment: .topTrailing) {
             if action.badge > 0 {
-                Text("\(action.badge)").font(.system(size: 10.5 * layout.scale, weight: .bold, design: .rounded))
+                Text("\(action.badge)").font(layout.metrics.font(10.5, weight: .bold, design: .rounded))
                     .foregroundStyle(Ink.body).padding(.horizontal, 4.5 * layout.scale)
                     .frame(minWidth: 17 * layout.scale, minHeight: 17 * layout.scale)
                     .background(isHot ? Color.white : action.color, in: Capsule())
@@ -487,21 +585,22 @@ struct MiniBoxCenterBloom: View {
         HStack(spacing: 9 * layout.scale) {
             VStack(alignment: isStacked && !isHot ? .center : .leading, spacing: 1 * layout.scale) {
                 Text(isStacked && !isHot ? action.title.replacingFirstSpace : action.title)
-                    .font(.system(size: (isStacked && !isHot ? 12 : 13) * layout.scale, weight: .semibold)).foregroundStyle(.white)
+                    .font(layout.metrics.font(isStacked && !isHot ? 12 : 13, weight: .semibold)).foregroundStyle(.white)
                     .multilineTextAlignment(.center)
                 if isHot {
-                    Text(action.detail).font(.system(size: 11 * layout.scale)).foregroundStyle(.white.opacity(0.76))
+                    Text(action.detail).font(layout.metrics.font(11)).foregroundStyle(.white.opacity(0.76))
                 }
             }
             if !action.shortcut.isEmpty, isHot || !isStacked {
-                Text(action.shortcut).font(.system(size: 11 * layout.scale, weight: .medium, design: .rounded))
+                Text(action.shortcut).font(layout.metrics.font(11, weight: .medium, design: .rounded))
                     .foregroundStyle(isHot ? action.color : .white.opacity(0.62))
             }
         }
+        .frame(maxWidth: MiniBoxCenterLayout.nameLength * layout.scale)
         .fixedSize()
         .padding(.horizontal, (isStacked && !isHot ? 8 : 11) * layout.scale).padding(.vertical, 5.5 * layout.scale)
-        .background(isHot ? Ink.lifted : Ink.body.opacity(0.94), in: RoundedRectangle(cornerRadius: 12 * layout.scale, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12 * layout.scale, style: .continuous)
+        .background(isHot ? Ink.lifted : Ink.body.opacity(0.94), in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card * layout.scale, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card * layout.scale, style: .continuous)
             .strokeBorder(isHot ? action.color.opacity(0.6) : .white.opacity(0.1)))
         .shadow(color: .black.opacity(0.35), radius: 6 * layout.scale, y: 2 * layout.scale)
     }

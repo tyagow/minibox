@@ -36,6 +36,69 @@ struct SurfacePreviewTests {
         return #"{"veredito":"\#(verdict)","frase":"\#(sentence)","motivo":"\#(reason)","falta":[\#(gaps)],"fatos":[\#(list)],"trecho":"\#(quote)"}"#
     }
 
+    @Test func connectedConversations() async throws {
+        let desk = SettingsDesk()
+        let file = desk.home.appendingPathComponent("history.json")
+        let board = TickerStore(storageURL: file)
+        let owner = "local:demo"
+        let origin = TickerReplyOrigin(["app": "t3code", "environment_id": "desk", "thread_id": "demo"])
+        let item = try #require(board.postWithOutcome(text: "Configurar o iPhone em quatro etapas", source: "Norte",
+            interaction: .init(provenance: "Norte", ownerPrincipalID: owner, multiTurn: true), origin: origin)).item
+        let pilot = TickerAILayerEngine { _, _ in "Confira a data da última **cópia de segurança** antes de transferir os dados." }
+        await pilot.chatDirect("O que faço primeiro?", about: item, context: "", consent: .init(store: board))
+        let broker = TickerResponseBroker()
+        guard case .committed(let reply) = broker.say("A cópia é de hoje. Confira se está completa.", itemID: item.id, store: board) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let interaction = try #require(item.interaction?.interactionID)
+        broker.markDeliveredToAgent(interactionID: interaction, expectedResponseID: reply.id, via: "mcp_inbox", store: board)
+        let answered = try #require(board.items.first)
+        let inbox = TickerResponseInboxStore(board: board)
+        try inbox.acknowledge(item: answered, phase: "received", detail: nil, date: Date())
+        try inbox.acknowledge(item: answered, phase: "completed", detail: "Cópia conferida", date: Date())
+        _ = broker.appendAgentReply(interactionID: interaction, principalID: owner, expectedResponseID: reply.id.uuidString,
+            author: "Norte", message: "Está completa. Quando quer fazer a transferência?", resolve: true, store: board)
+        _ = broker.say("Pode agendar para amanhã de manhã.", itemID: item.id, store: board)
+        board.post(text: "Qual intervalo devo reservar para o teste?", source: "Norte",
+                   interaction: .init(ownerPrincipalID: owner, actions: [.init(id: "a", label: "30 minutos")]))
+        let restored = TickerStore(storageURL: file)
+        let current = try #require(restored.items.first { $0.id == item.id })
+        let reader = TickerReader { _, _ in
+            Self.answer("saber", "Confira a cópia, transfira os dados, ative a linha e teste as chamadas.", "Quatro etapas")
+        }
+        _ = await reader.waitForReading(current, seconds: 3)
+        let hud = TickerHUDController(store: restored, config: desk.context.ticker, urgency: desk.context.urgency,
+                                      defaults: desk.defaults, reader: reader)
+        func surface(_ view: some View) -> some View {
+            view.padding(26).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .foregroundStyle(MiniBoxTheme.Obsidian.ink).background(MiniBoxTheme.Obsidian.canvas)
+                .environment(\.miniboxScale, MiniBoxScaleMetrics(text: 1.12))
+        }
+        let reading = TickerDesktopReading(item: current, controller: hud, palette: TickerHUDPalette(accent: TickerTheme.radar))
+        try await Self.write(surface(reading), NSSize(width: 720, height: 680), "card")
+        await restored.askAboutAgent(current.conversationAgent, question: "O que decidi esta semana?") { _, _ in
+            "Você pediu a transferência para amanhã de manhã. A cópia foi conferida. O horário ainda depende de confirmação."
+        }
+        let notebook = TickerAgentSpace(controller: hud, agent: current.conversationAgent)
+        try await Self.write(surface(notebook), NSSize(width: 640, height: 560), "agent")
+        let machines = desk.context.computers
+        machines.beginPairing(name: "Mac do escritório", host: "estudio.exemplo.ts.net")
+        let offer = try #require(machines.pairing)
+        let token = try #require(machines.redeem(code: offer.code, host: "estudio.exemplo.ts.net"))
+        _ = machines.authenticate(bearerToken: token)
+        machines.beginPairing(name: "Mac da sala", host: "estudio.exemplo.ts.net")
+        desk.navigation.opened = "agents-pair"
+        let computers = desk.context.agentEntries.filter { $0.group == "Outros computadores" }
+        let pairing = VStack(alignment: .leading, spacing: 12) {
+            Text("Ajustes  ·  Agentes").font(.title2.bold()).padding(.horizontal, 16)
+            ForEach(computers) { entry in
+                Divider()
+                SettingRow(entry: entry, navigation: desk.navigation)
+            }
+        }
+        try await Self.write(surface(pairing), NSSize(width: 630, height: 460), "pairing")
+    }
+
     @Test func diagrams() async throws {
         let sources: [(String, String, CGFloat)] = [
             ("fluxo", MiniBoxDiagramTests.login, 760),
@@ -199,7 +262,10 @@ struct SurfacePreviewTests {
         }
     }
 
-    @Test func window() async throws {
+    @Test func window() async throws { try await renderWindow(maximized: false) }
+    @Test func desktop() async throws { try await renderWindow(maximized: true) }
+
+    private func renderWindow(maximized: Bool) async throws {
         let suite = "minibox.test.preview.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         // Next to the pictures: other runs on the same Mac empty the shared temporary folder.
@@ -212,18 +278,45 @@ struct SurfacePreviewTests {
         }
         try Self.captures(in: folder, count: 9)
         let reader = TickerReader { _, prompt in
-            prompt.contains("Publicar") ? Self.answer("precisa", "Corrige a perda de rascunhos. Os 212 testes passaram e dá para desfazer em 1 clique.", "espera você",
-                facts: [("Testes", "212/212"), ("Desfazer", "1 clique"), ("Pessoas afetadas", "38")])
-                : prompt.contains("Apagar") ? Self.answer("precisa", "Quer apagar dados antigos e não diz se há cópia.", "espera você", missing: ["se existe cópia"])
-                : Self.answer("saber", "O gasto com IA subiu 40% esta semana.", "gasto mudou")
+            if prompt.contains("Publicar") {
+                return Self.answer("precisa", "O salvamento automático passou nos testes e já protege os rascunhos de 38 pessoas.", "espera você",
+                                   facts: [("Testes", "212/212"), ("Reversão", "1 clique"), ("Pessoas", "38")])
+            }
+            if prompt.contains("Apagar") {
+                return Self.answer("precisa", "O arquivo já está no servidor. Ainda falta confirmar a cópia de segurança.", "espera você", missing: ["cópia"])
+            }
+            if prompt.contains("capa") { return Self.answer("precisa", "As quatro versões da foto estão prontas para comparar.", "espera você") }
+            if prompt.contains("Roteiro") { return Self.answer("saber", "O roteiro do curta ganhou duas cenas ao amanhecer.", "edição") }
+            if prompt.contains("Legendas") { return Self.answer("saber", "As legendas em português estão sincronizadas.", "revisão") }
+            if prompt.contains("Galeria") { return Self.answer("saber", "A galeria abre em menos de um segundo.", "velocidade") }
+            return Self.answer("saber", "O gasto com IA subiu 40% esta semana.", "gasto mudou")
         }
         let config = TickerConfigStore(defaults: defaults), store = TickerStore(storageURL: folder.appendingPathComponent("radar.json"))
         let radar = TickerHUDController(store: store, config: config, urgency: .init(defaults: defaults), place: .main, defaults: defaults, reader: reader)
         config.isHUDVisible = false
         let no = TickerCardAction(id: "no", label: "Esperar")
+        store.post(text: "Roteiro", fullContent: "Confira a sequência da abertura.", source: "Estúdio")
+        store.post(text: "Legendas", fullContent: "A revisão terminou.", source: "Claude Code")
+        store.post(text: "Galeria", fullContent: "A primeira imagem aparece em 820 ms.", source: "Codex")
         store.post(text: "Gasto com IA da semana", fullContent: "subiu 40%", source: "Gemini")
+        store.post(text: "Escolher a capa do filme?", fullContent: "Há quatro versões da foto.", source: "Estúdio",
+                   interaction: .init(actions: [.init(id: "open", label: "Revisar"), no]))
         store.post(text: "Apagar a tabela antiga de pedidos?", source: "Codex", interaction: .init(actions: [.init(id: "go", label: "Apagar", style: .destructive), no]))
-        let full = try #require(store.post(text: "Publicar a versão 2.4 agora?", fullContent: "Testes: 212/212", source: "Claude Code",
+        let full = try #require(store.post(text: "Publicar a versão 2.4 agora?", fullContent: """
+        ## O que mudou
+        As edições ficam no dispositivo até a conexão voltar. Os 38 participantes recuperaram os rascunhos depois de fechar a janela.
+
+        ## Risco
+        Uma edição em dois dispositivos ainda pode exigir revisão manual.
+
+        ## Próximo passo
+        Liberar primeiro para 10% da equipe e conferir os erros após uma hora.
+
+        | Verificação | Resultado |
+        | --- | --- |
+        | Testes | 212/212 |
+        | Reversão | 1 clique |
+        """, source: "Claude Code",
                                            interaction: .init(actions: [.init(id: "yes", label: "Publicar", style: .primary), no])))
         for item in store.activeItems { _ = await reader.waitForReading(item, seconds: 5) }
 
@@ -250,7 +343,7 @@ struct SurfacePreviewTests {
                                         problems: { settingsDesk.navigation.problemCount })
 
         let sizes = [("janela", NSSize(width: 1240, height: 800)), ("minima", MainWindowController.minimum)]
-        for (name, text, density) in [("100", 1.0, MiniBoxVisualDensity.balanced), ("125", 1.25, .balanced), ("144xl", 1.44, .xl)] {
+        for (name, text, density) in [("100", 1.0, MiniBoxVisualDensity.balanced), ("125", 1.25, .balanced), ("144xl", 1.44, .xl)] where !maximized {
             let scale = config.displayScale
             scale.set(readingScale: text, density: density, persist: false)
             for (label, size) in sizes {
@@ -280,6 +373,127 @@ struct SurfacePreviewTests {
                 model.query = query
                 try await Self.write(CommandPaletteView(model: model) { _ in }.environment(\.miniboxScale, metrics), palette, "busca-\(name)-\(label)")
             }
+        }
+
+        // Crystal glass shell (Mock A): every place over an invented dusk desktop, so the frosted glass can be judged.
+        // A borderless test window cannot draw the native blur, so `GlassPreviewDesktop` stands for the blurred desktop
+        // seen through the light material. The tint, sheen and rim on top are the real ones.
+        let glassScale = config.displayScale
+        glassScale.set(readingScale: 1.25, density: .balanced, persist: false)
+        let provider = MiniBoxImageProviderStore(defaults: defaults, secretStorage: InMemoryMiniBoxImageSecretStorage(), environmentProvider: { [:] })
+        let studio = ChatImageStudioState(store: provider, defaults: defaults)
+        studio.load(imageData: try Data(contentsOf: folder.appendingPathComponent("captura-1.png")), sourceLabel: "SnapShot · agora")
+        let replay = ReplayScrubberViewModel(isReplayEnabled: false, isRecording: false, recordingStatusLabel: "Replay desativado")
+        let placeView: @MainActor (MainPlace, MiniApp) -> AnyView? = { place, app in
+            switch place {
+            case .studio: AnyView(ChatImageStudioView(state: studio, session: nil))
+            case .replay: AnyView(ReplayScrubberStageView(viewModel: replay).background(.miniboxPageCanvas).environment(\.colorScheme, .dark))
+            default: app.makeMainView()
+            }
+        }
+        func preview(_ size: NSSize, name: String, screen: NSSize? = nil, panel: NSImage? = nil) async throws {
+            let shape = RoundedRectangle(cornerRadius: MiniBoxTheme.GlassShell.windowRadius, style: .continuous)
+            let desktop = screen ?? NSSize(width: size.width + 360, height: size.height + 200)
+            let view = MainWindowView(navigation: navigation, updater: .shared, onSearch: {}, placeView: placeView) {
+                SettingsHome(navigation: settingsDesk.navigation)
+            }
+            .environment(\.mainGlassNativeBlur, false)
+            .overlay(alignment: .topLeading) {
+                HStack(spacing: 8) { ForEach([Color.red, .yellow, .green], id: \.self) { Circle().fill($0).frame(width: 12) } }
+                    .frame(height: 12).padding(.leading, 14).padding(.top, MainGlassPalette.barHeight(glassScale.metrics) / 2 - 6)
+            }
+            .environment(\.miniboxScale, glassScale.metrics).font(glassScale.metrics.font(.body))
+            .frame(width: size.width, height: size.height)
+            .background {
+                // Only the wallpaper is blurred. The borderless test window also lacks AppKit's outer shadow.
+                GlassPreviewDesktop(frosted: true).frame(width: desktop.width, height: desktop.height)
+                    .frame(width: size.width, height: size.height).clipShape(shape)
+                    .shadow(color: .black.opacity(0.48), radius: 28, y: 18)
+            }
+            .frame(width: desktop.width, height: desktop.height)
+            .background { GlassPreviewDesktop() }
+            .overlay(alignment: .trailing) {
+                if let panel {
+                    Image(nsImage: panel).shadow(color: .black.opacity(0.58), radius: 24, y: 12)
+                        .padding(.trailing, 24)
+                }
+            }
+            try await Self.write(view, desktop, "vidro-125-\(name)")
+        }
+        if !maximized {
+            for (label, size) in sizes {
+                for place in MainPlace.allCases {
+                    navigation.open(place)
+                    if place == .radar, label == "janela" { radar.open(full) } else { radar.closeDetail() }
+                    try await preview(size, name: "\(label)-\(place.rawValue)")
+                }
+            }
+            radar.closeDetail()
+            navigation.open(.radar)
+            try await preview(sizes[0].1, name: "janela-radar-lista")
+            return
+        }
+
+        // Use a bundled macOS landscape when available. Never read the user's desktop or capture a screen.
+        func picture(_ name: String) throws -> CGImage {
+            let path = "/System/Library/Desktop Pictures/.thumbnails/" + name + ".heic"
+            let image = NSImage(contentsOfFile: path) ?? NSImage(contentsOf: folder.appendingPathComponent("captura-1.png"))
+            let cg = try #require(image?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+            let h = min(cg.height, cg.width * 9 / 16)
+            return try #require(cg.cropping(to: CGRect(x: 0, y: (cg.height - h) / 2, width: cg.width, height: h)))
+        }
+        studio.load(imageData: try #require(ChatImageStudioState.pngData(from: picture("Dome Light"))), sourceLabel: "Original")
+        let model = try #require(MiniBoxImageModel.model(id: "higgsfield/soul/v1.0/text-to-image"))
+        studio.selectedModelID = model.id
+        for name in ["Valley Light", "Valley Dark", "Dome Dark"] {
+            let png = try #require(ChatImageStudioState.pngData(from: picture(name)))
+            studio.appendVersion(imageData: png, prompt: "Anoitecer", model: model, parentID: studio.original?.id)
+        }
+        studio.lens = .anamorphic85
+        studio.light = .goldenRim
+        studio.prompt = "Luz de cinema ao anoitecer, com reflexos dourados na pedra"
+        let now = Date(timeIntervalSince1970: 1_760_000_900)
+        let segment = ReplayTimelineSegment(id: "preview", displayID: 1, url: folder.appendingPathComponent("exemplo.mov"),
+                                            start: now.addingTimeInterval(-900), end: now)
+        replay.displays = [ReplayTimelineDisplay(id: 1, name: "Monitor", width: 1920, height: 1080)]
+        replay.selectedDisplayID = 1
+        replay.isReplayEnabled = true
+        replay.isRecording = true
+        replay.recordingStatusLabel = "Gravando"
+        replay.segmentsByDisplay = [1: [segment]]
+        replay.selectedTimestamp = now.addingTimeInterval(-165)
+        replay.referenceNow = now
+        replay.previewImage = try picture("Valley Dark")
+
+        let card = TickerDesktopReading.show(item: full, controller: radar, palette: .init(accent: TickerTheme.radar), scale: glassScale.metrics)
+        defer { card.close() }
+        #expect(card.styleMask.contains([.nonactivatingPanel, .resizable]))
+        let host = try #require(card.contentView)
+        for desktop in [CGSize(width: 1512, height: 982), CGSize(width: 2560, height: 1080)] {
+            let width = MiniBoxDesktopCard.initialWidth(on: desktop.width, scale: glassScale.metrics)
+            card.setContentSize(CGSize(width: width, height: card.frame.height))
+            for _ in 0..<5 {
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(60))
+            }
+            #expect(card.frame.height > 300)
+            let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            let panel = NSImage(size: host.bounds.size)
+            panel.addRepresentation(rep)
+            #expect(card.frame.height <= desktop.height)
+            let label = "\(Int(desktop.width))"
+            for place in [MainPlace.radar, .studio, .replay, .chat] {
+                navigation.open(place)
+                try await preview(desktop, name: "\(label)-\(place.rawValue)", screen: desktop)
+            }
+            navigation.open(.radar)
+            radar.open(full)
+            try await preview(desktop, name: "\(label)-reading", screen: desktop)
+            radar.closeDetail()
+            try await preview(desktop, name: "\(label)-card", screen: desktop, panel: panel)
+            let smaller = CGSize(width: desktop.width * 0.76, height: desktop.height * 0.80)
+            try await preview(smaller, name: "\(label)-spill", screen: desktop, panel: panel)
         }
     }
 
@@ -620,7 +834,7 @@ struct SurfacePreviewTests {
             heartbeats.append(try #require(store.post(text: "Fila estável", details: "inc_XYZ", fullContent: "entity:Queue.9",
                                                       source: "Queue Watch", channel: "ops")))
         }
-        hud.storyController.update(hud.visibleItems)
+        await hud.storyController.update(hud.visibleItems)
         let story = try #require(hud.storyController.story(for: heartbeats[0].id))
         hud.storyController.markSeen(story)
         let baseline = defaults.dictionary(forKey: seenKey)
@@ -645,7 +859,7 @@ struct SurfacePreviewTests {
         _ = try #require(store.post(text: "Carteira +1,8% no fechamento", source: "Midas", channel: "finance"))
         _ = try #require(store.post(text: "Recuperação 88% hoje", source: "Vita", channel: "health"))
         for item in hud.visibleItems { _ = await reader.waitForReading(item, seconds: 5) }
-        hud.storyController.update(hud.visibleItems)
+        await hud.storyController.update(hud.visibleItems)
         let live = try #require(hud.storyController.story(for: pause.id))
         #expect(live.noiseFoldBadge != nil)
         #expect(hud.storyController.baselineDiff(for: live.id)?.hasMaterialChange == true)
@@ -679,5 +893,39 @@ struct SurfacePreviewTests {
     private static func storyReading(_ hud: TickerHUDController, _ id: UUID, _ metrics: MiniBoxScaleMetrics) -> some View {
         TickerFluidReadingView(controller: hud, itemID: id, detachedLensKind: nil, canDetachLens: false, onToggleLens: {}, onClose: {})
             .environment(\.miniboxScale, metrics)
+    }
+}
+
+/// Synthetic wallpaper for the offscreen window. The same ridges continue under the blur.
+private struct GlassPreviewDesktop: View {
+    var frosted = false
+    var body: some View {
+        GeometryReader { proxy in
+            let size = proxy.size
+            ZStack {
+                LinearGradient(colors: [Color(red: 0.03, green: 0.10, blue: 0.20), Color(red: 0.145, green: 0.21, blue: 0.32),
+                                        Color(red: 0.23, green: 0.265, blue: 0.385), Color(red: 0.12, green: 0.20, blue: 0.29)],
+                               startPoint: .top, endPoint: UnitPoint(x: 0.49, y: 0.77))
+                RadialGradient(colors: [Color(red: 1, green: 0.62, blue: 0.42).opacity(0.38), .clear],
+                               center: UnitPoint(x: 0.84, y: 0.48), startRadius: 0, endRadius: size.width * 0.36)
+                ForEach(0..<4) { layer in
+                    Canvas { context, size in
+                        if frosted { context.addFilter(.blur(radius: 5)) }
+                        var path = Path()
+                        path.move(to: CGPoint(x: 0, y: size.height))
+                        for step in 0...240 {
+                            let x = Double(step) / 240
+                            let phase = Double(layer) * 2.3
+                            let ridge = sin(10 * x + phase) * 0.05 + sin(32 * x + phase) * 0.017 + sin(134 * x) * 0.005
+                            let y = 0.53 + Double(layer) * 0.084 + ridge
+                            path.addLine(to: CGPoint(x: size.width * x, y: size.height * y))
+                        }
+                        path.addLine(to: CGPoint(x: size.width, y: size.height))
+                        path.closeSubpath()
+                        context.fill(path, with: .color(Color(hue: 0.585, saturation: 0.72, brightness: 0.31 - Double(layer) * 0.079)))
+                    }
+                }
+            }
+        }
     }
 }

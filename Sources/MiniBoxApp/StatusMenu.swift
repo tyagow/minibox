@@ -40,7 +40,7 @@ struct MenuEntry {
         let actions = registry.enabledApps.flatMap { app in
             app.menuActions.enumerated().map { index, action in (app: app, action: action, isPrimary: index == 0) }
         }
-        let tools = directIDs.compactMap { id -> MenuEntry? in
+        let tools = (directIDs + [SnapShotMiniApp.replayPauseActionID]).compactMap { id -> MenuEntry? in
             guard let found = actions.first(where: { $0.action.id == id }) else { return nil }
             let extra = found.app.additionalShortcuts.first { $0.id == id }
             return MenuEntry(title: found.action.title, symbol: found.action.symbolName,
@@ -53,10 +53,16 @@ struct MenuEntry {
         return tools + own
     }
 
+    static func serverProblems(_ registry: MiniAppRegistry) -> [String] {
+        let radar = registry.app(withID: "ticker") as? TickerMiniApp
+        return [radar?.mcpServer.status.problem, TickerMobileOperatorServer.sharedStatus.problem].compactMap { $0 }
+    }
+
     private static func radar(_ registry: MiniAppRegistry) -> [MenuEntry] {
-        guard registry.isEnabled("ticker"), let radar = registry.app(withID: "ticker") as? TickerMiniApp else { return [] }
+        let problems = serverProblems(registry).map { MenuEntry(kind: .note, title: $0, symbol: "exclamationmark.triangle.fill") }
+        guard registry.isEnabled("ticker"), let radar = registry.app(withID: "ticker") as? TickerMiniApp else { return problems }
         let floating = radar.hudController
-        return [
+        return problems + [
             MenuEntry(title: floating.isVisible ? "Esconder o Radar" : "Mostrar o Radar", symbol: radar.symbolName,
                       hotkey: registry.hotkey(for: radar), badge: radar.store.pendingActionItems.count, perform: floating.toggleHUD),
             MenuEntry(title: "Conectar uma IA (copia a instrução)", symbol: "person.wave.2", perform: floating.copyAgentInstruction)
@@ -77,9 +83,10 @@ struct MenuEntry {
         let hotkey = registry.hotkey(forActionID: MiniAppRegistry.openHubActionID, defaultHotkey: MiniAppRegistry.defaultOpenHubHotkey)
         return [
             MenuEntry(title: "Abrir o Veto", symbol: "macwindow", hotkey: hotkey) { commands.open(nil) },
+            MenuEntry(title: "Organizar janelas", symbol: "square.grid.2x2", perform: commands.arrange),
             MenuEntry(title: "Ajustes…", symbol: MainPlace.settings.symbol, key: ",") { commands.open(.settings) },
             MenuEntry(title: "Versão \(version) · procurar outra", symbol: "arrow.triangle.2.circlepath", perform: commands.checkForUpdates),
-            MenuEntry(title: "Sair do MiniBox", symbol: "power", key: "q", perform: commands.quit)
+            MenuEntry(title: "Sair do Veto", symbol: "power", key: "q", perform: commands.quit)
         ]
     }
 }
@@ -90,7 +97,8 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
     private let registry: MiniAppRegistry
     private let commands: AppCommands
     private var statusItem: NSStatusItem?
-    var onCount: ((Int) -> Void)?
+    var onStatus: ((Int, String?) -> Void)?
+    private var problem: String?
     private var pending = 0
 
     init(registry: MiniAppRegistry, commands: AppCommands) {
@@ -110,14 +118,20 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         observeQuestions()
     }
 
+    private var unseen = 0
+
     private func observeQuestions() {
         pending = withObservationTracking {
+            problem = MenuEntry.serverProblems(registry).first
             guard registry.isEnabled("ticker"), let radar = registry.app(withID: "ticker") as? TickerMiniApp else { return 0 }
-            return radar.store.pendingActionItems.count
+            let items = radar.store.pendingActionItems
+            unseen = items.filter { !$0.isRead }.count
+            return items.count
         } onChange: { [weak self] in
             Task { @MainActor in self?.observeQuestions() }
         }
-        onCount?(pending)
+        // The dot counts only what the user has not seen yet; reading an item clears it there.
+        onStatus?(pending == 0 ? 0 : unseen, problem)
         refreshIcon()
     }
 
@@ -125,13 +139,13 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         guard let button = statusItem?.button else { return }
         let update = UpdateNotice(MiniBoxUpdater.shared.state)
         let showsTitle = UserDefaults.standard.bool(forKey: AppPreferences.showMenuBarTitleKey)
-        let image = NSImage(systemSymbolName: update == nil ? "camera.viewfinder" : "arrow.down.circle.fill",
-                            accessibilityDescription: update?.detail ?? "Veto")
+        let symbol = problem != nil ? "exclamationmark.triangle.fill" : (update == nil ? "camera.viewfinder" : "arrow.down.circle.fill")
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: problem ?? update?.detail ?? "Veto")
         button.image = image?.withSymbolConfiguration(.init(pointSize: 14, weight: .semibold))
         button.image?.isTemplate = true
         button.imagePosition = showsTitle ? .imageLeading : .imageOnly
         button.title = showsTitle ? " Veto" + (pending > 0 ? " · \(pending)" : "") : ""
-        button.toolTip = update?.detail ?? "Veto \(MiniBoxUpdater.shared.currentVersion.displayTag) · Radar, Chat e SnapShot"
+        button.toolTip = problem ?? update?.detail ?? "Veto \(MiniBoxUpdater.shared.currentVersion.displayTag) · Radar, Chat e SnapShot"
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -163,9 +177,7 @@ final class ActionMenuItem: NSMenuItem {
 
     init(_ entry: MenuEntry) {
         perform = entry.perform
-        // Keep the original quit command in MenuEntry, and apply the display name at the AppKit boundary.
-        let title = entry.title == "Sair do MiniBox" ? "Sair do Veto" : entry.title
-        super.init(title: title, action: entry.kind == .note ? nil : #selector(run),
+        super.init(title: entry.title, action: entry.kind == .note ? nil : #selector(run),
                    keyEquivalent: entry.hotkey?.keyEquivalent ?? entry.key)
         target = self
     }
@@ -206,6 +218,10 @@ extension NSMenu {
             ActionMenuItem(place.name, key: place.shortcut.key, modifiers: place.shortcut.modifiers) { commands.open(place) }
         }
         let window = NSMenu(title: "Janela")
+        let arrange = ActionMenuItem("Organizar janelas", perform: commands.arrange)
+        arrange.image = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: nil)
+        window.addItem(arrange)
+        window.addItem(withTitle: "Ampliar", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         window.addItem(withTitle: "Fechar a janela", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         window.addItem(withTitle: "Minimizar", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
 

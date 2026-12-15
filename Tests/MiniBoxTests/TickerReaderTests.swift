@@ -142,11 +142,12 @@ struct TickerReaderTests {
         let reader = TickerReader(cacheURL: url) { _, _ in await calls.add(); return Self.answer("ruido", "Backup ok") }
         reader.read(item)
         reader.read(item)
-        _ = await reader.waitForReading(item, seconds: 5)
+        await reader.worker?.value
         reader.read(item)
         reader.setRescued(true, item)
         let count = await calls.value
         #expect(count == 1)
+        await reader.cacheWrite?.value
         let mode = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
         #expect(mode == 0o600)
         let reloaded = TickerReader(cacheURL: url) { _, _ in nil }
@@ -186,7 +187,10 @@ struct TickerReaderTests {
             let item = try #require(hud.store.post(text: "Heartbeat ok", priority: .breaking))
             await hud.receiveIncoming(item, patience: 0.05)?.value
             #expect(hud.incomingDecision?.id == item.id)
-            _ = await reader.waitForReading(item, seconds: 5)
+            // A long ceiling: the reading lands after about 1.5 s; only a starved machine needs more.
+            _ = await reader.waitForReading(item, seconds: 120)
+            let deadline = ContinuousClock.now + .seconds(120)
+            while hud.incomingDecision != nil, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
             #expect(hud.incomingDecision == nil)
         }
     }

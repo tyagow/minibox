@@ -1,7 +1,9 @@
 import AppKit
 import Carbon.HIToolbox
 import MiniBoxCore
+import Observation
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 public final class PrismMiniApp: MiniApp {
@@ -33,7 +35,10 @@ public final class PrismMiniApp: MiniApp {
     public let tagline = "Interactive AI studio: instant summary card, Vision, De-Slop, 30s neural Audio Briefs & per-item memory."
     public let symbolName = "diamond.fill"
     /// Prism's own signature accent (Electric Indigo) — expresses its own identity while converging on MiniBoxContainer.
-    public let accentColor = Color(red: 0.36, green: 0.44, blue: 0.96)
+    public let accentColor = PrismMiniApp.indigoSRGB.color
+    /// Electric Indigo (#5C70F5), the Chat module's own accent: the mini-app tile, its search results and the De-Slop
+    /// facts card. One value for the four places that wrote it (2026-12-15).
+    public static let indigoSRGB = MiniBoxTheme.SRGB(r: 0.36, g: 0.44, b: 0.96)
     public let category: MiniAppCategory = .text
     public let defaultHotkey: HotkeyDescriptor? = HotkeyDescriptor(
         keyCode: UInt32(kVK_ANSI_E),
@@ -53,6 +58,10 @@ public final class PrismMiniApp: MiniApp {
         get { floating.onOpenMainWindow }
         set { floating.onOpenMainWindow = newValue }
     }
+    /// The host sets this to hand the latest SnapShot capture to the Estúdio place, so it never opens on nothing.
+    public var latestCaptureForStudio: (@MainActor () -> MiniBoxImageStudioHandoff?)?
+    /// The Studio of the Estúdio place when the Chat has none open.
+    let studioPlace = PrismStudioPlaceModel()
     private var pendingAudioSessionID: UUID?
     private var audioRecordSessionMap: [UUID: UUID] = [:]
     private var launchToken: UInt64 = 0
@@ -72,6 +81,8 @@ public final class PrismMiniApp: MiniApp {
             speechEngine: engine,
             config: audioConfig
         )
+        // Every place that speaks (Radar included) reads with this engine and the voice of Ajustes › Voz.
+        MiniBoxVoice.shared.register(PrismSharedVoice(engine: engine, config: audioConfig))
 
         _ = PrismConfigStore.shared
         _ = PrismSessionStore.shared
@@ -276,7 +287,7 @@ public final class PrismMiniApp: MiniApp {
     private func registerSearchProvider() {
         MiniBoxCommandSearch.shared.registerProvider(id: "prism") { [weak self] query in
             var results: [MiniBoxSearchResult] = []
-            let accent = Color(red: 0.36, green: 0.44, blue: 0.96)
+            let accent = PrismMiniApp.indigoSRGB.color
 
             for project in PrismWorkspaceStore.shared.savedProjects {
                 let shortPath = PrismWorkspaceStore.shortDisplayPath(project.path)
@@ -317,11 +328,11 @@ public final class PrismMiniApp: MiniApp {
                         MiniBoxSearchResult(
                             id: "prism.session.\(sid.uuidString)",
                             title: item.title,
-                            subtitle: "\(item.sourceAppName) · \(item.turnCount) turn\(item.turnCount == 1 ? "" : "s")\(item.memorySummary.isEmpty ? "" : " · \(item.memorySummary)")",
+                            subtitle: "\(item.sourceAppName) · \(item.turnCount) \(item.turnCount == 1 ? "pergunta" : "perguntas")\(item.memorySummary.isEmpty ? "" : " · \(item.memorySummary)")",
                             category: .prism,
                             symbolName: item.hasImage ? "photo.fill" : (item.hasVisual ? "wand.and.stars" : "diamond.fill"),
                             accent: accent,
-                            badge: item.isPinned ? "Pinned" : nil,
+                            badge: item.isPinned ? "Fixada" : nil,
                             score: score + (item.isPinned ? 6 : 0)
                         ) { [weak self] in
                             self?.openSavedSession(id: sid)
@@ -330,7 +341,7 @@ public final class PrismMiniApp: MiniApp {
                 }
             }
             let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmedQuery.count >= 3 {
+            if !trimmedQuery.isEmpty {
                 let preview = trimmedQuery.count > 56
                     ? String(trimmedQuery.prefix(54)).trimmingCharacters(in: .whitespaces) + "…"
                     : trimmedQuery
@@ -343,9 +354,25 @@ public final class PrismMiniApp: MiniApp {
                         symbolName: "bubble.left.and.text.bubble.right.fill",
                         accent: accent,
                         badge: "Rápido",
-                        score: 18
+                        // A question should not reopen an old conversation that contains the same words.
+                        score: trimmedQuery.hasSuffix("?") ? 120 : (trimmedQuery.count < 3 ? 79 : 18)
                     ) { [weak self] in
                         self?.openQuickChat(initialPrompt: trimmedQuery, mode: .fast)
+                    }
+                )
+                // The titles above are only the newest 30. This row searches every line of every conversation.
+                results.append(
+                    MiniBoxSearchResult(
+                        id: "prism.search.all",
+                        title: "Buscar “\(preview)” nas conversas",
+                        subtitle: "Todas as conversas, com o trecho que achou",
+                        category: .prism,
+                        symbolName: "text.magnifyingglass",
+                        accent: accent,
+                        badge: "⌘F",
+                        score: 16
+                    ) { [weak self] in
+                        self?.searchConversations(trimmedQuery)
                     }
                 )
                 results.append(
@@ -828,9 +855,10 @@ public final class PrismMiniApp: MiniApp {
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = PrismDocumentLoader.allowedContentTypes
 
-        panel.showHere()
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        openDocumentURL(url)
+        MiniBoxFilePicker.open(panel) { [weak self] urls in
+            guard let url = urls.first else { return }
+            self?.openDocumentURL(url)
+        }
     }
 
     public func openDocumentURL(_ url: URL) {
@@ -879,7 +907,7 @@ public final class PrismMiniApp: MiniApp {
                 title: "Fetching YouTube Transcript…",
                 subtitle: "Video ID: \(videoID)",
                 symbolName: "play.rectangle.fill",
-                accent: Color(red: 0.92, green: 0.24, blue: 0.22),
+                accent: MiniBoxTheme.signalRed,
                 duration: 3.0
             )
             Task { @MainActor [weak self] in
@@ -912,6 +940,15 @@ public final class PrismMiniApp: MiniApp {
     }
 
     // MARK: - Saved Sessions
+
+    /// Opens the main window on the Chat with "buscar nas conversas" already holding the words.
+    public func searchConversations(_ query: String) {
+        onOpenMainWindow?()
+        let window = chat.main
+        window.search.reset()
+        window.isSearchOpen = true
+        window.search.query = query
+    }
 
     public func openSavedSession(id: UUID) {
         launchToken &+= 1
@@ -965,6 +1002,37 @@ public final class PrismMiniApp: MiniApp {
             floating.present(ingested: ingested, instruction: payload.initialInstruction)
         }
     }
+
+    // MARK: - Image Studio
+
+    /// The last picture opened in the Studio, for tests and for the host.
+    public private(set) var lastImageStudioHandoff: MiniBoxImageStudioHandoff?
+
+    /// Opens a picture in the Image Studio of a new conversation in the main window. The host shows the Chat page first.
+    @discardableResult
+    public func openImageStudio(_ handoff: MiniBoxImageStudioHandoff) -> PrismCardSession {
+        launchToken &+= 1
+        lastImageStudioHandoff = handoff
+        let size = ChatImageStudioState.pixelSize(of: handoff.imagePNGData)
+        let session: PrismCardSession
+        if chat.main.session.imageStudio?.original?.imageData == handoff.imagePNGData {
+            session = chat.main.session
+        } else {
+            session = PrismCardSession(ingested: IngestedText(
+                text: "",
+                sourceAppName: handoff.sourceLabel,
+                method: "Estúdio de Imagem",
+                imagePNGData: handoff.imagePNGData,
+                imagePixelSize: size
+            ))
+        }
+        session.openImageStudio(with: handoff)
+        chat.show(session, in: chat.main)
+        return session
+    }
+
+    /// The Chat session the main window shows now.
+    public var mainWindowSession: PrismCardSession { chat.main.session }
 
     // MARK: - Audio Brief Actions
 
@@ -1020,6 +1088,124 @@ public final class PrismMiniApp: MiniApp {
         AnyView(
             ChatHome(chat: chat) { [weak self] in self?.floating.moveToFloating() }
         )
+    }
+}
+
+// MARK: - Estúdio place
+
+extension PrismMiniApp {
+    /// The Darkroom Image Studio as its own place of the main window. It shows the Studio the Chat has open, else the
+    /// latest SnapShot capture, else the empty stage that takes a dropped picture.
+    public func makeStudioView() -> AnyView {
+        AnyView(PrismStudioPlace(chat: chat, place: studioPlace, latest: latestCaptureForStudio) { [weak self] in
+            self?.onOpenMainWindow?()
+        })
+    }
+}
+
+/// The Studio the Estúdio place owns while the Chat has none.
+@MainActor @Observable
+final class PrismStudioPlaceModel {
+    var session: PrismCardSession?
+    var emptyState: ChatImageStudioState?
+
+    /// Opens the chat drawer beside the picture, in the Estúdio: the conversation moves into the Chat's main window state,
+    /// which this place then draws. Nothing moves the window to another place.
+    func openChat(_ state: ChatImageStudioState, chat: ChatCoordinator, ask: ((PrismCardSession) -> Void)? = nil) {
+        let chatSession = chat.main.session.imageStudio != nil && chat.main.session.isImageStudioVisible ? chat.main.session : nil
+        // A file opened on the empty stage or a first generation has no conversation yet.
+        if chatSession == nil, session == nil, let original = state.original {
+            let handoff = MiniBoxImageStudioHandoff(imagePNGData: original.imageData, sourceLabel: state.sourceLabel)
+            session = Self.session(for: handoff, state: state)
+            emptyState = nil
+        }
+        guard let target = chatSession ?? session else { return }
+        state.isChatDrawerOpen = true
+        ask?(target)
+        if target !== chat.main.session {
+            chat.show(target, in: chat.main)
+            session = nil
+        }
+    }
+
+    /// Loads the latest capture once; with none, keeps one empty stage.
+    func prepare(chatHasStudio: Bool, latest: (@MainActor () -> MiniBoxImageStudioHandoff?)?) {
+        guard !chatHasStudio, session == nil else { return }
+        if let handoff = latest?() {
+            session = Self.session(for: handoff)
+            emptyState = nil
+        } else if emptyState == nil {
+            emptyState = ChatImageStudioState()
+        }
+    }
+
+    static func session(for handoff: MiniBoxImageStudioHandoff, state: ChatImageStudioState? = nil) -> PrismCardSession {
+        let session = PrismCardSession(ingested: IngestedText(
+            text: "",
+            sourceAppName: handoff.sourceLabel,
+            method: "Estúdio de Imagem",
+            imagePNGData: handoff.imagePNGData,
+            imagePixelSize: ChatImageStudioState.pixelSize(of: handoff.imagePNGData)
+        ))
+        session.openImageStudio(with: handoff, state: state)
+        return session
+    }
+}
+
+/// The Estúdio place hands the same image history to Chat when its conversation is requested.
+struct PrismStudioPlace: View {
+    let chat: ChatCoordinator
+    @Bindable var place: PrismStudioPlaceModel
+    let latest: (@MainActor () -> MiniBoxImageStudioHandoff?)?
+    let onOpenChat: () -> Void
+
+    /// The Chat's own Studio, while it is open there.
+    private var chatSession: PrismCardSession? {
+        let session = chat.main.session
+        return session.imageStudio != nil && session.isImageStudioVisible ? session : nil
+    }
+    private var session: PrismCardSession? { chatSession ?? place.session }
+    private var state: ChatImageStudioState? { session?.imageStudio ?? place.emptyState }
+
+    var body: some View {
+        ZStack {
+            if chatSession != nil {
+                // The conversation opens as the Estúdio's own drawer, here: the window stays on the Estúdio.
+                ChatView(chat: chat, window: chat.main)
+            } else if let state {
+                ChatImageStudioView(state: state, session: session, onOpenChat: { place.openChat(state, chat: chat) },
+                                    onAskChat: { instruction, title in
+                    place.openChat(state, chat: chat) { $0.askChatAboutStudioImage(instruction: instruction, displayPrompt: title) }
+                })
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear { place.prepare(chatHasStudio: chatSession != nil, latest: latest) }
+        .onChange(of: chatSession == nil) { wasGone, isGone in
+            // "Fechar o Estúdio" leaves the picture: the conversation about it goes on in the Chat.
+            if !wasGone, isGone { onOpenChat() }
+        }
+        .onDrop(of: [.fileURL], isTargeted: nil, perform: drop)
+    }
+
+    private func drop(_ providers: [NSItemProvider]) -> Bool {
+        guard let provider = providers.first else { return false }
+        let model = place
+        _ = provider.loadObject(ofClass: URL.self) { url, _ in
+            guard let url, let png = Self.pngData(at: url) else { return }
+            let name = url.lastPathComponent
+            Task { @MainActor in
+                model.session = PrismStudioPlaceModel.session(for: MiniBoxImageStudioHandoff(imagePNGData: png, sourceLabel: name))
+                model.emptyState = nil
+            }
+        }
+        return true
+    }
+
+    /// The picture of a dropped file as PNG, or nil when the file is not a picture.
+    nonisolated static func pngData(at url: URL) -> Data? {
+        guard let data = try? Data(contentsOf: url), let image = NSBitmapImageRep(data: data) else { return nil }
+        return image.representation(using: .png, properties: [:])
     }
 }
 

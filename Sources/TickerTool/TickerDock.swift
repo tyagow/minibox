@@ -9,33 +9,45 @@ import SwiftUI
 struct TickerDock: View {
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.miniboxIsGlassShell) private var isGlass
     let controller: TickerHUDController
     let palette: TickerHUDPalette
     let item: TickerItem
     @Bindable var draft: TickerDecisionSession.Draft
-    /// Modo Livre calm progressive footer: hides the composer until hover/click on "Conversar" (unless draft/reply requires input).
+    /// Modo Livre opens with the field visible. The user can collapse it for this card.
     var progressiveHoverComposer: Bool = false
     var onDrawerExpandedChange: ((Bool) -> Void)? = nil
     @State private var host = TickerHostWindowBox()
-    @State private var copied = false
+    @State private var showModelName = false
     @State private var drawerRevealed = false
-    @State private var drawerPinnedOpen = false
+    @State private var drawerPinnedOpen = true
     @FocusState private var focused: TickerDecisionSession.Draft.Field?
 
     private var store: TickerStore { controller.store }
     private var voice: TickerVoiceInputController { controller.decisionVoice }
+    private var privateQuestion: Bool {
+        controller.reader.mode(item) == .ask
+    }
     private var isOpen: Bool { item.isAnswerablePendingInteraction }
     private var text: String { draft.inputText.trimmingCharacters(in: .whitespacesAndNewlines) }
-    /// The open question stays frozen, but receipts advance in place.
-    private var live: TickerItem {
-        guard !item.hasPendingInteraction, let current = store.items.first(where: { $0.id == item.id }),
-              current.interaction?.response?.id == item.interaction?.response?.id else { return item }
-        return current
-    }
     private var actions: [TickerCardAction] { isOpen ? item.interaction?.actions ?? [] : [] }
-    /// The sender asked for words, so Return is the answer.
+    /// A template may also offer a separate, explicit submit action.
     private var replyAction: TickerCardAction? { TickerDecisionSession.Draft.replyAction(in: actions) }
     private var prepared: TickerCardAction? { actions.first { $0.id == draft.preparedActionID } }
+    /// A choice waiting in its undo window: it takes the place of the buttons until it is sent or undone.
+    private var waiting: TickerPendingChoice? { controller.choiceUndo.pending[item.id] }
+    /// In a card with A/B/C/D options: which option each action chooses (`pick_b` ↔ `b`).
+    private var variantMap: [String: String] {
+        TickerVariantActionMatch.map(actions: actions, variants: TickerVariantActionMatch.variants(of: item))
+    }
+    private var shownVariantID: String? {
+        draft.selectedVisualVariantID ?? item.visual?.visualMock?.variants.first?.id
+    }
+    /// The action of the option on screen: tab B lights "B · …".
+    private var highlightedActionID: String? {
+        guard let shown = shownVariantID else { return nil }
+        return variantMap.first { $0.value == shown }?.key
+    }
 
     var body: some View {
         if controller.sentID == item.id { sent.transition(.scale(scale: 0.9).combined(with: .opacity)) } else { dock }
@@ -44,16 +56,17 @@ struct TickerDock: View {
     @State private var checks = 0
     private var sent: some View {
         HStack(spacing: metrics.space(9)) {
-            Image(systemName: "checkmark.circle.fill").font(.system(size: metrics.icon(20), weight: .semibold))
-                .foregroundStyle(MiniBoxTheme.signalGreen).symbolEffect(.bounce, value: checks)
-            Text("Enviado para \(item.source)").font(metrics.font(.body).weight(.semibold)).foregroundStyle(palette.primaryText)
+            Image(systemName: "checkmark.circle.fill").font(metrics.iconFont(20, weight: .semibold))
+                .foregroundStyle(RadarGlass.metric).symbolEffect(.bounce, value: checks)
+            Text("Resposta salva no Radar").font(metrics.font(.body).weight(.semibold)).foregroundStyle(palette.primaryText)
         }
+        .padding(6).background(RadarGlass.row, in: Capsule())
         .frame(maxWidth: .infinity, minHeight: metrics.controlHeight(44))
         .onAppear { checks += 1 }
     }
 
     private var shouldShowComposerDrawer: Bool {
-        if !progressiveHoverComposer { return true }
+        if privateQuestion || !progressiveHoverComposer { return true }
         return drawerRevealed || drawerPinnedOpen || !draft.inputText.isEmpty
             || draft.pendingInputActionID != nil || replyAction != nil
             || voice.state.isListening || focused == .note
@@ -75,8 +88,9 @@ struct TickerDock: View {
         .onChange(of: item.id) { _, _ in
             // Always default back to private AI on card change so messages never accidentally route to a worker.
             controller.talkTarget = .localAI
+            controller.resetExternalModel()
             drawerRevealed = false
-            drawerPinnedOpen = false
+            drawerPinnedOpen = true
         }
         .onChange(of: shouldShowComposerDrawer) { _, open in
             if progressiveHoverComposer {
@@ -88,7 +102,7 @@ struct TickerDock: View {
     private var classicDock: some View {
         VStack(alignment: .leading, spacing: metrics.space(10)) {
             // Context chips appear only while the user writes, so the dock stays two rows at rest.
-            if !draft.inputText.isEmpty, prepared == nil, !draft.isSendingRemote {
+            if !privateQuestion, !draft.inputText.isEmpty, prepared == nil, !draft.isSendingRemote {
                 TickerContextPicker(item: item, store: store, draft: draft, context: controller.context(for: item))
             }
             field
@@ -101,10 +115,14 @@ struct TickerDock: View {
                 }
             } else if let prepared {
                 confirmation(prepared)
+            } else if let waiting {
+                TickerUndoChoiceBar(choice: waiting) { controller.choiceUndo.cancel(item.id) }
+                    .transition(.opacity)
             } else {
                 decisionRow
             }
         }
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.fade, value: waiting)
     }
 
     /// Row 2: decisions lead, a quiet status caption trails. An error takes the caption's place, in amber.
@@ -112,7 +130,7 @@ struct TickerDock: View {
         let error = voice.state.errorMessage ?? draft.commitFeedback
         if isOpen {
             // The buttons view also carries ⌘Return, so it stays mounted even with no visible decision.
-            let trailing = !shownActions.isEmpty
+            let trailing = !actions.isEmpty
             suggestions
             if trailing {
                 // The caption trails the decisions when both fit on one line; otherwise it sits under them, never squeezed.
@@ -140,7 +158,7 @@ struct TickerDock: View {
 
     @ViewBuilder private func caption(error: String?, trailing: Bool) -> some View {
         if let error {
-            Text(error).font(metrics.font(12, weight: .medium)).foregroundStyle(MiniBoxTheme.signalAmber)
+            Text(error).font(metrics.font(12, weight: .medium)).foregroundStyle(RadarGlass.amber)
                 .multilineTextAlignment(trailing ? .trailing : .leading)
                 .lineLimit(trailing ? 1 : nil)
                 .fixedSize(horizontal: false, vertical: true)
@@ -165,17 +183,19 @@ struct TickerDock: View {
                                 focused = nil
                             } label: {
                                 Image(systemName: "chevron.down")
-                                    .font(.system(size: metrics.icon(11), weight: .semibold))
+                                    .font(metrics.iconFont(11, weight: .semibold))
                                     .foregroundStyle(palette.tertiaryText)
                                     .frame(width: metrics.controlHeight(22), height: metrics.controlHeight(22))
+                                    .contentShape(Rectangle())
                             }
-                            .help("Recolher conversa")
+                            // Its own style: without one an icon button draws the AppKit bezel around the chevron.
+                            .buttonStyle(.plain)
+                            .miniBoxIconLabel(name: "Recolher conversa")
                         }
                     }
-                    if draft.inputText.isEmpty {
-                        suggestions
-                    } else {
-                        TickerContextPicker(item: item, store: store, draft: draft, context: controller.context(for: item))
+                    if !privateQuestion {
+                        if draft.inputText.isEmpty { suggestions }
+                        else { TickerContextPicker(item: item, store: store, draft: draft, context: controller.context(for: item)) }
                     }
                     field
                 }
@@ -183,7 +203,7 @@ struct TickerDock: View {
             }
 
             if let error = voice.state.errorMessage ?? draft.commitFeedback {
-                Text(error).font(metrics.font(.callout)).foregroundStyle(MiniBoxTheme.signalAmber).fixedSize(horizontal: false, vertical: true)
+                Text(error).font(metrics.font(.callout)).foregroundStyle(RadarGlass.amber).fixedSize(horizontal: false, vertical: true)
             }
 
             if draft.isSendingRemote {
@@ -195,6 +215,9 @@ struct TickerDock: View {
                 }
             } else if let prepared {
                 confirmation(prepared)
+            } else if let waiting {
+                TickerUndoChoiceBar(choice: waiting, large: true) { controller.choiceUndo.cancel(item.id) }
+                    .transition(.opacity)
             } else {
                 calmActionRow
             }
@@ -227,8 +250,8 @@ struct TickerDock: View {
                 } label: {
                     HStack(spacing: metrics.space(5)) {
                         Image(systemName: "sparkles")
-                            .font(.system(size: metrics.icon(11.5), weight: .semibold))
-                            .foregroundStyle(MiniBoxTheme.signalGreen)
+                            .font(metrics.iconFont(11.5, weight: .semibold))
+                            .foregroundStyle(RadarGlass.metric)
                         Text("Conversar")
                             .font(metrics.font(12.5, weight: .semibold))
                             .foregroundStyle(palette.primaryText)
@@ -239,7 +262,10 @@ struct TickerDock: View {
                     .frame(height: metrics.controlHeight(34))
                     .background(Color.white.opacity(0.08), in: Capsule())
                     .overlay(Capsule().strokeBorder(Color.white.opacity(0.13), lineWidth: 0.75))
+                    .contentShape(Capsule())
                 }
+                // The capsule is the button: no AppKit bezel around it.
+                .buttonStyle(.plain)
                 .help("Clique para trocar ideia com sua IA ou responder ao agente")
             }
         }
@@ -267,60 +293,14 @@ struct TickerDock: View {
 
     // MARK: - Status
 
-    @ViewBuilder
     private var status: some View {
-        let state = live.interaction
-        if TickerReceiptLine.needsPeriodicRefresh(for: state) {
-            TimelineView(.periodic(from: .now, by: 5)) { time in
-                statusContent(state: live.interaction, now: time.date)
-            }
-        } else {
-            statusContent(state: state, now: Date())
-        }
-    }
-
-    @ViewBuilder
-    private func statusContent(state: TickerInteractionState?, now: Date) -> some View {
-        if let line = TickerReceiptLine.evaluate(for: state, sender: item.source, isListening: isListening(state), now: now) {
-            HStack(spacing: metrics.space(7)) {
-                Circle().fill(line.tone.color).frame(width: 7, height: 7)
-                Text(line.text).foregroundStyle(palette.secondaryText).fixedSize(horizontal: false, vertical: true)
-                if line.tone == .waiting, item.streamID == nil, let state, let response = state.response {
-                    Button(copied ? "Copiado" : "Copiar para a IA") { copy(response, of: state) }
-                        .foregroundStyle(.mint).help("Se \(item.source) não buscar, cole na conversa dela")
-                }
-            }.font(metrics.font(12))
-        }
-    }
-
-    private func isListening(_ state: TickerInteractionState?) -> Bool {
-        guard let state else { return false }
-        if let streamID = item.streamID {
-            if case .connected = TickerRemoteStreamManager.shared.connectionState(for: streamID) {
-                return true
-            }
-            return false
-        }
-        let broker = TickerResponseBroker.shared
-        return broker.hasLiveListener(for: state)
-            || broker.hasActiveListeners(for: state.interactionID, ownerPrincipalID: state.ownerPrincipalID)
-    }
-
-    private func copy(_ response: TickerUserResponse, of state: TickerInteractionState) {
-        var words = "[MiniBox 2-Way Reply] interaction_id=\(state.interactionID) response_id=\(response.id.uuidString) action=\(response.actionID) note=\(response.inputText ?? "")"
-        let fields = response.toDictionary().filter { ["form_values", "selected_choices", "checked_ids"].contains($0.key) }
-        if !response.formValues.isEmpty || !response.selectedChoices.isEmpty || !response.checkedIDs.isEmpty,
-           let data = try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys) {
-            words += "\n" + String(decoding: data, as: UTF8.self)
-        }
-        NSPasteboard.general.clearContents()
-        copied = NSPasteboard.general.setString(words, forType: .string)
+        TickerDeliveryStatus(store: store, palette: palette, item: item)
     }
 
     // MARK: - One tap instead of typing
 
     @ViewBuilder private var suggestions: some View {
-        if showsSuggestions {
+        if !privateQuestion && showsSuggestions && item.reportBody.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: metrics.space(8)) { suggestionPills }
                     .fixedSize().padding(.trailing, metrics.space(24))
@@ -362,31 +342,44 @@ struct TickerDock: View {
         if voice.state.isListening { return "Ouvindo…" }
         if let id = draft.pendingInputActionID, let action = actions.first(where: { $0.id == id }) { return "Escreva e tecle Enter: “\(action.label)”" }
         if prepared != nil { return "Motivo ou recado junto (opcional)…" }
-        if replyAction != nil {
+        if effectiveTarget == .worker, replyAction != nil {
             let own = item.interaction?.input?.placeholder ?? ""
             return own.isEmpty ? "Responda para \(item.source)…" : own
         }
         if effectiveTarget == .worker {
             return "Enviar direto para \(item.source)…"
         }
-        return "Pergunte sobre este card…"
+        return isGlass ? "Pergunte aqui…" : "Pergunte sobre este card…"
     }
 
     /// Row 1: field, `Sua IA | agente` toggle, the private model lock, mic and send, on one line.
-    private var field: some View {
+    @ViewBuilder private var field: some View {
+        if privateQuestion {
+            TickerPrivateQuestion(controller: controller, item: item).id(TickerReader.key(item))
+        } else {
+            conversationField
+        }
+    }
+
+    private var conversationField: some View {
         let listening = voice.state.isListening
         let isWorker = effectiveTarget == .worker
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(12), style: .continuous)
-        let border: Color = listening ? MiniBoxTheme.vermilion
-            : draft.pendingInputActionID != nil ? MiniBoxTheme.signalAmber
-            : focused == .note ? (isWorker ? TickerTheme.radar.opacity(0.75) : .mint.opacity(0.6))
-            : palette.line
+        let modelWidth = isGlass ? 640 * metrics.text : CGFloat.infinity
+        // On the glass shell the field is one translucent capsule; alone it stays a calm inset box.
+        let shape = RoundedRectangle(cornerRadius: isGlass ? metrics.controlHeight(MiniBoxTheme.GlassShell.composerRadius) : metrics.corner(12),
+                                     style: .continuous)
+        let accent: Color? = listening ? MiniBoxTheme.vermilion
+            : draft.pendingInputActionID != nil ? RadarGlass.amber
+            : focused == .note ? (isWorker ? RadarGlass.amber.opacity(0.75) : RadarGlass.metric.opacity(0.6))
+            : nil
+        let border: AnyShapeStyle = accent.map { AnyShapeStyle($0) }
+            ?? (isGlass ? AnyShapeStyle(MiniBoxTheme.GlassShell.composerRim) : AnyShapeStyle(palette.line))
         return HStack(alignment: .center, spacing: metrics.space(6)) {
             TextField("", text: listening ? .constant(voice.liveTranscript) : $draft.inputText, axis: .vertical)
-                .textFieldStyle(.plain).font(metrics.font(14)).lineLimit(1...5)
+                .textFieldStyle(.plain).font(metrics.font(isGlass ? MiniBoxTheme.GlassShell.body : 14)).lineLimit(1...5)
                 .overlay(alignment: .leading) {
                     if !listening && draft.inputText.isEmpty {
-                        Text(placeholder).font(metrics.font(14)).foregroundStyle(palette.tertiaryText)
+                        Text(placeholder).font(metrics.font(isGlass ? MiniBoxTheme.GlassShell.body : 14)).foregroundStyle(palette.tertiaryText)
                             .lineLimit(1).minimumScaleFactor(0.75).allowsHitTesting(false)
                     }
                 }
@@ -397,6 +390,10 @@ struct TickerDock: View {
                 .layoutPriority(1)
             if item.canReachSender {
                 targetSwitcher
+            } else if !text.isEmpty {
+                round("arrowshape.turn.up.left", "Responder ao remetente", isOn: false, color: RadarGlass.amber) {
+                    draft.commitFeedback = "Remetente sem sessão. Só sua IA está disponível."
+                }
             }
             if !isWorker {
                 modelPicker
@@ -406,26 +403,30 @@ struct TickerDock: View {
             }
             round(
                 isWorker ? "paperplane.fill" : "arrow.up",
-                isWorker ? "Enviar direto para \(item.source) (Enter)" : "Conversar com sua IA (Enter)",
+                isWorker ? "Enviar para \(item.source)" : "Conversar com sua IA", shortcut: "Enter",
                 isOn: !text.isEmpty,
-                color: isWorker ? TickerTheme.radar : .mint,
+                color: isWorker ? RadarGlass.amber : RadarGlass.metric,
                 action: submit
             ).disabled(text.isEmpty && !listening)
         }
-        .padding(.leading, metrics.space(12)).padding(.trailing, metrics.space(6)).padding(.vertical, metrics.space(5))
-        .background(palette.canvas.opacity(0.55), in: shape)
-        .overlay(shape.strokeBorder(border, lineWidth: 1))
+        .padding(.leading, metrics.space(isGlass ? 16 : 12)).padding(.trailing, metrics.space(6)).padding(.vertical, metrics.space(5))
+        .background {
+            if isGlass { shape.fill(RadarGlass.smoke) }
+            else { shape.fill(palette.canvas.opacity(0.55)) }
+        }
+        .overlay(shape.strokeBorder(border, lineWidth: isGlass && accent == nil ? 0.75 : 1))
         .contentShape(shape).onTapGesture { focused = .note }
+        .onGeometryChange(for: Bool.self) { $0.size.width >= modelWidth } action: { showModelName = $0 }
     }
 
     private var targetSwitcher: some View {
         let isWorker = effectiveTarget == .worker
         return HStack(spacing: 2) {
-            targetSegment("Sua IA", symbol: "sparkles", selected: !isWorker, color: .mint) {
+            targetSegment("Sua IA", symbol: "sparkles", selected: !isWorker, color: RadarGlass.metric) {
                 controller.talkTarget = .localAI
                 focused = .note
             }
-            targetSegment(shortWorkerLabel, symbol: "paperplane.fill", selected: isWorker, color: TickerTheme.radar) {
+            targetSegment(isWorker ? shortWorkerLabel : "Responder", symbol: "paperplane.fill", selected: isWorker, color: RadarGlass.amber) {
                 controller.talkTarget = .worker
                 focused = .note
             }
@@ -439,7 +440,7 @@ struct TickerDock: View {
         Button(action: action) {
             HStack(spacing: metrics.space(4)) {
                 Image(systemName: symbol)
-                    .font(.system(size: metrics.icon(10), weight: .semibold))
+                    .font(metrics.iconFont(10, weight: .semibold))
                 Text(title).lineLimit(1)
             }
             .font(metrics.font(11.5, weight: .semibold))
@@ -447,7 +448,7 @@ struct TickerDock: View {
             .symbolRenderingMode(.monochrome)
             .padding(.horizontal, metrics.space(8))
             .frame(minHeight: metrics.controlHeight(24))
-            .background(selected ? palette.raised : .clear, in: Capsule())
+            .background(!selected ? .clear : isGlass ? Color.white.opacity(0.12) : palette.raised, in: Capsule())
             .overlay(alignment: .bottom) {
                 if selected { Capsule().fill(color).frame(height: 1.5).padding(.horizontal, metrics.space(8)) }
             }
@@ -476,7 +477,7 @@ struct TickerDock: View {
         let ownServer = MiniBoxPrivateEndpoint.preferredFlashProfile()
         let splashTiers = MiniBoxSplashTier.allCases.filter { MiniBoxSplashTierState.shared.installedTiers.contains($0) }
         let cloudBackends: [MiniBoxAIBackend] = [.grok, .anthropic, .gemini, .openAI, .openRouter]
-        let cliBackends: [MiniBoxAIBackend] = [.codexCLI, .claudeCLI, .antigravityCLI, .piCLI]
+        let cliBackends = MiniBoxCLI.allCases.map(\.backend)
 
         return Menu {
             Button {
@@ -513,7 +514,7 @@ struct TickerDock: View {
                 }
             }
 
-            Section("Nuvem (API)") {
+            Section("Nuvem · só este pedido e a conversa do cartão") {
                 ForEach(cloudBackends, id: \.self) { backend in
                     let hasKey = MiniBoxAIKeyVault.resolveKey(for: backend.vaultProvider) != nil
                     if hasKey {
@@ -535,14 +536,14 @@ struct TickerDock: View {
                             }
                         }
                     } else {
-                        Button("\(backend.shortName) — configurar chave…") {
+                        Button("\(backend.shortName) — conectar…") {
                             controller.onOpenAISettings?()
                         }
                     }
                 }
             }
 
-            Section("CLI local (sem chave API)") {
+            Section("Ferramentas externas · só este pedido e a conversa do cartão") {
                 ForEach(cliBackends, id: \.self) { backend in
                     let models = MiniBoxModelCatalog.curatedModels(for: backend)
                     Menu(backend.shortName) {
@@ -559,28 +560,33 @@ struct TickerDock: View {
                 }
             }
         } label: {
-            Image(systemName: info.symbol)
-                .font(.system(size: metrics.icon(12), weight: .semibold))
-                .foregroundStyle(info.isCloud ? MiniBoxTheme.signalAmber : palette.tertiaryText)
-                .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28))
-                .contentShape(Rectangle())
+            HStack(spacing: 5) {
+                Image(systemName: info.symbol).font(metrics.iconFont(isGlass ? 15 : 12, weight: .semibold))
+                if showModelName {
+                    Text(info.label).font(metrics.font(.caption).weight(.medium)).lineLimit(1)
+                        .frame(maxWidth: metrics.space(160))
+                }
+            }
+            .foregroundStyle(info.isCloud ? RadarGlass.amber : palette.secondaryText)
+            .padding(.horizontal, showModelName ? 10 : 0)
+            .frame(minWidth: metrics.controlHeight(28), minHeight: metrics.controlHeight(28))
+            .background(.white.opacity(showModelName ? 0.08 : 0), in: Capsule()).contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
+        // Drawn label: the system borderless menu drops the capsule and draws the name at 13 pt.
+        .miniBoxDrawnMenu()
         .fixedSize()
-        .accessibilityLabel("Modelo: \(info.label)")
-        .help(info.isCloud
-              ? "Nuvem · \(info.label). Escolha qual IA responde neste card"
-              : "\(info.label). Escolha qual IA responde neste card")
+        .miniBoxIconLabel(name: info.isCloud ? "Trocar IA na nuvem · \(info.label)" : "Trocar IA · \(info.label)")
     }
 
-    private func round(_ symbol: String, _ help: String, isOn: Bool, color: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: metrics.icon(13), weight: .semibold))
-                .foregroundStyle(isOn ? .black : palette.secondaryText)
-                .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28))
-                .background(isOn ? color : .white.opacity(0.08), in: Circle()).contentShape(Circle())
-        }.buttonStyle(.plain).help(help).accessibilityLabel(help)
+    private func round(_ symbol: String, _ help: String, shortcut: String? = nil, isOn: Bool, color: Color, action: @escaping () -> Void) -> some View {
+        let send = isGlass && symbol == "arrow.up"
+        let size = metrics.controlHeight(isGlass ? 34 : 28)
+        return Button(action: action) {
+            Image(systemName: symbol).font(metrics.iconFont(13, weight: .semibold))
+                .foregroundStyle(isOn || send ? .black : palette.secondaryText)
+                .frame(width: size, height: size)
+                .background(isOn ? color : send ? MiniBoxTheme.GlassShell.send : .white.opacity(0.08), in: Circle()).contentShape(Circle())
+        }.buttonStyle(.plain).miniBoxIconLabel(name: help, shortcut: shortcut)
     }
 
     private func submit() {
@@ -589,13 +595,11 @@ struct TickerDock: View {
         if prepared != nil {
             draft.commitFeedback = "Clique em Enviar para confirmar."
         } else if item.streamID == nil,
-                  draft.pendingInputActionID != nil || effectiveTarget == .worker,
+                  draft.pendingInputActionID != nil,
                   let action = draft.keyboardAction(in: actions, command: false) {
             send(action)
         } else if effectiveTarget == .worker, item.canReachSender {
-            let words = text
-            draft.inputText = ""
-            _ = controller.askSender(words, about: item)
+            if controller.askSender(text, about: item) { draft.inputText = "" }
         } else if effectiveTarget != .worker, draft.pendingInputActionID == nil,
                   controller.applyVoiceLens(draft.inputText, to: item) {
             return
@@ -632,14 +636,11 @@ struct TickerDock: View {
         return (n == 1 ? "Enviar 1 resposta" : "Enviar \(n) respostas", false)
     }
 
-    /// The field and its arrow already are the "reply" button.
-    private var shownActions: [TickerCardAction] {
-        actions.filter { $0.id != replyAction?.id || $0.id == draft.pendingInputActionID }
-    }
-
-    /// Solid mint is kept for one decision: the first non-secondary, non-destructive action.
+    /// Only the first eligible action gets the high-contrast primary treatment. In a card with options, the action of the
+    /// option on screen gets it, so tab B lights "B · …" and never another option's button.
     private var primaryActionID: String? {
-        actions.first { $0.style == .primary }?.id ?? actions.first { $0.style != .destructive }?.id
+        if !variantMap.isEmpty { return highlightedActionID }
+        return actions.first { $0.style == .primary }?.id ?? actions.first { $0.style != .destructive }?.id
     }
 
     private var showsSuggestions: Bool {
@@ -649,9 +650,8 @@ struct TickerDock: View {
     }
 
     private var buttons: some View {
-        let shown = shownActions
-        return TickerCardActionFlowLayout(spacing: metrics.space(8), lineSpacing: metrics.space(8)) {
-            ForEach(shown) { action in
+        TickerCardActionFlowLayout(spacing: metrics.space(8), lineSpacing: metrics.space(8)) {
+            ForEach(actions) { action in
                 let sheetMeta = decisionSheetLabel(for: action)
                 let token = MiniBoxTheme.actionToken(for: action.style == .destructive ? .destructive : (sheetMeta.isIncomplete ? .warning : .primaryMint))
                 let isPlain = action.id != primaryActionID && action.style != .destructive
@@ -662,8 +662,16 @@ struct TickerDock: View {
                     }
                     .font(metrics.font(13, weight: .semibold))
                     .foregroundStyle(isPlain ? palette.primaryText : token.foregroundColor)
-                    .padding(.horizontal, metrics.space(14)).frame(minHeight: metrics.controlHeight(32))
-                    .background(isPlain ? palette.line : token.backgroundColor, in: Capsule()).contentShape(Capsule())
+                    .padding(.horizontal, metrics.space(14))
+                    .frame(minWidth: isGlass ? metrics.space(124) : nil, minHeight: metrics.controlHeight(isGlass ? 38 : 32))
+                    .background {
+                        if isGlass, isPlain || (!sheetMeta.isIncomplete && action.style != .destructive) {
+                            Capsule().fill(isPlain ? RadarGlass.smoke : RadarGlass.pearl)
+                                .overlay(Capsule().strokeBorder(RadarGlass.hairline, lineWidth: 0.5))
+                        } else {
+                            Capsule().fill(isPlain ? palette.line : token.backgroundColor)
+                        }
+                    }.contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .help(text.isEmpty ? sheetMeta.label : "“\(sheetMeta.label)”, junto com o que você escreveu")
@@ -671,14 +679,22 @@ struct TickerDock: View {
         }
         .background {
             Button("") {
-                if item.streamID == nil, let action = draft.keyboardAction(in: actions, command: true) {
+                if item.streamID == nil, text.isEmpty, waiting == nil,
+                   let action = keyboardHighlighted ?? draft.keyboardAction(in: actions, command: true) {
                     send(action)
                 } else {
                     submit()
                 }
             }
+            .buttonStyle(.plain)
             .keyboardShortcut(.return, modifiers: .command).opacity(0).accessibilityHidden(true)
         }
+    }
+
+    /// ⌘Return in a card with options sends the action of the option on screen (through the undo window).
+    private var keyboardHighlighted: TickerCardAction? {
+        guard draft.pendingInputActionID == nil, !draft.hasUnconfirmedObserverDraft, let id = highlightedActionID else { return nil }
+        return actions.first { $0.id == id }
     }
 
     private var hasInput: Bool {
@@ -690,6 +706,13 @@ struct TickerDock: View {
 
     private func send(_ action: TickerCardAction, confirmed: Bool = false) {
         guard !draft.isSuperseded, !draft.isSendingRemote, !voice.state.isListening, voice.state != .requestingPermission else { return }
+        if privateQuestion && (action.requiresInput || !text.isEmpty) {
+            controller.reader.select(.decision, for: item)
+            if !text.isEmpty && !confirmed {
+                draft.prepare(.init(actionID: action.id, note: draft.inputText, confidenceLabel: ""), for: item)
+                return
+            }
+        }
         if action.requiresInput, !hasInput {
             draft.pendingInputActionID = action.id
             host.window?.makeKeyAndOrderFront(nil)
@@ -704,14 +727,9 @@ struct TickerDock: View {
             sendRemote(action)
             return
         }
-        guard let result = store.decisions.commit(draft, actionID: action.id, explicitClick: true, store: store) else { return }
-        switch result {
-        case .committed, .alreadyResponded: controller.didRespond(to: item.id)
-        case .conflict(let existing): draft.commitFeedback = "Já respondido com “\(existing.actionLabel)”."
-        case .closed(.expired): draft.commitFeedback = "Esta pergunta expirou."
-        case .closed, .invalidAction, .notFound: draft.commitFeedback = "Esta pergunta já foi encerrada."
-        case .persistenceFailed(let reason): draft.commitFeedback = "Não consegui salvar: \(reason)"
-        }
+        if controller.scheduleChoice(action, for: item, draft: draft, confirmed: confirmed,
+                                     animation: reduceMotion ? nil : MiniBoxTheme.Motion.settle) { return }
+        controller.commitChoice(action, for: item, draft: draft)
     }
 
     private func sendRemote(_ action: TickerCardAction) {
@@ -793,8 +811,10 @@ struct TickerDraftFocus: ViewModifier {
         // Wait for the destination hosting view to be attached before claiming its field editor.
         for _ in 0..<12 {
             guard !Task.isCancelled else { return }
-            if let window = host.window, window.isVisible, window.canBecomeKey, !draft.isSuperseded {
-                window.makeKeyAndOrderFront(nil)
+            if let window = host.window, window.isVisible {
+                // A remounted draft never takes the keyboard from another window or editor.
+                guard window.isKeyWindow, !(window.firstResponder is NSTextView),
+                      !draft.isSuperseded, draft.focusedField == field else { return }
                 focused.wrappedValue = field
                 break
             }
@@ -803,7 +823,8 @@ struct TickerDraftFocus: ViewModifier {
         guard let range else { return }
         for _ in 0..<12 {
             try? await Task.sleep(for: .milliseconds(16))
-            guard !Task.isCancelled, focused.wrappedValue == field else { return }
+            guard !Task.isCancelled, host.window?.isKeyWindow == true, focused.wrappedValue == field,
+                  draft.selection == range else { return }
             if let editor = host.window?.firstResponder as? NSTextView, NSMaxRange(range) <= editor.string.utf16.count {
                 editor.setSelectedRange(range)
                 editor.scrollRangeToVisible(range)
@@ -815,15 +836,18 @@ struct TickerDraftFocus: ViewModifier {
 
 // MARK: - What the sender is doing, in one honest line
 
+/// Compatibility wrapper around `TickerDeliveryPhase` for callers expecting a single tone + line.
 struct TickerReceiptLine: Equatable {
     enum Tone {
-        case live, waiting, done, failed, quiet
+        case live, waiting, attention, done, failed, quiet
         var color: Color {
             switch self {
-            case .live, .done: MiniBoxTheme.signalGreen
-            case .waiting: MiniBoxTheme.signalAmber
-            case .failed: TickerTheme.breaking
-            case .quiet: .white.opacity(0.35)
+            case .live: MiniBoxTheme.VetoGlass.deliveryToneStyle(for: .live).inkColor
+            case .done: MiniBoxTheme.VetoGlass.deliveryToneStyle(for: .done).inkColor
+            case .waiting: MiniBoxTheme.VetoGlass.deliveryToneStyle(for: .queued).inkColor
+            case .attention: MiniBoxTheme.VetoGlass.deliveryToneStyle(for: .attention).inkColor
+            case .failed: MiniBoxTheme.VetoGlass.deliveryToneStyle(for: .failed).inkColor
+            case .quiet: MiniBoxTheme.VetoGlass.deliveryToneStyle(for: .info).inkColor
             }
         }
     }
@@ -832,64 +856,150 @@ struct TickerReceiptLine: Equatable {
 
     /// Returns true only when the displayed receipt copy contains a live countdown or relative timestamp.
     static func needsPeriodicRefresh(for state: TickerInteractionState?) -> Bool {
-        guard let state else { return false }
-        switch state.effectiveStatus {
-        case .pending, .viewed:
-            return state.expiresAt != nil
-        case .expired, .cancelled:
-            return false
-        case .responded:
-            switch state.agentReceipt?.phase {
-            case .completed, .failed:
-                return false
-            case .received where state.agentReceipt?.declaredByAgent == true:
-                return true
-            default:
-                return state.deliveredToAgentAt != nil || state.agentReceipt != nil
-            }
-        }
+        TickerDeliveryPhase.needsPeriodicRefresh(for: state)
     }
 
-    /// Transport proves that the agent read the words. Only the agent itself can say that it is working or done.
+    /// Evaluates the truthful generation-5.1 delivery state via `TickerDeliveryPhase`.
     static func evaluate(for state: TickerInteractionState?, sender: String, isListening: Bool, now: Date = Date()) -> Self? {
         guard let state else { return nil }
-        let detail = (state.agentReceipt?.detail).flatMap { $0.isEmpty ? nil : ": " + $0 } ?? ""
-        switch state.effectiveStatus {
-        case .pending, .viewed:
-            let until = state.expiresAt.map { " · expira " + left(until: $0, now: now) } ?? ""
-            return isListening ? .init(tone: .live, text: "\(sender) espera sua resposta agora" + until)
-                : .init(tone: .quiet, text: "\(sender) recebe sua resposta quando voltar" + until)
-        case .expired: return .init(tone: .quiet, text: "Esta pergunta expirou. Você ainda pode escrever para \(sender)")
-        case .cancelled: return .init(tone: .quiet, text: "\(sender) encerrou esta pergunta")
-        case .responded: break
+        let eval = TickerDeliveryPhase.evaluate(
+            TickerDeliveryFacts(state: state, hasLiveListener: isListening, sender: sender),
+            now: now
+        )
+        let mappedTone: Tone = switch eval.tone {
+        case .live: .live
+        case .done: .done
+        case .failed: .failed
+        case .queued: .waiting
+        case .attention: .attention
+        case .info: .quiet
         }
-        let isQuestion = state.response?.asksForContext == true
-        switch state.agentReceipt?.phase {
-        case .completed: return .init(tone: .done, text: isQuestion ? "\(sender) respondeu" : "Concluído" + detail)
-        case .failed: return .init(tone: .failed, text: "Falhou" + detail)
-        case .received where state.agentReceipt?.declaredByAgent == true:
-            return .init(tone: .live, text: "\(sender) está trabalhando nisso · " + ago(state.agentReceipt?.updatedAt, now) + detail)
-        default:
-            if let read = state.deliveredToAgentAt ?? (state.agentReceipt != nil ? state.agentReceipt?.updatedAt : nil) {
-                return .init(tone: now.timeIntervalSince(read) < 120 ? .live : .waiting,
-                             text: "\(sender) leu \(ago(read, now)). " + (isQuestion ? "Esperando a resposta" : "Ainda não confirmou"))
+        return .init(tone: mappedTone, text: eval.text)
+    }
+}
+
+/// Shared by the reading window and the inline composer.
+struct TickerDeliveryStatus: View {
+    @Environment(\.miniboxScale) private var metrics
+    @Environment(\.tickerDeliveryReroute) private var rerouteHandler
+    @State private var copied = false
+    @State private var rerouteFeedback: [UUID: TickerRerouteFeedback] = [:]
+    let store: TickerStore
+    let palette: TickerHUDPalette
+    let item: TickerItem
+    /// The open question stays frozen, but receipts advance in place.
+    private var live: TickerItem {
+        guard !item.hasPendingInteraction, let current = store.items.first(where: { $0.id == item.id }),
+              current.interaction?.response?.id == item.interaction?.response?.id else { return item }
+        return current
+    }
+
+    @ViewBuilder
+    var body: some View {
+        Group {
+            if let state = live.interaction {
+                let initial = TickerDeliveryPhase.evaluate(facts(for: state), now: Date())
+                if initial.needsPeriodicRefresh {
+                    TimelineView(.periodic(from: .now, by: max(1, initial.refreshInterval))) { time in
+                        statusContent(state: live.interaction, now: time.date)
+                    }
+                } else {
+                    statusContent(state: state, now: Date())
+                }
+            } else {
+                statusContent(state: nil, now: Date())
             }
-            if isListening { return .init(tone: .live, text: "Entregando para \(sender)…") }
-            let error = state.deliveryError.map { " (\($0))" } ?? ""
-            return .init(tone: .waiting, text: "Salvo. \(sender) não está ouvindo agora e recebe quando voltar" + error)
+        }
+        .onChange(of: live.interaction?.response?.id) { _, _ in
+            copied = false
         }
     }
 
-    private static func ago(_ date: Date?, _ now: Date) -> String {
-        let seconds = max(0, Int(now.timeIntervalSince(date ?? now)))
-        if seconds < 5 { return "agora" }
-        if seconds < 60 { return "há \(seconds) s" }
-        return seconds < 3600 ? "há \(seconds / 60) min" : "há \(seconds / 3600) h"
+    @ViewBuilder
+    private func statusContent(state: TickerInteractionState?, now: Date) -> some View {
+        VStack(alignment: .leading, spacing: metrics.space(6)) {
+            if item.canReachSender, (state?.ownerPrincipalID ?? item.authenticatedPrincipalID) == "local", state?.response == nil {
+                Text("Sem sessão individual. A resposta vai para a caixa local compartilhada.")
+                    .font(metrics.font(12)).foregroundStyle(palette.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let state {
+                let evaluation = TickerDeliveryPhase.evaluate(facts(for: state), now: now)
+                let response = state.response
+                let hasAgentReceipt = evaluation.phase == .received
+                    || evaluation.phase == .completed
+                    || evaluation.phase == .failed
+                let canWake = item.streamID == nil && live.wakeKey != nil && !hasAgentReceipt && response != nil
+                let onWake: (() -> Void)? = canWake ? {
+                    guard let response else { return }
+                    let target = live
+                    Task { await store.wake.forward(target, responseID: response.id, store: store) }
+                } : nil
+                let rerouteSessions = item.streamID == nil
+                    ? TickerDeliveryPhase.rerouteTargets(
+                        from: TickerResponseBroker.shared.liveSessions(),
+                        excludingOwner: state.ownerPrincipalID
+                    )
+                    : []
+                let onRerouteToSession: ((String) -> Void)? = (item.streamID == nil && !rerouteSessions.isEmpty && response != nil) ? { targetPrincipalID in
+                    guard let response else { return }
+                    let ok = TickerResponseBroker.shared.reroute(
+                        responseID: response.id,
+                        toPrincipalID: targetPrincipalID,
+                        store: store
+                    )
+                    rerouteFeedback[response.id] = TickerRerouteFeedback.evaluate(
+                        succeeded: ok,
+                        targetPrincipalID: targetPrincipalID
+                    )
+                } : nil
+                let onReroute: (() -> Void)? = (item.streamID == nil && rerouteSessions.isEmpty && rerouteHandler != nil && response != nil) ? {
+                    guard let handler = rerouteHandler, let response else { return }
+                    handler(live, response)
+                } : nil
+                let onCopy: (() -> Void)? = (item.streamID == nil && response != nil) ? {
+                    guard let response else { return }
+                    copy(response, of: state)
+                } : nil
+
+                TickerDeliveryTrack(
+                    evaluation: evaluation,
+                    isWaking: response.map { store.wake.sending.contains($0.id) } ?? false,
+                    isCopied: copied,
+                    rerouteSessions: rerouteSessions,
+                    rerouteFeedback: response.flatMap { rerouteFeedback[$0.id] },
+                    onWake: onWake,
+                    onReroute: onReroute,
+                    onRerouteToSession: onRerouteToSession,
+                    onCopy: onCopy
+                )
+            }
+        }
     }
 
-    private static func left(until date: Date, now: Date) -> String {
-        let seconds = max(0, Int(date.timeIntervalSince(now)))
-        if seconds < 60 { return "em \(seconds) s" }
-        return seconds < 3600 ? "em \(seconds / 60) min" : "em \(seconds / 3600) h"
+    private func facts(for state: TickerInteractionState) -> TickerDeliveryFacts {
+        TickerDeliveryFacts(
+            state: state,
+            hasLiveListener: isListening(state),
+            sender: item.source
+        )
+    }
+
+    private func isListening(_ state: TickerInteractionState?) -> Bool {
+        guard let state else { return false }
+        if let streamID = item.streamID {
+            if case .connected = TickerRemoteStreamManager.shared.connectionState(for: streamID) {
+                return true
+            }
+            return false
+        }
+        let broker = TickerResponseBroker.shared
+        return broker.hasActiveListeners(for: state.interactionID, ownerPrincipalID: state.ownerPrincipalID)
+    }
+
+    private func copy(_ response: TickerUserResponse, of state: TickerInteractionState) {
+        let words = TickerDeliveryContextClipboard.text(for: live, state: state, response: response)
+        NSPasteboard.general.clearContents()
+        copied = NSPasteboard.general.setString(words, forType: .string)
     }
 }

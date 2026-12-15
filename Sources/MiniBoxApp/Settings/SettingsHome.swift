@@ -9,6 +9,7 @@ struct SettingsHome: View {
     @Environment(\.miniboxScale) private var scale
     @Environment(\.undoManager) private var undoManager
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.miniboxIsGlassShell) private var isGlass
     @FocusState private var isSearching: Bool
 
     private var context: SettingsContext { navigation.context }
@@ -19,14 +20,14 @@ struct SettingsHome: View {
         let results = query.isEmpty ? nil : navigation.results(query)
         VStack(spacing: 0) {
             header(entries, results)
-            Rectangle().fill(SettingsLook.line).frame(height: 1)
+            Rectangle().fill(isGlass ? MiniBoxTheme.GlassShell.hairline : SettingsLook.line).frame(height: 1)
             HStack(spacing: 0) {
                 paneList(entries, results)
-                Rectangle().fill(SettingsLook.line).frame(width: 1)
+                Rectangle().fill(isGlass ? MiniBoxTheme.GlassShell.columnLine : SettingsLook.line).frame(width: 1)
                 content(results ?? entries.filter { $0.pane == navigation.pane && !$0.livesElsewhere }, isSearch: results != nil)
             }
         }
-        .background(SettingsLook.canvas)
+        .background(MiniBoxGlassAwareFill(solid: SettingsLook.canvas))
         .foregroundStyle(SettingsLook.ink)
         .environment(\.colorScheme, .dark)
         .overlay(alignment: .bottom) { undoOffer }
@@ -53,7 +54,7 @@ struct SettingsHome: View {
                 .font(scale.font(15, weight: .medium))
                 .foregroundStyle(results == nil ? navigation.pane.color : SettingsLook.muted)
                 .frame(width: 22 * scale.text)
-            Text(results == nil ? navigation.pane.title : "Ajustes").font(scale.font(15, weight: .semibold)).lineLimit(1)
+            Text(results == nil ? navigation.pane.title : "Ajustes").font(scale.font(15, weight: .semibold)).lineLimit(1).miniBoxGlassLabel()
             if let line = Self.headline(results) {
                 Text(line).font(scale.font(.body)).foregroundStyle(SettingsLook.muted).lineLimit(1)
             }
@@ -61,7 +62,7 @@ struct SettingsHome: View {
             searchField
         }
         .padding(.horizontal, scale.space(16))
-        .frame(height: scale.controlHeight(MiniBoxPlaceBar<EmptyView>.height))
+        .frame(height: scale.controlHeight(isGlass ? MiniBoxPlaceBar<EmptyView>.glassHeight : MiniBoxPlaceBar<EmptyView>.height))
         .miniBoxWindowDragHandle(zoomOnDoubleClick: true)
     }
 
@@ -77,7 +78,7 @@ struct SettingsHome: View {
             Image(systemName: "magnifyingglass").foregroundStyle(SettingsLook.muted)
             TextField("", text: $navigation.query, prompt: Text("Buscar ajuste").foregroundStyle(SettingsLook.muted))
                 .textFieldStyle(.plain).font(scale.font(.body))
-                .frame(minHeight: 22 * scale.text)
+                .frame(height: max(24, 25 * scale.text))
                 .focused($isSearching)
                 .onExitCommand { navigation.query = ""; isSearching = false }
                 .accessibilityLabel("Buscar ajuste")
@@ -85,15 +86,15 @@ struct SettingsHome: View {
                 Button { navigation.query = "" } label: {
                     Image(systemName: "xmark.circle.fill").frame(width: 28, height: 28).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).foregroundStyle(SettingsLook.muted).help("Limpar a busca")
+                .buttonStyle(.plain).foregroundStyle(SettingsLook.muted).miniBoxIconLabel(name: "Limpar a busca", side: .bottom)
                 .padding(.trailing, -6)
             }
         }
         .font(scale.font(.body))
         .padding(.horizontal, 10)
         .frame(width: 200 * min(scale.text, 1.3), height: max(28, 28 * scale.text))
-        .background(SettingsLook.card, in: RoundedRectangle(cornerRadius: 7))
-        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(isSearching ? SettingsLook.ink.opacity(0.5) : SettingsLook.edge))
+        .background(SettingsGlass.card, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control))
+        .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control).strokeBorder(isSearching ? SettingsLook.ink.opacity(0.5) : SettingsLook.edge))
     }
 
     // MARK: Panes
@@ -106,7 +107,7 @@ struct SettingsHome: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {
                         paneGroup("Veto", SettingsPane.veto, entries, results)
-                        paneGroup("MiniBox", SettingsPane.miniBox, entries, results).padding(.top, scale.space(10))
+                        paneGroup("Ferramentas", SettingsPane.miniBox, entries, results).padding(.top, scale.space(10))
                     }
                     .padding(scale.space(8))
                 }
@@ -118,7 +119,7 @@ struct SettingsHome: View {
             problemBanner(entries.filter(\.isProblem).count)
         }
         .frame(width: listWidth)
-        .background(SettingsLook.card.opacity(0.55))
+        .background(MiniBoxGlassAwareFill(solid: SettingsLook.card.opacity(0.55), glass: MiniBoxTheme.GlassShell.column))
     }
 
     private func paneGroup(_ title: String, _ panes: [SettingsPane], _ entries: [SettingEntry], _ results: [SettingEntry]?) -> some View {
@@ -150,7 +151,7 @@ struct SettingsHome: View {
                     .help("Vai para a próxima coisa que falta")
             }
             .padding(.leading, scale.space(10)).padding(scale.space(6))
-            .background(token.backgroundColor, in: RoundedRectangle(cornerRadius: 10))
+            .background(token.backgroundColor, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card))
             .padding(scale.space(8))
         }
     }
@@ -172,6 +173,10 @@ struct SettingsHome: View {
                 .padding(.bottom, 48)
             }
             .id(isSearch ? "search" : navigation.pane.rawValue)
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("minibox.imageStudio.openSettings"))) { _ in
+                navigation.open(.ai, entry: SettingEntry.imageStudioID)
+                scroll(reader)
+            }
             .onChange(of: navigation.target) { scroll(reader) }
             .onChange(of: navigation.pane) { scroll(reader) }
             .onAppear { scroll(reader) }
@@ -183,7 +188,9 @@ struct SettingsHome: View {
         guard let target = navigation.target else { return }
         // The rows of a new pane exist only on the next pass.
         Task { @MainActor in
-            withAnimation(reduceMotion ? nil : .spring(duration: 0.35)) { reader.scrollTo(target, anchor: .center) }
+            withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.settle) {
+                reader.scrollTo(target, anchor: [SettingEntry.imageStudioID, "ai-mcp"].contains(target) ? .top : .center)
+            }
         }
     }
 
@@ -207,8 +214,8 @@ struct SettingsHome: View {
                         .buttonStyle(SettingsButtonStyle(kind: .normal))
                 }
                 .padding(.leading, 14).padding(6)
-                .background(SettingsLook.raised, in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(SettingsLook.edge))
+                .background(SettingsLook.raised, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card))
+                .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card).strokeBorder(SettingsLook.edge))
                 .shadow(color: .black.opacity(0.4), radius: 14, y: 5)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .id(ObjectIdentifier(offered))
@@ -216,7 +223,7 @@ struct SettingsHome: View {
         }
         .padding(.bottom, 14)
         .padding(.leading, listWidth)
-        .animation(reduceMotion ? nil : .spring(duration: 0.3), value: offered.map(ObjectIdentifier.init))
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.settle, value: offered.map(ObjectIdentifier.init))
     }
 }
 
@@ -241,8 +248,8 @@ private struct PaneRow: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, scale.space(10)).padding(.vertical, scale.space(6))
-            .background(fill, in: RoundedRectangle(cornerRadius: 8))
-            .contentShape(RoundedRectangle(cornerRadius: 8))
+            .background(fill, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control))
+            .contentShape(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control))
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
@@ -250,7 +257,11 @@ private struct PaneRow: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    private var fill: Color { isSelected ? SettingsLook.selected : isHovering ? SettingsLook.selected.opacity(0.45) : .clear }
+    private var fill: MiniBoxGlassAwareFill {
+        if isSelected { return MiniBoxGlassAwareFill(solid: SettingsLook.selected, glass: MiniBoxTheme.GlassShell.selected) }
+        let hover = isHovering ? 0.45 : 0
+        return MiniBoxGlassAwareFill(solid: SettingsLook.selected.opacity(hover), glass: Color.white.opacity(hover * 0.12))
+    }
 }
 
 private struct SettingGroupView: View {
@@ -259,12 +270,61 @@ private struct SettingGroupView: View {
     let isSearch: Bool
     @Environment(\.miniboxScale) private var scale
     private var context: SettingsContext { navigation.context }
+    @State private var advanced = false
 
     var body: some View {
+        if group.entries.first?.id.hasPrefix("ai-cli-") == true {
+            VStack(alignment: .leading, spacing: scale.space(10)) {
+                let clis = group.entries.compactMap { MiniBoxCLI(rawValue: String($0.id.dropFirst(7))) }
+                let missing = clis.filter { context.jobs.connections[$0]?.state == .missing }
+                if missing.count < clis.count || context.jobs.connected.isEmpty {
+                    // Both sit straight on the glass: each wears the label plate, like every other group title (R18, W15K).
+                    HStack {
+                        Text(group.title).font(scale.font(15, weight: .semibold)).miniBoxGlassLabel()
+                        Spacer()
+                        if group.title == "Conectados" || context.jobs.connected.isEmpty {
+                            Button("Atualizar") { Task { await context.jobs.refresh() } }.buttonStyle(SettingsButtonStyle(kind: .quiet))
+                                .miniBoxGlassLabel()
+                        }
+                    }
+                }
+                cards(clis.filter { !missing.contains($0) })
+                if !missing.isEmpty {
+                    DisclosureGroup("Outros CLIs (não instalados)", isExpanded: $advanced) {
+                        cards(missing)
+                    }
+                    .disclosureGroupStyle(SettingsGlassDisclosure())
+                    .font(scale.font(.body))
+                    .onChange(of: navigation.target, initial: true) {
+                        if missing.contains(where: { navigation.target == "ai-cli-" + $0.id }) { advanced = true }
+                    }
+                }
+            }
+        } else if group.entries.first?.id.hasPrefix("key-") == true {
+            DisclosureGroup("Avançado · Chaves de API", isExpanded: $advanced) { rows }
+                .disclosureGroupStyle(SettingsGlassDisclosure())
+                .onChange(of: navigation.target, initial: true) { if navigation.target?.hasPrefix("key-") == true { advanced = true } }
+        } else {
+            rows
+        }
+    }
+
+    private func cards(_ clis: [MiniBoxCLI]) -> some View {
+        ForEach(clis) { cli in
+            AIProviderCard(context: context, cli: cli)
+                .background(SettingsGlass.card, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card))
+                .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card).strokeBorder(SettingsGlass.rim)).id("ai-cli-" + cli.id)
+        }
+    }
+
+    private var rows: some View {
         VStack(alignment: .leading, spacing: scale.space(8)) {
             HStack(spacing: 6) {
-                Text(group.title).font(scale.font(14, weight: .semibold))
-                if isSearch { Text("em \(group.pane.title)").font(scale.font(13)).foregroundStyle(SettingsLook.muted) }
+                HStack(spacing: 6) {
+                    Text(group.title).font(scale.font(14, weight: .semibold))
+                    if isSearch { Text("em \(group.pane.title)").font(scale.font(13)).foregroundStyle(SettingsLook.muted) }
+                }
+                .miniBoxGlassLabel()
                 Spacer(minLength: 8)
                 if !isSearch { groupButton }
             }
@@ -275,12 +335,22 @@ private struct SettingGroupView: View {
                     if entry.id != group.entries.first?.id {
                         Rectangle().fill(SettingsLook.line).frame(height: 1).padding(.leading, scale.space(16))
                     }
-                    SettingRow(entry: entry, navigation: navigation).id(entry.id)
+                    if entry.id == "ai-mcp" {
+                        MCPSettings(context: context).id(entry.id)
+                    } else if entry.id == SettingEntry.imageStudioID {
+                        ImageStudioSettingsView(context: context).id(entry.id)
+                    } else if entry.id == SettingEntry.replay.id {
+                        ReplaySettingsView().id(entry.id)
+                    } else if entry.id == SettingEntry.styleID {
+                        StyleSettingsView(context: context).id(entry.id)
+                    } else {
+                        SettingRow(entry: entry, navigation: navigation).id(entry.id)
+                    }
                 }
             }
-            .background(SettingsLook.card, in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(SettingsLook.line))
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .background(SettingsGlass.card, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card))
+            .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card).strokeBorder(SettingsGlass.rim))
+            .clipShape(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card))
         }
     }
 
@@ -297,5 +367,50 @@ private struct SettingGroupView: View {
                 .buttonStyle(SettingsButtonStyle(kind: .normal)).disabled(isTesting)
         default: EmptyView()
         }
+    }
+}
+
+/// Settings cards: solid in a window of their own, smoked glass with a top-lit rim on the main window's glass.
+/// A disclosure that sits straight on the glass of the main window: its chevron and title share the label plate, so
+/// they keep 4.5:1 over a light desktop at Vidro and Fosco (R18). The system style drew both on bare glass (1.3:1, W15K).
+struct SettingsGlassDisclosure: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
+
+    private struct Face: View {
+        let configuration: DisclosureGroupStyleConfiguration
+        @Environment(\.miniboxScale) private var scale
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: scale.space(8)) {
+                Button {
+                    withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.settle) { configuration.isExpanded.toggle() }
+                } label: {
+                    HStack(spacing: scale.space(6)) {
+                        Image(systemName: "chevron.right").font(scale.font(11, weight: .semibold))
+                            .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0))
+                        configuration.label
+                    }
+                    .foregroundStyle(SettingsLook.ink)
+                    .frame(minHeight: max(28, 28 * scale.text))
+                    .contentShape(Rectangle())
+                    .miniBoxGlassLabel()
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(configuration.isExpanded ? "Aberto" : "Fechado")
+                if configuration.isExpanded { configuration.content }
+            }
+        }
+    }
+}
+
+private enum SettingsGlass {
+    static let card = MiniBoxGlassAwareFill(solid: SettingsLook.card, glass: MiniBoxTheme.GlassShell.card)
+    static let rim = SettingsGlassRim()
+}
+
+private struct SettingsGlassRim: ShapeStyle {
+    func resolve(in environment: EnvironmentValues) -> AnyShapeStyle {
+        environment.miniboxIsGlassShell ? AnyShapeStyle(MiniBoxTheme.GlassShell.cardRim) : AnyShapeStyle(SettingsLook.line)
     }
 }

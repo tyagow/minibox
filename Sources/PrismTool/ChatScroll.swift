@@ -25,8 +25,13 @@ struct PrismStickyScroll<Content: View>: View {
     let anchor: String
     let turn: PrismConversationTurn?
     var count = 1
+    /// A turn to bring to the top, after a search opened it.
+    var focus: ChatTurnFocus?
+    /// The width of the page under the turns. The jump pill sits on the page's trailing edge, not on the window's.
+    var pageWidth: CGFloat = .infinity
     @ViewBuilder let content: Content
     @Environment(\.miniboxScale) private var metrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(PrismCardSession.autoScrollDefaultsKey) private var autoScrollOnFinish = true
     @State private var away = false
     @State private var jump = 0
@@ -43,7 +48,18 @@ struct PrismStickyScroll<Content: View>: View {
                                              away: $away) { proxy.scrollTo(anchor, anchor: .bottom) }
                 }
             }
-            .overlay(alignment: .bottomTrailing) {
+            // The turns fade under the top and bottom edges instead of being cut by a straight line.
+            .mask { ChatScrollEdgeMask(height: metrics.space(16)) }
+            .task(id: focus?.token) {
+                // Wait for the new conversation's first layout, then go to the turn the search found.
+                guard let focus else { return }
+                for delay in [120, 260] {
+                    try? await Task.sleep(for: .milliseconds(delay))
+                    guard !Task.isCancelled else { return }
+                    proxy.scrollTo(focus.turn, anchor: .top)
+                }
+            }
+            .overlay(alignment: .bottom) {
                 if away || !autoScrollOnFinish {
                     HStack(spacing: metrics.space(6)) {
                         if away {
@@ -53,7 +69,7 @@ struct PrismStickyScroll<Content: View>: View {
                                     if turn?.isRunning == true {
                                         Text("Nova resposta")
                                         Image(systemName: "circle.fill")
-                                            .font(.system(size: metrics.icon(6)))
+                                            .font(metrics.iconFont(6))
                                             .foregroundStyle(prismAccent)
                                             .symbolEffect(.pulse, options: .repeating)
                                     } else {
@@ -61,29 +77,37 @@ struct PrismStickyScroll<Content: View>: View {
                                     }
                                 }
                             }
-                            Divider().frame(height: metrics.space(12))
+                            Capsule().fill(MiniBoxTheme.Obsidian.lineStrong).frame(width: 1, height: metrics.space(12))
                         }
                         Button {
                             autoScrollOnFinish.toggle()
                         } label: {
                             Image(systemName: autoScrollOnFinish ? "lock.fill" : "lock.open")
-                                .foregroundStyle(.white.opacity(0.72))
-                                .frame(width: metrics.controlHeight(20), height: metrics.controlHeight(22))
+                                .foregroundStyle(MiniBoxTheme.Obsidian.muted)
+                                .frame(width: metrics.controlHeight(24), height: metrics.controlHeight(24)).contentShape(Circle())
                         }
-                        .help(autoScrollOnFinish ? "Pausar rolagem automática" : "Seguir novas respostas")
+                        .miniBoxIconLabel(name: autoScrollOnFinish ? "Pausar rolagem automática" : "Seguir novas respostas")
                     }
                     .buttonStyle(.plain)
-                    .font(metrics.font(11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.92))
-                    .padding(.leading, metrics.space(away ? 12 : 6))
-                    .padding(.trailing, metrics.space(6))
-                    .padding(.vertical, metrics.space(3))
-                    .background(Capsule().fill(Color(white: 0.105)))
-                    .overlay(Capsule().strokeBorder(.white.opacity(0.14), lineWidth: 0.75))
+                    .font(metrics.font(.caption).weight(.medium))
+                    .foregroundStyle(MiniBoxTheme.Obsidian.ink)
+                    .padding(.leading, metrics.space(away ? 12 : 4))
+                    .padding(.trailing, metrics.space(4))
+                    .padding(.vertical, metrics.space(4))
+                    .background { MiniBoxGlassBackdrop(.popover, blurs: false).clipShape(Capsule()) }
+                    .overlay(Capsule().strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 0.75))
                     .shadow(color: .black.opacity(0.32), radius: 8, y: 3)
                     .padding(metrics.space(12))
+                    // On the page, like the source card and the composer: at a wide window the scroll view is much
+                    // wider than the reading column, and its right edge left the pill floating outside the page.
+                    .frame(maxWidth: pageWidth, alignment: .trailing)
+                    .padding(.horizontal, metrics.space(ChatStyle.Thread.pageMargin))
+                    .frame(maxWidth: .infinity)
+                    .transition(.opacity)
                 }
             }
+            // The pill fades in and out where it stands, never a hard cut.
+            .animation(reduceMotion ? nil : MiniBoxTheme.Motion.fade, value: away || !autoScrollOnFinish)
         }
     }
 }

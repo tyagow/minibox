@@ -3,6 +3,9 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_NAME="MiniBox"
+# The name people see (menu bar, permission prompts, the macOS capture indicator). The bundle, the binary and
+# /Applications/MiniBox.app keep their names so permissions and the updater keep working.
+DISPLAY_NAME="Veto"
 BUNDLE_ID="com.tiago.minibox"
 DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/${APP_NAME}.app"
@@ -77,6 +80,16 @@ cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/${APP_NAME}"
 strip -x "$APP_BUNDLE/Contents/MacOS/${APP_NAME}"
 chmod +x "$APP_BUNDLE/Contents/MacOS/${APP_NAME}"
 
+# MiniBoxAgentSkillInstaller copies these into ~/.minibox/bin for agent hooks and listeners.
+for helper in minibox-listen.sh minibox-hook.sh; do
+  install -m 0755 "$ROOT_DIR/scripts/$helper" "$APP_BUNDLE/Contents/Resources/$helper"
+done
+
+# Builds do Veto (docs/BUILDS.md): what changed and how to test, shown in Ajustes → Versão → O que mudou.
+BUILD_DATE="$(date '+%d/%m/%Y %H:%M')"
+BUILD_NOTES_STATE="$(python3 "$ROOT_DIR/scripts/build-notes.py" "$ROOT_DIR/docs/BUILDS.md" \
+  "$APP_BUNDLE/Contents/Resources/BUILDS.md" "$BUILD_NUMBER" "$BUILD_DATE")"
+
 echo "==> Generating AppIcon.icns..."
 ICONSET_DIR="$DIST_DIR/AppIcon.iconset"
 rm -rf "$ICONSET_DIR"
@@ -100,9 +113,9 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>${APP_NAME}</string>
+    <string>${DISPLAY_NAME}</string>
     <key>CFBundleDisplayName</key>
-    <string>${APP_NAME}</string>
+    <string>${DISPLAY_NAME}</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -121,11 +134,11 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSScreenCaptureUsageDescription</key>
-    <string>MiniBox uses Screen Recording permission for its SnapShot screenshot and annotation mini-app.</string>
+    <string>Veto uses Screen Recording for screenshots you take and, only while you turn it on, for Replay.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>MiniBox uses the microphone for optional voice commands in the Ticker HUD Assistant.</string>
+    <string>Veto uses the microphone only when you dictate to the Radar or the Chat.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
-    <string>MiniBox uses macOS Speech Recognition to transcribe optional voice commands for Ticker HUD layouts and widget filters.</string>
+    <string>Veto uses Speech Recognition to turn what you dictate into text.</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
@@ -201,4 +214,11 @@ if [[ "$INSTALL_TO_APPLICATIONS" == "true" ]]; then
     mv "$STAGED_APP" "$TARGET_APP"
   fi
   echo "==> Installed: ${TARGET_APP}"
+  if [[ "$BUILD_NOTES_STATE" == "stamped" ]]; then
+    python3 "$ROOT_DIR/scripts/build-notes.py" "$ROOT_DIR/docs/BUILDS.md" "$ROOT_DIR/docs/BUILDS.md" \
+      "$BUILD_NUMBER" "$BUILD_DATE" --fresh >/dev/null
+    echo "==> docs/BUILDS.md: build ${BUILD_NUMBER} recorded. Commit it and post the entry on the Radar."
+  else
+    echo "WARNING: docs/BUILDS.md has nothing under 'Próximo build'. Write what changed and how to test, then reinstall." >&2
+  fi
 fi

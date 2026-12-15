@@ -34,8 +34,9 @@ public final class AudioBriefPlayerHUDController: NSObject, NSWindowDelegate {
     private var generationTask: Task<Void, Never>?
 
     static let playbackOwner = "audiobrief"
-    private static let cardWidth: CGFloat = 380
-    private static let shadowInset: CGFloat = 24
+    private static let baseCardWidth: CGFloat = 384
+    /// The card grows with Tiago's text size, so its words keep the room they have at 1.0×.
+    private static var cardWidth: CGFloat { ceil(baseCardWidth * MiniBoxDisplayScale.shared.metrics.text) }
 
     public init(
         speechEngine: SpeechEngine,
@@ -357,7 +358,7 @@ public final class AudioBriefPlayerHUDController: NSObject, NSWindowDelegate {
             return
         }
 
-        let totalWidth = Self.cardWidth + Self.shadowInset * 2
+        let totalWidth = Self.cardWidth
         let initialHeight = desiredPanelHeight()
         let screen = activeScreen()
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -369,13 +370,12 @@ public final class AudioBriefPlayerHUDController: NSObject, NSWindowDelegate {
 
         let hudPanel = AudioBriefHUDPanel(
             contentRect: NSRect(origin: origin, size: NSSize(width: totalWidth, height: initialHeight)),
-            styleMask: [.borderless, .nonactivatingPanel],
+            styleMask: MiniBoxWindowPolicy.panelStyle,
             backing: .buffered,
             defer: false
         )
-        hudPanel.isOpaque = false
-        hudPanel.backgroundColor = .clear
-        hudPanel.hasShadow = false
+        hudPanel.title = "Narração"
+        MiniBoxWindowShellHost.prepare(hudPanel)
         hudPanel.level = .floating
         hudPanel.hidesOnDeactivate = false
         hudPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -388,8 +388,6 @@ public final class AudioBriefPlayerHUDController: NSObject, NSWindowDelegate {
             state: hudState,
             speechEngine: speechEngine,
             config: config,
-            cardWidth: Self.cardWidth,
-            shadowInset: Self.shadowInset,
             onTogglePlayPause: { [weak self] in self?.togglePlayPause() },
             onRestart: { [weak self] in self?.restartPlayback() },
             onStop: { [weak self] in self?.stopPlayback() },
@@ -403,7 +401,10 @@ public final class AudioBriefPlayerHUDController: NSObject, NSWindowDelegate {
             onDismiss: { [weak self] in self?.dismiss() }
         )
 
-        hudPanel.contentView = NSHostingView(rootView: rootView)
+        let host = NSHostingView(rootView: MiniBoxScaledRoot(rootView))
+        host.sizingOptions = []
+        hudPanel.contentView = host
+        MiniBoxWindowPolicy.shared.install(hudPanel, key: "minibox.prism.audio", minimum: hudPanel.frame.size)
         MiniBoxWindowDragInstaller.install(on: hudPanel)
         hudPanel.alphaValue = 0
         hudPanel.orderFrontRegardless()
@@ -426,12 +427,15 @@ public final class AudioBriefPlayerHUDController: NSObject, NSWindowDelegate {
         case .ready:
             baseCardHeight = hudState.showTranscript ? 362 : 212
         }
-        return baseCardHeight + Self.shadowInset * 2
+        return ceil(baseCardHeight * MiniBoxDisplayScale.shared.metrics.text / 8) * 8
     }
 
     private func updatePanelHeight() {
         guard let panel else { return }
-        let targetHeight = desiredPanelHeight()
+        let targetHeight = panel.frameRect(forContentRect: NSRect(x: 0, y: 0, width: Self.cardWidth, height: desiredPanelHeight())).height
+        let oldMinimum = panel.minSize.height
+        MiniBoxWindowPolicy.shared.updateMinimum(CGSize(width: Self.cardWidth, height: targetHeight), for: panel)
+        if panel.frame.height > oldMinimum && panel.frame.height >= targetHeight { return }
         var frame = panel.frame
         let delta = targetHeight - frame.height
         guard abs(delta) > 1 else { return }
@@ -439,7 +443,8 @@ public final class AudioBriefPlayerHUDController: NSObject, NSWindowDelegate {
         // Keep top edge anchored when expanding/collapsing downward
         frame.origin.y -= delta
         frame.size.height = targetHeight
-        panel.setFrame(frame, display: true, animate: true)
+        let fitted = MiniBoxWindowPlacement.fitOnScreens(frame, minimum: panel.minSize)
+        panel.setFrame(fitted, display: true, animate: true)
     }
 
     private func activeScreen() -> NSScreen? {
@@ -456,6 +461,11 @@ private final class AudioBriefHUDPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
+    /// AppKit may not split this titled panel across monitors stacked one above the other (MiniBoxWindowPlacement).
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        MiniBoxWindowPlacement.constrain(frameRect, in: self) { super.constrainFrameRect(frameRect, to: screen) }
+    }
+
     override func cancelOperation(_ sender: Any?) {
         onEscape?()
     }
@@ -463,12 +473,11 @@ private final class AudioBriefHUDPanel: NSPanel {
 
 // MARK: - Floating HUD SwiftUI View
 
-private struct AudioBriefPlayerHUDView: View {
+struct AudioBriefPlayerHUDView: View {
+    @Environment(\.miniboxScale) private var metrics
     let state: AudioBriefHUDState
     let speechEngine: SpeechEngine
     let config: AudioBriefConfigStore
-    let cardWidth: CGFloat
-    let shadowInset: CGFloat
 
     let onTogglePlayPause: () -> Void
     let onRestart: () -> Void
@@ -490,7 +499,7 @@ private struct AudioBriefPlayerHUDView: View {
         if let input = state.input {
             return "\(input.sourceAppName) · \(input.wordCount)w"
         }
-        return state.record?.sourceAppName ?? "MiniBox"
+        return state.record?.sourceAppName ?? "Veto"
     }
 
     private var languageBadge: String {
@@ -519,7 +528,7 @@ private struct AudioBriefPlayerHUDView: View {
                     playbackProgressSection
                 } else {
                     Label("Outra narração em andamento", systemImage: "waveform")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(metrics.font(10)).foregroundStyle(.secondary)
                 }
                 voiceRow
                 transportRow
@@ -532,15 +541,14 @@ private struct AudioBriefPlayerHUDView: View {
         .padding(.horizontal, 16)
         .padding(.top, 6)
         .padding(.bottom, 14)
-        .frame(width: cardWidth)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .miniAppFloatingCard(
-            cornerRadius: MiniBoxTheme.radiusLG,
+            cornerRadius: MiniBoxWindowLayout.cornerRadius,
             showsDragHandle: true,
             darkChrome: true
         )
         .miniBoxWindowDragHandle()
         .preferredColorScheme(.dark)
-        .padding(shadowInset)
     }
 
     // MARK: - Header Row
@@ -553,7 +561,7 @@ private struct AudioBriefPlayerHUDView: View {
                     .frame(width: 30, height: 30)
 
                 Image(systemName: "waveform.circle.fill")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: 16, weight: .semibold))  // fixed: glyph fills a 30 pt badge
                     .foregroundStyle(AudioBriefTheme.accent)
                     .symbolEffect(.pulse, options: .repeating, isActive: isSpeaking)
             }
@@ -561,7 +569,7 @@ private struct AudioBriefPlayerHUDView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text("AudioBrief")
-                        .font(.system(size: 13, weight: .bold))
+                        .font(metrics.font(13, weight: .bold))
                         .foregroundStyle(.white)
 
                     Menu {
@@ -577,32 +585,20 @@ private struct AudioBriefPlayerHUDView: View {
                             }
                         }
                     } label: {
-                        HStack(spacing: 3) {
-                            Text(config.languageMode == .auto ? "AUTO · \(languageBadge)" : languageBadge)
-                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 7, weight: .bold))
-                        }
-                        .foregroundStyle(AudioBriefTheme.accent)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(AudioBriefTheme.accent.opacity(0.18))
-                        )
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .strokeBorder(AudioBriefTheme.accent.opacity(0.35), lineWidth: 0.6)
+                        AudioBriefMenuLabel(
+                            title: config.languageMode == .auto ? "AUTO · \(languageBadge)" : languageBadge,
+                            form: .badge,
+                            ink: AudioBriefTheme.accent
                         )
                     }
-                    .menuStyle(.borderlessButton)
+                    .audioBriefMenuStyle()
                     .fixedSize()
                     .disabled(!canPlay)
                     .help("Switch briefing language (Auto / PT-BR / English)")
 
                     if state.record?.usedFallback == true {
                         Text("DIRECT")
-                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                            .font(metrics.font(9, weight: .semibold, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.72))
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1.5)
@@ -611,7 +607,7 @@ private struct AudioBriefPlayerHUDView: View {
                 }
 
                 Text(sourceLabel)
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .font(metrics.font(10.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.62))
                     .lineLimit(1)
             }
@@ -620,13 +616,13 @@ private struct AudioBriefPlayerHUDView: View {
 
             Button(action: onDismiss) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 10.5, weight: .bold))
+                    .font(.system(size: 10.5, weight: .bold))  // fixed: glyph fills a 24 pt close button
                     .foregroundStyle(.white.opacity(0.68))
                     .frame(width: 24, height: 24)
                     .background(Circle().fill(Color.white.opacity(0.08)))
             }
             .buttonStyle(.plain)
-            .help("Stop & close (Esc)")
+            .miniBoxIconLabel(name: "Parar e fechar", shortcut: "Esc", side: .bottom)
         }
     }
 
@@ -640,7 +636,7 @@ private struct AudioBriefPlayerHUDView: View {
                     .tint(AudioBriefTheme.accent)
 
                 Text(status)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(metrics.font(12, weight: .medium))
                     .foregroundStyle(.white.opacity(0.86))
                     .lineLimit(1)
 
@@ -648,17 +644,17 @@ private struct AudioBriefPlayerHUDView: View {
             }
 
             HStack {
-                Text("Resting your eyes — playback starts automatically.")
-                    .font(.system(size: 10.5))
+                Text("Pode descansar os olhos. O áudio começa sozinho.")
+                    .font(metrics.font(10.5))
                     .foregroundStyle(.white.opacity(0.5))
 
                 Spacer()
 
-                Button("Read Direct") {
+                Button("Ler agora") {
                     onSpeakFallback()
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(metrics.font(10.5, weight: .semibold))
                 .foregroundStyle(AudioBriefTheme.accent)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
@@ -667,11 +663,11 @@ private struct AudioBriefPlayerHUDView: View {
         }
         .padding(11)
         .background(
-            RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
+            RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                 .fill(Color.white.opacity(0.06))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
+            RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                 .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7)
         )
     }
@@ -682,12 +678,12 @@ private struct AudioBriefPlayerHUDView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: isOffline ? "bolt.slash.fill" : "exclamationmark.triangle.fill")
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(metrics.font(12.5, weight: .semibold))
                     .foregroundStyle(AudioBriefTheme.accent)
                     .padding(.top, 1)
 
                 Text(message)
-                    .font(.system(size: 11.5))
+                    .font(metrics.font(11.5))
                     .foregroundStyle(.white.opacity(0.86))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -696,15 +692,15 @@ private struct AudioBriefPlayerHUDView: View {
                 Button(action: onSpeakFallback) {
                     HStack(spacing: 5) {
                         Image(systemName: "speaker.wave.2.fill")
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(metrics.font(10.5, weight: .semibold))
                         Text("Read Trimmed Excerpt")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(metrics.font(11.5, weight: .semibold))
                     }
                     .foregroundStyle(.black.opacity(0.9))
                     .padding(.horizontal, 11)
                     .padding(.vertical, 6)
                     .background(
-                        RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
+                        RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                             .fill(AudioBriefTheme.accent)
                     )
                 }
@@ -712,12 +708,12 @@ private struct AudioBriefPlayerHUDView: View {
 
                 Button(action: onRetry) {
                     Text("Retry Splash")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(metrics.font(11.5, weight: .medium))
                         .foregroundStyle(.white.opacity(0.82))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .background(
-                            RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
+                            RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                                 .fill(Color.white.opacity(0.10))
                         )
                 }
@@ -728,11 +724,11 @@ private struct AudioBriefPlayerHUDView: View {
         }
         .padding(11)
         .background(
-            RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
+            RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                 .fill(AudioBriefTheme.accent.opacity(0.10))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
+            RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                 .strokeBorder(AudioBriefTheme.accent.opacity(0.28), lineWidth: 0.8)
         )
     }
@@ -744,17 +740,24 @@ private struct AudioBriefPlayerHUDView: View {
     private var voiceRow: some View {
         let language = state.record?.languageCode ?? state.detectedLanguageCode
         return HStack(spacing: 6) {
-            Picker("Provedor", selection: Binding(get: { config.voiceProvider }, set: { provider in
-                guard config.voiceProvider != provider else { return }
-                config.voiceProvider = provider
-                onRestart()
-            })) {
-                ForEach(AudioBriefVoiceProvider.allCases) { Text($0.shortBadge).tag($0) }
+            Menu {
+                Picker("Provedor", selection: Binding(get: { config.voiceProvider }, set: { provider in
+                    guard config.voiceProvider != provider else { return }
+                    config.voiceProvider = provider
+                    onRestart()
+                })) {
+                    ForEach(AudioBriefVoiceProvider.allCases) { Text($0.shortBadge).tag($0) }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            } label: {
+                AudioBriefMenuLabel(title: config.voiceProvider.shortBadge)
             }
-            .labelsHidden()
-            .frame(width: 102)
+            .audioBriefMenuStyle()
+            .accessibilityLabel("Provedor")
+            .frame(width: 102 * metrics.text)
             Text(language.lowercased().hasPrefix("pt") ? "PT-BR" : "EN-US")
-                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .font(metrics.font(10, weight: .medium, design: .monospaced))
                 .foregroundStyle(AudioBriefTheme.accent)
             AudioBriefVoicePicker(config: config, languageCode: language, onSelection: onRestart)
                 .frame(minWidth: 0, maxWidth: .infinity)
@@ -799,12 +802,12 @@ private struct AudioBriefPlayerHUDView: View {
                 }
 
                 Text(statusLabel)
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(metrics.font(10.5, weight: .medium))
                     .foregroundStyle(.white.opacity(0.78))
 
                 if !speechEngine.activeVoiceName.isEmpty {
                     Text("· \(speechEngine.activeVoiceName) (\(speechEngine.activeVoiceQuality))")
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(metrics.font(10, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.50))
                         .lineLimit(1)
                 }
@@ -813,16 +816,17 @@ private struct AudioBriefPlayerHUDView: View {
 
                 if let record = state.record {
                     Text("~\(record.estimatedSeconds)s · \(record.wordCount)w")
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .font(metrics.font(10, weight: .medium, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.56))
                 }
             }
 
-            if let fallbackNotice = speechEngine.lastFallbackNotice {
-                Text(fallbackNotice)
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(AudioBriefTheme.accent.opacity(0.85))
-                    .lineLimit(1)
+            if let failure = speechEngine.lastError {
+                Text(failure)
+                    .font(metrics.font(9.5))
+                    .foregroundStyle(MiniBoxTheme.actionToken(for: .warning).foregroundColor)
+                    .lineLimit(2)
+                    .help(failure)
             }
         }
     }
@@ -853,9 +857,9 @@ private struct AudioBriefPlayerHUDView: View {
             Button(action: onTogglePlayPause) {
                 HStack(spacing: 6) {
                     Image(systemName: speechEngine.state == .synthesizing ? "stop.fill" : (isSpeaking ? "pause.fill" : "play.fill"))
-                        .font(.system(size: 11.5, weight: .bold))
+                        .font(metrics.font(11.5, weight: .bold))
                     Text(speechEngine.state == .synthesizing ? "Cancel" : (isSpeaking ? "Pause" : (speechEngine.state == .paused ? "Resume" : "Play")))
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(metrics.font(12, weight: .semibold))
                 }
                 .foregroundStyle(.black.opacity(0.92))
                 .padding(.horizontal, 13)
@@ -869,9 +873,9 @@ private struct AudioBriefPlayerHUDView: View {
             .disabled(!canPlay)
             .help("Play or Pause briefing")
 
-            hudControlButton(symbol: "gobackward", help: "Restart from beginning", action: onRestart)
+            hudControlButton(symbol: "gobackward", help: "Ouvir desde o início", action: onRestart)
                 .disabled(!canPlay)
-            hudControlButton(symbol: "stop.fill", help: "Stop playback", action: onStop)
+            hudControlButton(symbol: "stop.fill", help: "Parar", action: onStop)
                 .disabled(!canPlay)
 
             Spacer(minLength: 6)
@@ -879,12 +883,14 @@ private struct AudioBriefPlayerHUDView: View {
             // Speed Pill (1.0× / 1.2× / 1.4×)
             Button(action: onCycleSpeed) {
                 Text(config.speedPreset.label)
-                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .font(metrics.font(10.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.88))
                     .padding(.horizontal, 8.5)
                     .padding(.vertical, 5)
-                    .background(Capsule().fill(Color.white.opacity(0.10)))
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7))
+                    // Circular ends: the default continuous capsule flattens its ends and the hairline drew there as
+                    // two 1-px vertical lines beside the pill.
+                    .background(Capsule(style: .circular).fill(Color.white.opacity(0.10)))
+                    .overlay(Capsule(style: .circular).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7))
             }
             .buttonStyle(.plain)
             .disabled(!canPlay)
@@ -894,14 +900,14 @@ private struct AudioBriefPlayerHUDView: View {
             hudControlButton(
                 symbol: "square.and.arrow.up",
                 tint: state.record?.audioFileURL != nil ? AudioBriefTheme.accent : .white.opacity(0.82),
-                help: "Copy MP3 audio file to clipboard (⌘V in Slack, WhatsApp, Finder)",
+                help: "Copiar áudio em MP3",
                 action: onCopyAudio
             )
 
             // Copy Script
             hudControlButton(
                 symbol: "doc.on.doc",
-                help: "Copy spoken script text",
+                help: "Copiar texto",
                 action: onCopyScript
             )
 
@@ -909,7 +915,7 @@ private struct AudioBriefPlayerHUDView: View {
             hudControlButton(
                 symbol: state.showTranscript ? "chevron.up" : "text.alignleft",
                 tint: state.showTranscript ? AudioBriefTheme.accent : .white.opacity(0.80),
-                help: state.showTranscript ? "Hide script transcript" : "Show script transcript",
+                help: state.showTranscript ? "Ocultar transcrição" : "Mostrar transcrição",
                 action: onToggleTranscript
             )
         }
@@ -923,14 +929,14 @@ private struct AudioBriefPlayerHUDView: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 11.5, weight: .semibold))
+                .font(.system(size: 11.5, weight: .semibold))  // fixed: glyph fills a 28 pt button
                 .foregroundStyle(tint)
                 .frame(width: 28, height: 28)
                 .background(Circle().fill(Color.white.opacity(0.08)))
                 .overlay(Circle().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
         }
         .buttonStyle(.plain)
-        .help(help)
+        .miniBoxIconLabel(name: help)
     }
 
     // MARK: - Collapsible Transcript Drawer
@@ -943,20 +949,20 @@ private struct AudioBriefPlayerHUDView: View {
 
             HStack {
                 Text("SPOKEN SCRIPT")
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(metrics.font(9.5, weight: .semibold))
                     .tracking(0.8)
                     .foregroundStyle(.white.opacity(0.52))
                 Spacer()
                 if let latencyMs = state.latencyMs {
                     Text("\(latencyMs)ms")
-                        .font(.system(size: 9.5, design: .monospaced))
+                        .font(metrics.font(9.5, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.42))
                 }
             }
 
             ScrollView {
                 Text(script)
-                    .font(.system(size: 12, weight: .regular))
+                    .font(metrics.font(12, weight: .regular))
                     .lineSpacing(3.5)
                     .foregroundStyle(.white.opacity(0.88))
                     .textSelection(.enabled)
@@ -965,11 +971,11 @@ private struct AudioBriefPlayerHUDView: View {
             .frame(height: 110)
             .padding(9)
             .background(
-                RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
+                RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                     .fill(Color.black.opacity(0.28))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
+                RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                     .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.7)
             )
         }

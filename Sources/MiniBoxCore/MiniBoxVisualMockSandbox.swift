@@ -5,6 +5,8 @@ import WebKit
 
 public enum MiniBoxVisualMockKind: String, Codable, Equatable, Hashable, Sendable {
     case html, svg, imageBase64 = "image_base64", imageFile = "image_file"
+
+    public var isImage: Bool { self == .imageBase64 || self == .imageFile }
 }
 
 // Encode the wire format in snake_case. Also accept Swift property names from local callers.
@@ -275,12 +277,20 @@ public struct MiniBoxOfflineMockWebView: NSViewRepresentable {
 
 @MainActor
 public struct MiniBoxVisualMockReviewView: View {
+    @Environment(\.miniboxIsGlassShell) private var isGlass
     @Environment(\.miniboxScale) private var scale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var variantSwitchNS
     private let mock: MiniBoxVisualMock
     let isStageMode: Bool
     private let onToggleTheater: (() -> Void)?
+    /// Shows the "Expandir" button and opens the large viewer on a double click.
+    private let allowsViewer: Bool
+    /// Set only inside the large viewer (`MiniBoxVisualViewer`): free zoom and pan instead of Ajustar / 100%.
+    private let zoom: MiniBoxVisualZoomModel?
+    private let onCloseViewer: (() -> Void)?
+    private var isViewer: Bool { zoom != nil }
+    @State private var hostWindow = MiniBoxHostWindowBox()
     @Binding private var selectedVariantID: String
     @Binding private var pins: [MiniBoxVisualPin]
     @State private var commenting = true
@@ -300,19 +310,37 @@ public struct MiniBoxVisualMockReviewView: View {
     private let coral = MiniBoxTheme.actionToken(for: .destructive)
     private let neutral = MiniBoxTheme.actionToken(for: .secondary)
     private let positive = MiniBoxTheme.actionToken(for: .positive)
-    private let panel = Color(red: 19/255, green: 22/255, blue: 30/255)
-    private let inset = Color(red: 26/255, green: 30/255, blue: 40/255)
-    private let canvasColor = Color(red: 11/255, green: 13/255, blue: 18/255)
-    private let muted = Color(red: 163/255, green: 172/255, blue: 188/255)
+    private var selection: Color { isGlass ? Color.white.opacity(0.13) : positive.backgroundColor }
+    private var selectedInk: Color { isGlass ? .white : positive.foregroundColor }
+    private var panel: Color { isGlass ? Color.white.opacity(0.05) : Color(red: 19/255, green: 22/255, blue: 30/255) }
+    private var inset: Color { isGlass ? Color.white.opacity(0.085) : Color(red: 26/255, green: 30/255, blue: 40/255) }
+    private var canvasColor: Color { isGlass ? MiniBoxTheme.GlassShell.tintSRGB.color.opacity(0.22) : Color(red: 11/255, green: 13/255, blue: 18/255) }
+    private var muted: Color { isGlass ? Color.white.opacity(0.84) : Color(red: 163/255, green: 172/255, blue: 188/255) }
     private nonisolated static let categories = ["Layout", "Texto", "Fluxo", "Visual"]
 
     public init(mock: MiniBoxVisualMock, selectedVariantID: Binding<String>, pins: Binding<[MiniBoxVisualPin]>,
-                isStageMode: Bool = false, onToggleTheater: (() -> Void)? = nil) {
+                isStageMode: Bool = false, onToggleTheater: (() -> Void)? = nil, allowsViewer: Bool = true) {
         self.mock = mock
         self._selectedVariantID = selectedVariantID
         self._pins = pins
         self.isStageMode = isStageMode
         self.onToggleTheater = onToggleTheater
+        self.allowsViewer = allowsViewer
+        self.zoom = nil
+        self.onCloseViewer = nil
+    }
+
+    /// The large viewer: the same option, pins and tools, with zoom from 25% to 800% and a close button.
+    public init(viewerMock mock: MiniBoxVisualMock, selectedVariantID: Binding<String>, pins: Binding<[MiniBoxVisualPin]>,
+                zoom: MiniBoxVisualZoomModel, onClose: @escaping () -> Void) {
+        self.mock = mock
+        self._selectedVariantID = selectedVariantID
+        self._pins = pins
+        self.isStageMode = true
+        self.onToggleTheater = nil
+        self.allowsViewer = false
+        self.zoom = zoom
+        self.onCloseViewer = onClose
     }
 
     init(mock: MiniBoxVisualMock, selectedVariantID: Binding<String>, pins: Binding<[MiniBoxVisualPin]>,
@@ -358,11 +386,22 @@ public struct MiniBoxVisualMockReviewView: View {
     }
 
     @State private var containerWidth: CGFloat = 820
-    private var motion: Animation? { reduceMotion ? nil : .spring(duration: 0.24) }
+    private var motion: Animation? { reduceMotion ? nil : MiniBoxTheme.Motion.settle }
     private var viewport: CGSize { CGSize(width: mock.viewportWidth, height: mock.viewportHeight) }
 
+    /// The canvas height of a card: the visual at the card's full width, in its own proportions, so it never sits as a
+    /// small thumbnail in a wide card. Very tall visuals stop at a height that leaves the decision in view.
+    nonisolated static func inlineCanvasHeight(width: CGFloat, viewport: CGSize, glassCard: Bool) -> CGFloat {
+        guard viewport.width > 0, width > 0 else { return glassCard ? 220 : 300 }
+        let proportional = (width - 24) * viewport.height / viewport.width + 24
+        return glassCard ? min(560, max(220, proportional)) : min(620, max(300, proportional))
+    }
+
     public var body: some View {
-        let height = min(580, max(380, viewport.height * 0.85))
+        // The note line of the option sits above the canvas inside the same height: give it its room on top.
+        let hasNote = comparison == nil && !(selected.notes?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let height = Self.inlineCanvasHeight(width: containerWidth, viewport: viewport, glassCard: isGlass && !isStageMode)
+            + (hasNote ? scale.controlHeight(36) : 0)
         let showsSideRail = rail && containerWidth >= 660
         VStack(spacing: 0) {
             toolbar
@@ -371,16 +410,24 @@ public struct MiniBoxVisualMockReviewView: View {
                 VStack(spacing: 0) {
                     subtitle
                     GeometryReader { proxy in
-                        workspace(available: proxy.size)
+                        if let zoom {
+                            zoomWorkspace(available: proxy.size, zoom: zoom)
+                        } else {
+                            workspace(available: proxy.size)
+                        }
                     }
                     .background(canvasColor)
+                    .overlay(alignment: .topTrailing) {
+                        if allowsViewer && !isViewer { expandButton.padding(MiniBoxTheme.Space.s2) }
+                    }
                 }
                 if showsSideRail {
                     Divider()
                     commentRail.frame(width: 264)
                 }
             }
-            .frame(minHeight: isStageMode ? 240 : height, idealHeight: height)
+            .frame(minHeight: isViewer ? 240 : isStageMode ? 240 : height, idealHeight: isViewer ? nil : height,
+                   maxHeight: isViewer ? .infinity : nil)
             if !showsSideRail && !comments.isEmpty {
                 Divider()
                 commentList.fixedSize(horizontal: false, vertical: true)
@@ -390,8 +437,9 @@ public struct MiniBoxVisualMockReviewView: View {
             if w > 0, w != containerWidth { containerWidth = w }
         }
         .background(panel)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(neutral.borderColor).allowsHitTesting(false) }
+        .background(MiniBoxHostWindowReader(box: hostWindow))
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(neutral.borderColor).allowsHitTesting(false) }
         .environment(\.colorScheme, .dark)
         .font(scale.font(.callout))
         .foregroundStyle(neutral.foregroundColor)
@@ -433,22 +481,22 @@ public struct MiniBoxVisualMockReviewView: View {
                 let label = variant.label.trimmingCharacters(in: .whitespacesAndNewlines)
                 Button { select(variant.id) } label: {
                     HStack(spacing: 6) {
-                        Text(key).bold().foregroundStyle(active ? mint.backgroundColor : muted)
+                        Text(key).bold().foregroundStyle(active ? (isGlass ? .white : mint.backgroundColor) : muted)
                         if !label.isEmpty && label.uppercased() != key {
-                            Text(label).lineLimit(1).frame(maxWidth: 118, alignment: .leading)
+                            Text(label).fixedSize()
                         }
                         if count > 0 {
                             Text("\(count)").font(scale.font(10, weight: .bold)).monospacedDigit()
                                 .padding(.horizontal, 5).padding(.vertical, 2)
-                                .foregroundStyle(active ? positive.foregroundColor : muted)
-                                .background(active ? positive.backgroundColor : inset, in: Capsule())
+                                .foregroundStyle(active ? selectedInk : muted)
+                                .background(active ? selection : inset, in: Capsule())
                         }
                     }
                     .font(scale.font(12, weight: .semibold))
                     .padding(.horizontal, 10).frame(minWidth: 30, minHeight: scale.controlHeight(30))
                     .background {
                         if active {
-                            Capsule().fill(neutral.backgroundColor)
+                            Capsule().fill(isGlass ? Color.white.opacity(0.14) : neutral.backgroundColor)
                                 .overlay { Capsule().strokeBorder(neutral.borderColor) }
                                 .matchedGeometryEffect(id: "activeVariant", in: variantSwitchNS)
                         }
@@ -465,7 +513,7 @@ public struct MiniBoxVisualMockReviewView: View {
 
     private var controls: some View {
         HStack(spacing: 6) {
-            if canCompare {
+            if canCompare && !isViewer {
                 let active = comparison != nil
                 Button {
                     editing = nil
@@ -476,8 +524,8 @@ public struct MiniBoxVisualMockReviewView: View {
                 } label: {
                     Label(comparison.map { "Comparar \(letter(selected.id)) × \(letter($0.id))" } ?? "Comparar", systemImage: "rectangle.split.2x1")
                         .padding(.horizontal, 10).frame(minHeight: scale.controlHeight(30))
-                        .foregroundStyle(active ? positive.foregroundColor : neutral.foregroundColor)
-                        .background(active ? positive.backgroundColor : inset, in: Capsule())
+                        .foregroundStyle(active ? selectedInk : neutral.foregroundColor)
+                        .background(active ? selection : inset, in: Capsule())
                         .overlay { Capsule().strokeBorder(active ? positive.borderColor : neutral.borderColor) }
                 }
                 .accessibilityAddTraits(active ? .isSelected : [])
@@ -489,15 +537,22 @@ public struct MiniBoxVisualMockReviewView: View {
                 }
                 .background(canvasColor, in: Capsule())
             }
-            HStack(spacing: 0) {
-                tool("Ajustar", "arrow.down.right.and.arrow.up.left", active: fit) { fit = true }
-                Button("100%") { fit = false }
-                    .padding(.horizontal, 7).frame(minHeight: scale.controlHeight(30))
-                    .foregroundStyle(fit ? neutral.foregroundColor : positive.foregroundColor)
-                    .background(fit ? Color.clear : positive.backgroundColor, in: Capsule())
-                    .accessibilityAddTraits(fit ? [] : .isSelected)
+            if let zoom {
+                zoomControls(zoom)
+            } else {
+                HStack(spacing: 0) {
+                    tool("Ajustar", "arrow.down.right.and.arrow.up.left", active: fit) { fit = true }
+                    Button("100%") { fit = false }
+                        .padding(.horizontal, 7).frame(minHeight: scale.controlHeight(30))
+                        .foregroundStyle(fit ? neutral.foregroundColor : selectedInk)
+                        .background(fit ? Color.clear : selection, in: Capsule())
+                        .accessibilityAddTraits(fit ? [] : .isSelected)
+                }
+                .background(canvasColor, in: Capsule())
             }
-            .background(canvasColor, in: Capsule())
+            if let onCloseViewer {
+                tool("Fechar", "xmark", shortcut: "Esc", action: onCloseViewer)
+            }
             if let onToggleTheater {
                 tool("Alternar tela cheia", "arrow.up.left.and.arrow.down.right", action: onToggleTheater)
             }
@@ -505,16 +560,92 @@ public struct MiniBoxVisualMockReviewView: View {
         .font(scale.font(11.5, weight: .semibold)).fixedSize()
     }
 
-    private func tool(_ title: String, _ symbol: String, active: Bool = false,
+    private func tool(_ title: String, _ symbol: String, active: Bool = false, shortcut: String? = nil,
                       action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(scale.font(13, weight: .medium))
                 .frame(width: scale.controlHeight(34), height: scale.controlHeight(30))
-                .foregroundStyle(active ? positive.foregroundColor : neutral.foregroundColor)
-                .background(active ? positive.backgroundColor : Color.clear, in: Capsule())
+                .foregroundStyle(active ? selectedInk : neutral.foregroundColor)
+                .background(active ? selection : Color.clear, in: Capsule())
+                .miniBoxFocusRing(cornerRadius: scale.controlHeight(15))
                 .contentShape(Capsule())
         }
-        .help(title).accessibilityLabel(title).accessibilityAddTraits(active ? .isSelected : [])
+        .miniBoxIconLabel(name: title, shortcut: shortcut, side: .bottom).accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    // MARK: - Large viewer
+
+    /// − 100% + and Ajustar: the percent opens 100%, Ajustar fits the screen again.
+    private func zoomControls(_ zoom: MiniBoxVisualZoomModel) -> some View {
+        let motion = self.motion
+        return HStack(spacing: 0) {
+            tool("Diminuir", "minus.magnifyingglass", shortcut: "⌘−") { withAnimation(motion) { zoom.zoomOut() } }
+                .disabled(!zoom.canZoomOut)
+            Button { withAnimation(motion) { zoom.set(1) } } label: {
+                Text(zoom.percentLabel).monospacedDigit()
+                    .frame(minWidth: scale.controlHeight(52), minHeight: scale.controlHeight(30))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .miniBoxIconLabel(name: "Tamanho real (100%)", shortcut: "duplo clique", side: .bottom)
+            .accessibilityLabel("Zoom \(zoom.percentLabel)")
+            tool("Aumentar", "plus.magnifyingglass", shortcut: "⌘+") { withAnimation(motion) { zoom.zoomIn() } }
+                .disabled(!zoom.canZoomIn)
+            tool("Ajustar à tela", "arrow.down.right.and.arrow.up.left", active: zoom.isFit, shortcut: "⌘0") {
+                withAnimation(motion) { zoom.fit() }
+            }
+        }
+        .background(canvasColor, in: Capsule())
+    }
+
+    /// On the visual, at its top right corner: opens the large viewer on the screen this window is on. The same button
+    /// as every Chat visual (`MiniBoxExpandButton`).
+    private var expandButton: some View {
+        MiniBoxExpandButton(action: openViewer)
+    }
+
+    private func openViewer() {
+        guard allowsViewer, !isViewer else { return }
+        editing = nil
+        MiniBoxVisualViewer.shared.present(mock: mock, selectedVariantID: $selectedVariantID, pins: $pins,
+                                           scale: scale, from: hostWindow.window)
+    }
+
+    /// The viewer's canvas: the option at the model's scale, centered and moved by its pan, clipped to the screen.
+    private func zoomWorkspace(available: CGSize, zoom: MiniBoxVisualZoomModel) -> some View {
+        let effective = zoom.effectiveScale
+        let size = CGSize(width: viewport.width * effective, height: viewport.height * effective)
+        let origin = MiniBoxVisualZoomMath.origin(content: viewport, scale: effective, pan: zoom.pan, container: available)
+        return ZStack(alignment: .topLeading) {
+            Color.clear
+            frame(selected, size: size, zoom: effective)
+                .offset(x: origin.x, y: origin.y)
+        }
+        .frame(width: available.width, height: available.height, alignment: .topLeading)
+        .clipped()
+        .contentShape(Rectangle())
+        .coordinateSpace(.named(Self.workspaceSpace))
+        .simultaneousGesture(DragGesture(minimumDistance: 4)
+            .onChanged { zoom.dragChanged($0.translation) }
+            .onEnded { _ in zoom.dragEnded() })
+        .onTapGesture(count: 2, coordinateSpace: .local) { location in
+            guard !(mock.allowPins && commenting) else { return }
+            withAnimation(motion) { zoom.toggleActualSize(anchor: location) }
+        }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { zoom.workspaceFrame = $0 }
+        .onChange(of: available, initial: true) { _, newSize in zoom.layout(container: newSize, content: viewport) }
+    }
+
+    static let workspaceSpace = "minibox.visual.workspace"
+
+    /// A double click on the visual: opens the viewer from a card, toggles 100% / fit inside the viewer.
+    /// `location` is in the viewer's workspace coordinates.
+    private func doubleClick(at location: CGPoint) {
+        if let zoom {
+            withAnimation(motion) { zoom.toggleActualSize(anchor: location) }
+        } else {
+            openViewer()
+        }
     }
 
     @ViewBuilder private var subtitle: some View {
@@ -582,7 +713,7 @@ public struct MiniBoxVisualMockReviewView: View {
         let gap: CGFloat = 12
         let width = max(1, other == nil ? available.width : (available.width - gap) / 2)
         let rawFit = min((width - 24) / viewport.width, (available.height - 24) / viewport.height)
-        let zoom = fit ? max(rawFit, other == nil ? (viewport.width > 960 ? 0.55 : 0.45) : 0.05) : 1
+        let zoom = fit ? max(rawFit, other == nil && !(isGlass && !isStageMode) ? (viewport.width > 960 ? 0.55 : 0.45) : 0.05) : 1
         let size = CGSize(width: viewport.width * zoom, height: viewport.height * zoom)
         return ScrollViewReader { scroll in
             ScrollView([.horizontal, .vertical]) {
@@ -624,8 +755,8 @@ public struct MiniBoxVisualMockReviewView: View {
                     }
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(neutral.borderColor).allowsHitTesting(false) }
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(neutral.borderColor).allowsHitTesting(false) }
             .id(variant.id)
             .transition(reduceMotion ? .identity : .asymmetric(
                 insertion: .opacity.combined(with: .offset(x: dx)),
@@ -642,12 +773,21 @@ public struct MiniBoxVisualMockReviewView: View {
         }
         return ZStack(alignment: .topLeading) {
             if mock.allowPins && commenting {
-                Color.clear.contentShape(Rectangle()).onTapGesture { location in
-                    if let pin = MiniBoxVisualPinGeometry.makePin(
-                        number: (pins.map(\.number).max() ?? 0) + 1, variantID: variantID, location: location,
-                        renderedRect: CGRect(origin: .zero, size: size), viewport: viewport
-                    ) { edit(pin) }
-                }
+                // A double click opens the viewer (or toggles 100% inside it); a single click fixes a pin.
+                let space: CoordinateSpace = isViewer ? .named(Self.workspaceSpace) : .local
+                Color.clear.contentShape(Rectangle()).gesture(
+                    SpatialTapGesture(count: 2, coordinateSpace: space).onEnded { doubleClick(at: $0.location) }
+                        .exclusively(before: SpatialTapGesture().onEnded { value in
+                            guard zoom?.suppressesTap != true else { return }
+                            if let pin = MiniBoxVisualPinGeometry.makePin(
+                                number: (pins.map(\.number).max() ?? 0) + 1, variantID: variantID, location: value.location,
+                                renderedRect: CGRect(origin: .zero, size: size), viewport: viewport
+                            ) { edit(pin) }
+                        })
+                )
+            } else if allowsViewer && !isViewer, mock.variants.first(where: { $0.id == variantID })?.kind.isImage == true {
+                // In Rolar a web page keeps its clicks; an image has none, so a double click still opens the viewer.
+                Color.clear.contentShape(Rectangle()).onTapGesture(count: 2) { openViewer() }
             }
             let positions = Self.resolvedPinCenters(markers, in: size)
             ForEach(markers) { pin in
@@ -661,7 +801,8 @@ public struct MiniBoxVisualMockReviewView: View {
     /// including coincident pins clamped near canvas corners.
     static func resolvedPinCenters(_ markers: [MiniBoxVisualPin], in size: CGSize) -> [String: CGPoint] {
         guard size.width > 0, size.height > 0 else { return [:] }
-        let margin: CGFloat = 14
+        // Leave the active ring and the shadow inside the clipped preview.
+        let margin: CGFloat = 24
         let minDistance: CGFloat = 32
         let clampX: (CGFloat) -> CGFloat = { max(margin, min(max(margin, size.width - margin), $0)) }
         let clampY: (CGFloat) -> CGFloat = { max(margin, min(max(margin, size.height - margin), $0)) }
@@ -760,7 +901,7 @@ public struct MiniBoxVisualMockReviewView: View {
                     .shadow(color: .black.opacity(0.32), radius: 4, y: 2)
                     .animation(reduceMotion ? nil : MiniBoxTheme.hoverAnimation, value: active)
             }
-            .help(pin.note).accessibilityLabel("Comentário \(pin.number), \(pin.note)")
+            .miniBoxIconLabel(name: "Editar comentário \(pin.number)").accessibilityValue(pin.note)
             .focused($focusedBadge, equals: pin.id)
             .onHover { hover(pin, $0) }
             .popover(isPresented: Binding(
@@ -775,7 +916,7 @@ public struct MiniBoxVisualMockReviewView: View {
                         }
                     }
                 }
-            )) { composer(pin) }
+            )) { composer(pin).miniBoxPopoverGlass() }
             .id(pin.id)
             .position(resolved)
         }
@@ -835,7 +976,7 @@ public struct MiniBoxVisualMockReviewView: View {
     private func comment(_ pin: MiniBoxVisualPin) -> some View {
         let parsed = Self.parseCategoryTag(from: pin.note)
         let active = highlighted(pin)
-        let shape = RoundedRectangle(cornerRadius: rail ? 10 : 22)
+        let shape = RoundedRectangle(cornerRadius: rail ? 16 : 22)
         return Button { edit(pin) } label: {
             let layout = rail ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 8))
             layout {
@@ -871,7 +1012,7 @@ public struct MiniBoxVisualMockReviewView: View {
             Image(systemName: "trash").frame(width: 28, height: 28)
                 .foregroundStyle(coral.foregroundColor).contentShape(Rectangle())
         }
-        .accessibilityLabel("Excluir comentário \(pin.number)").help("Excluir comentário")
+        .miniBoxIconLabel(name: "Excluir comentário \(pin.number)")
     }
 
     private func composer(_ pin: MiniBoxVisualPin) -> some View {
@@ -903,8 +1044,8 @@ public struct MiniBoxVisualMockReviewView: View {
             }
             TextField("O que ajustar aqui?", text: $note)
                 .textFieldStyle(.plain).font(scale.font(.body)).focused($focused)
-                .padding(10).background(canvasColor, in: RoundedRectangle(cornerRadius: 7))
-                .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(focused ? positive.borderColor : neutral.borderColor) }
+                .padding(10).background(canvasColor, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(focused ? positive.borderColor : neutral.borderColor) }
                 .onSubmit { save(pin) }
             HStack(spacing: 12) {
                 Spacer()

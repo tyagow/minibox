@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import SwiftUI
 import Testing
+@testable import MiniBoxApp
 @testable import MiniBoxCatalog
 @testable import MiniBoxCore
 @testable import PrismTool
@@ -37,6 +38,24 @@ struct CenterTests {
         #expect(Set(all.map(\.key)).count == all.count)
         registry.setEnabled(false, for: "prism")
         #expect(MiniBoxCatalog.centerActions(in: registry).map(\.id) == ["ticker", "snapshot"])
+    }
+
+    @Test("The dot opens the Estúdio and the Replay, with their own letters, only when their apps are on")
+    @MainActor
+    func placesInTheDot() {
+        let registry = Self.registry(Self.defaults())
+        var opened: [String] = []
+        let all = MiniBoxCatalog.centerActions(in: registry) { opened.append($0) }
+        let ids = all.map(\.id)
+        #expect(ids.suffix(2) == [MiniBoxCatalog.studioPlaceID, MiniBoxCatalog.replayPlaceID])
+        #expect(Set(all.map(\.key)).count == all.count)
+        all.first { $0.id == MiniBoxCatalog.studioPlaceID }?.perform()
+        all.first { $0.id == MiniBoxCatalog.replayPlaceID }?.perform()
+        #expect(opened == ["studio", "replay"])
+        #expect(opened.allSatisfy { MainPlace(rawValue: $0) != nil })
+        registry.setEnabled(false, for: "snapshot")
+        #expect(!MiniBoxCatalog.centerActions(in: registry) { _ in }.map(\.id).contains(MiniBoxCatalog.replayPlaceID))
+        #expect(MiniBoxCatalog.centerActions(in: registry).map(\.id).allSatisfy { !$0.hasPrefix("place.") })
     }
 
     private static let screen = CGRect(x: 100, y: 50, width: 1600, height: 1000)
@@ -127,6 +146,28 @@ struct CenterTests {
         // A trembling hand between two icons keeps the first one.
         let between = CGPoint(x: home.x, y: (home.y + layout.slots[2].point.y) / 2 + 1)
         #expect(layout.action(at: between, now: 3) == 3)
+    }
+
+    @Test("A pulse settles without losing the badge, and only successful jobs flash")
+    func dotSignals() async throws {
+        let center = MiniBoxCenterController(defaults: Self.defaults()) { [] }
+        let model = center.model
+        center.badge = 2
+        #expect(model.flash == .attention)
+        for _ in 0..<100 where model.flash != nil { try await Task.sleep(for: .milliseconds(10)) }
+        center.badge = 1
+        #expect(model.flash == nil && center.badge == 1)
+
+        let first = UUID(), second = UUID()
+        model.signal(.started(first))
+        model.signal(.started(second))
+        model.signal(.cancelled(first))
+        model.signal(.finished(first))
+        #expect(model.working && model.flash == nil)
+        model.signal(.finished(second))
+        #expect(!model.working && model.flash == .success && center.badge == 1)
+        center.badge = 0
+        #expect(model.badge == 0)
     }
 
     @Test("A hidden action leaves the center and the choice is kept")

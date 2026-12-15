@@ -41,13 +41,15 @@ public final class TickerMiniApp: MiniApp {
     public init(
         store: TickerStore = .shared,
         config: TickerConfigStore = .shared,
-        startServerAutomatically: Bool = true
+        startServerAutomatically: Bool = false
     ) {
         self.store = store
         self.config = config
         let hud = TickerHUDController(store: store, config: config)
         self.hudController = hud
         mainRadar = TickerHUDController(store: store, config: config, place: .main)
+        // One Teatro for both Radars: it speaks through the detached Radar, the one that receives every arrival.
+        mainRadar.theaterOwner = hud
         let poller = TickerFeedPoller(store: store)
         self.feedPoller = poller
 
@@ -74,11 +76,6 @@ public final class TickerMiniApp: MiniApp {
                 item,
                 mutedChannels: self.config.mutedChannels
             ).promoteToFocus
-        }
-
-        store.onItemPosted = { [weak hud, mainRadar] item, _ in
-            mainRadar.refreshAnswered(item)
-            hud?.receiveIncoming(item)
         }
 
         MiniBoxHandoff.shared.onBroadcastToTicker = { [weak self] entity in
@@ -150,16 +147,22 @@ public final class TickerMiniApp: MiniApp {
             return signals
         }
 
-        if startServerAutomatically && NSApp != nil {
-            Self.restoreRetiredProfileOverrides(config: config, urgency: .shared)
-            if config.mcpEnabled {
-                mcpServer.start(port: config.mcpPort, allowExternalBind: config.allowExternalBind)
-            }
-            poller.start()
-            TickerRemoteStreamManager.shared.startAllEnabled()
-            if config.isHUDVisible { hud.showHUD() }
-            hud.readBacklog()
+        if startServerAutomatically { startServices() }
+    }
+
+    /// Constructing a catalog (including smoke checks and tests) has no desktop or network side effects.
+    public func startServices() {
+        guard !TickerInteractionRuntime.isRunningTests, NSApp != nil else { return }
+        store.onItemPosted = { [weak self] item, _ in
+            self?.mainRadar.refreshAnswered(item)
+            self?.hudController.receiveIncoming(item)
         }
+        Self.restoreRetiredProfileOverrides(config: config, urgency: .shared)
+        restartServer()
+        feedPoller.start()
+        TickerRemoteStreamManager.shared.startAllEnabled()
+        if config.isHUDVisible { hudController.showHUD() }
+        hudController.readBacklog()
     }
 
     public var additionalShortcuts: [MiniAppShortcutAction] {
@@ -377,6 +380,8 @@ public final class TickerMiniApp: MiniApp {
     }
 
     public func restartServer() {
+        // Settings can restart a catalog instance even when automatic startup was disabled.
+        guard !TickerInteractionRuntime.isRunningTests else { return }
         if config.mcpEnabled {
             mcpServer.start(port: config.mcpPort, allowExternalBind: config.allowExternalBind)
         } else {

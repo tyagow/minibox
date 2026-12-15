@@ -33,7 +33,7 @@ struct MobileVisualMockDeckView: View {
     private var pinsAllowedRemotely: Bool { store.capabilities?.supports("visual_review.respond") == true }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.md) {
+        VStack(alignment: .leading, spacing: Veto.Spacing.md) {
             header
             if commenting, let current {
                 commentStage(current)
@@ -52,19 +52,19 @@ struct MobileVisualMockDeckView: View {
     // MARK: Header
 
     private var header: some View {
-        HStack(spacing: MobileObsidian.Spacing.xs) {
+        HStack(spacing: Veto.Spacing.xs) {
             ForEach(variants) { variant in
                 Button { pageID = variant.id } label: {
-                    HStack(spacing: MobileObsidian.Spacing.xxs) {
+                    HStack(spacing: Veto.Spacing.xxs) {
                         Text(variant.label.isEmpty ? variant.id.uppercased() : variant.label)
                         if chosenID == variant.id { Image(systemName: "checkmark.seal.fill") }
                     }
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(pageID == variant.id ? MobileObsidian.obsidianInk : MobileObsidian.ink)
-                    .padding(.horizontal, MobileObsidian.Spacing.sm)
-                    .frame(minWidth: MobileObsidian.minTouch, minHeight: MobileObsidian.minTouch)
-                    .background(pageID == variant.id ? MobileObsidian.ActionRole.primaryMint.surface : MobileObsidian.inset,
-                                in: RoundedRectangle(cornerRadius: MobileObsidian.Radius.sm, style: .continuous))
+                    .foregroundStyle(pageID == variant.id ? Veto.darkInk : Veto.ink)
+                    .padding(.horizontal, Veto.Spacing.sm)
+                    .frame(minWidth: Veto.minTouch, minHeight: Veto.minTouch)
+                    .background(pageID == variant.id ? Veto.ActionRole.primaryMint.surface : Veto.inset,
+                                in: RoundedRectangle(cornerRadius: Veto.Radius.sm, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Variante \(variant.label)" + (chosenID == variant.id ? ", escolhida" : ""))
@@ -113,10 +113,10 @@ struct MobileVisualMockDeckView: View {
             .overlay(alignment: .topLeading) {
                 Text("Toque para marcar · segure e arraste para ajustar · pinça para zoom")
                     .font(.caption)
-                    .foregroundStyle(MobileObsidian.muted)
-                    .padding(MobileObsidian.Spacing.xs)
-                    .background(MobileObsidian.canvas.opacity(0.85), in: Capsule())
-                    .padding(MobileObsidian.Spacing.xs)
+                    .foregroundStyle(Veto.mist)
+                    .padding(Veto.Spacing.xs)
+                    .background(Veto.canvas.opacity(0.85), in: Capsule())
+                    .padding(Veto.Spacing.xs)
                     .accessibilityHidden(true)
             }
     }
@@ -136,14 +136,14 @@ struct MobileVisualMockDeckView: View {
         } else if let error = assetErrors[variant.id] {
             ContentUnavailableView(error, systemImage: "exclamationmark.triangle")
         } else {
-            ProgressView().tint(MobileObsidian.muted).frame(maxWidth: .infinity, maxHeight: .infinity)
+            ProgressView().tint(Veto.mist).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
     // MARK: Pins
 
     private var pinList: some View {
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.sm) {
+        VStack(alignment: .leading, spacing: Veto.Spacing.sm) {
             ForEach($pins) { $pin in
                 if pin.variantID == current?.id {
                     MobilePinRow(pin: $pin,
@@ -175,7 +175,7 @@ struct MobileVisualMockDeckView: View {
     // MARK: Footer
 
     private var footer: some View {
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.xs) {
+        VStack(alignment: .leading, spacing: Veto.Spacing.xs) {
             if let current {
                 Button {
                     chosenID = current.id
@@ -203,10 +203,10 @@ struct MobileVisualMockDeckView: View {
             } else {
                 Text("O envio de pins pelo iPhone ainda está desligado no Mac. Sua escolha e os pins ficam salvos aqui como rascunho.")
                     .font(.footnote)
-                    .foregroundStyle(MobileObsidian.muted)
+                    .foregroundStyle(Veto.mist)
             }
             if let draftWarning {
-                Text(draftWarning).font(.footnote).foregroundStyle(MobileObsidian.amber)
+                Text(draftWarning).font(.footnote).foregroundStyle(Veto.amber)
             }
         }
     }
@@ -263,25 +263,25 @@ struct MobilePinRow: View {
 
     var body: some View {
         let parsed = MobileCategoryTag.parse(pin.comment)
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.xs) {
-            HStack(spacing: MobileObsidian.Spacing.xs) {
+        VStack(alignment: .leading, spacing: Veto.Spacing.xs) {
+            HStack(spacing: Veto.Spacing.xs) {
                 Text("#\(pin.number)")
                     .font(.subheadline.weight(.bold).monospacedDigit())
-                    .foregroundStyle(MobileObsidian.obsidianInk)
+                    .foregroundStyle(Veto.darkInk)
                     .frame(width: 34, height: 28)
-                    .background(MobileObsidian.ActionRole.primaryMint.surface, in: Capsule())
+                    .background(Veto.ActionRole.primaryMint.surface, in: Capsule())
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: MobileObsidian.Spacing.xxs) {
+                    HStack(spacing: Veto.Spacing.xxs) {
                         ForEach(MobileCategoryTag.allCases, id: \.self) { tag in
                             Button {
                                 pin.comment = MobileCategoryTag.apply(parsed.tag == tag ? nil : tag, to: pin.comment)
                             } label: {
                                 Text("[\(tag.rawValue)]")
                                     .font(.caption.weight(.semibold))
-                                    .foregroundStyle(parsed.tag == tag ? MobileObsidian.obsidianInk : MobileObsidian.ink)
-                                    .padding(.horizontal, MobileObsidian.Spacing.sm)
-                                    .frame(minHeight: MobileObsidian.minTouch)
-                                    .background(parsed.tag == tag ? MobileObsidian.ActionRole.primaryMint.surface : MobileObsidian.inset,
+                                    .foregroundStyle(parsed.tag == tag ? Veto.darkInk : Veto.ink)
+                                    .padding(.horizontal, Veto.Spacing.sm)
+                                    .frame(minHeight: Veto.minTouch)
+                                    .background(parsed.tag == tag ? Veto.ActionRole.primaryMint.surface : Veto.inset,
                                                 in: Capsule())
                             }
                             .buttonStyle(.plain)
@@ -290,9 +290,9 @@ struct MobilePinRow: View {
                     }
                 }
                 Button(role: .destructive, action: onDelete) {
-                    Image(systemName: "trash").frame(width: MobileObsidian.minTouch, height: MobileObsidian.minTouch)
+                    Image(systemName: "trash").frame(width: Veto.minTouch, height: Veto.minTouch)
                 }
-                .foregroundStyle(MobileObsidian.coral)
+                .foregroundStyle(Veto.danger)
                 .accessibilityLabel("Apagar pin \(pin.number)")
             }
             TextField("Comentário do pin \(pin.number)", text: Binding(
@@ -300,10 +300,10 @@ struct MobilePinRow: View {
                 set: { pin.comment = MobileCategoryTag.apply(parsed.tag, to: $0) }
             ), axis: .vertical)
             .lineLimit(1...4)
-            .padding(MobileObsidian.Spacing.sm)
-            .frame(minHeight: MobileObsidian.minTouch)
+            .padding(Veto.Spacing.sm)
+            .frame(minHeight: Veto.minTouch)
             .mobileInsetSurface()
-            .foregroundStyle(MobileObsidian.ink)
+            .foregroundStyle(Veto.ink)
             HStack(spacing: 0) {
                 nudgeButton("arrow.left", "Mover para a esquerda") { onNudge(-Self.nudge, 0) }
                 nudgeButton("arrow.up", "Mover para cima") { onNudge(0, -Self.nudge) }
@@ -312,18 +312,18 @@ struct MobilePinRow: View {
                 Spacer()
                 Text(String(format: "x %.1f%% · y %.1f%%", pin.xPct * 100, pin.yPct * 100))
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(MobileObsidian.muted)
+                    .foregroundStyle(Veto.mist)
             }
         }
-        .padding(MobileObsidian.Spacing.sm)
+        .padding(Veto.Spacing.sm)
         .mobileCardSurface()
     }
 
     private func nudgeButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).frame(width: MobileObsidian.minTouch, height: MobileObsidian.minTouch)
+            Image(systemName: symbol).frame(width: Veto.minTouch, height: Veto.minTouch)
         }
-        .foregroundStyle(MobileObsidian.ink)
+        .foregroundStyle(Veto.ink)
         .accessibilityLabel(label)
     }
 }
@@ -347,7 +347,7 @@ struct MobileZoomableMockView: UIViewRepresentable {
         let coordinator = context.coordinator
         let scroll = MobileZoomScrollView()
         scroll.onLayout = { [weak coordinator] scroll in coordinator?.layoutContent(in: scroll) }
-        scroll.backgroundColor = UIColor(red: 0x1A / 255, green: 0x1E / 255, blue: 0x28 / 255, alpha: 1)
+        scroll.backgroundColor = UIColor(Veto.canvas)
         scroll.minimumZoomScale = 1
         scroll.maximumZoomScale = 4
         scroll.bouncesZoom = true
@@ -462,8 +462,8 @@ struct MobileZoomableMockView: UIViewRepresentable {
             let label = UILabel(frame: CGRect(x: 0, y: 0, width: 28, height: 28))
             label.textAlignment = .center
             label.font = .monospacedDigitSystemFont(ofSize: 14, weight: .bold)
-            label.textColor = UIColor(red: 0x07 / 255, green: 0x10 / 255, blue: 0x13 / 255, alpha: 1)
-            label.backgroundColor = UIColor(red: 0x34 / 255, green: 0xD3 / 255, blue: 0x99 / 255, alpha: 1)
+            label.textColor = UIColor(Veto.darkInk)
+            label.backgroundColor = UIColor(Veto.mint)
             label.layer.cornerRadius = 14
             label.layer.masksToBounds = true
             label.isAccessibilityElement = true
@@ -537,7 +537,7 @@ struct MobileZoomableMockView: UIViewRepresentable {
             loupe.setNeedsDisplay()
             if crosshair == nil {
                 let mark = UIView(frame: CGRect(x: 0, y: 0, width: 18, height: 18))
-                mark.layer.borderColor = UIColor(red: 0x6E / 255, green: 0xE7 / 255, blue: 0xB7 / 255, alpha: 1).cgColor
+                mark.layer.borderColor = UIColor(Veto.mint).cgColor
                 mark.layer.borderWidth = 2
                 mark.layer.cornerRadius = 9
                 mark.isUserInteractionEnabled = false
@@ -594,7 +594,7 @@ final class MobileLoupeView: UIView {
         layer.cornerRadius = frame.width / 2
         layer.masksToBounds = true
         layer.borderWidth = 2
-        layer.borderColor = UIColor(red: 0x6E / 255, green: 0xE7 / 255, blue: 0xB7 / 255, alpha: 1).cgColor
+        layer.borderColor = UIColor(Veto.mint).cgColor
         isAccessibilityElement = false
     }
 
@@ -602,14 +602,14 @@ final class MobileLoupeView: UIView {
 
     override func draw(_ rect: CGRect) {
         guard let target, let context = UIGraphicsGetCurrentContext() else { return }
-        context.setFillColor(UIColor(red: 0x0B / 255, green: 0x0D / 255, blue: 0x12 / 255, alpha: 1).cgColor)
+        context.setFillColor(UIColor(Veto.canvas).cgColor)
         context.fill(rect)
         context.translateBy(x: rect.midX, y: rect.midY)
         context.scaleBy(x: 2, y: 2)
         context.translateBy(x: -focus.x, y: -focus.y)
         target.drawHierarchy(in: target.bounds, afterScreenUpdates: false)
         context.translateBy(x: focus.x, y: focus.y)
-        context.setStrokeColor(UIColor(red: 0x6E / 255, green: 0xE7 / 255, blue: 0xB7 / 255, alpha: 1).cgColor)
+        context.setStrokeColor(UIColor(Veto.mint).cgColor)
         context.setLineWidth(1)
         context.move(to: CGPoint(x: -6, y: 0)); context.addLine(to: CGPoint(x: 6, y: 0))
         context.move(to: CGPoint(x: 0, y: -6)); context.addLine(to: CGPoint(x: 0, y: 6))

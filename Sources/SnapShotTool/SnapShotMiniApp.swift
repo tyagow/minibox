@@ -7,6 +7,7 @@ import SwiftUI
 public final class SnapShotMiniApp: MiniApp {
     public static let pasteLastActionID = "snapshot.paste-last"
     public static let galleryActionID = "snapshot.gallery"
+    public static let replayPauseActionID = "snapshot.replay-pause"
 
     public let id = "snapshot"
     public let name = "SnapShot"
@@ -25,6 +26,7 @@ public final class SnapShotMiniApp: MiniApp {
     public init() {
         SnapShotPreferences.registerDefaults()
         _ = SnapShotStorage.shared
+        ReplayCoordinator.shared.bootstrap()
         overlayController.onCaptureCompleted = { [weak self] image in
             self?.lastCapturedImage = image
         }
@@ -84,12 +86,20 @@ public final class SnapShotMiniApp: MiniApp {
                 defaultHotkey: .ctrlShiftG
             ) { [weak self] in
                 self?.openGallery()
+            },
+            MiniAppShortcutAction(
+                id: Self.replayPauseActionID,
+                title: "Pausar ou retomar a gravação do Replay",
+                symbolName: "pause.circle",
+                defaultHotkey: nil
+            ) {
+                ReplayCoordinator.shared.toggleRecordingPause()
             }
         ]
     }
 
     public var menuActions: [MiniAppMenuAction] {
-        [
+        var actions = [
             MiniAppMenuAction(
                 id: "snapshot.region",
                 title: "Capturar a tela",
@@ -126,6 +136,15 @@ public final class SnapShotMiniApp: MiniApp {
                 SnapShotStorage.shared.openFolderInFinder()
             }
         ]
+        let replay = ReplayCoordinator.shared
+        if replay.settings.enabled {
+            actions.append(MiniAppMenuAction(
+                id: Self.replayPauseActionID,
+                title: replay.userPaused ? "Retomar a gravação do Replay" : "Pausar a gravação do Replay",
+                symbolName: replay.userPaused ? "record.circle" : "pause.circle"
+            ) { replay.toggleRecordingPause() })
+        }
+        return actions
     }
 
     public func triggerPrimaryAction() {
@@ -194,12 +213,38 @@ public final class SnapShotMiniApp: MiniApp {
             }
             ToastHUD.shared.show(
                 title: "Captura copiada. Aperte ⌘V",
-                subtitle: "Com a permissão de Acessibilidade, o MiniBox cola sozinho",
+                subtitle: "Com a permissão de Acessibilidade, o Veto cola sozinho",
                 symbolName: "doc.on.clipboard.fill",
                 accent: .blue,
                 duration: 2.6
             )
         }
+    }
+
+    public func captureActiveWindow() {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let ownPID = ProcessInfo.processInfo.processIdentifier
+            let candidates = (try? await CaptureWindowResolver.fetchShareableWindows(excludingPID: ownPID)) ?? []
+            guard let top = candidates.first,
+                  let image = try? await CaptureWindowResolver.captureWindow(windowID: top.windowID, ignoreShadows: true) else {
+                self.captureRegion()
+                return
+            }
+            self.syncOverlaySettings()
+            self.overlayController.beginAnnotating(existingImage: image)
+        }
+    }
+
+    public func openReplayFrameForCrop(_ image: CGImage) {
+        syncOverlaySettings()
+        overlayController.beginAnnotating(existingImage: image)
+    }
+
+    public func openReplayFrameInStudio(_ image: CGImage, sourceLabel: String) {
+        let rep = NSBitmapImageRep(cgImage: image)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return }
+        MiniBoxImageStudioBus.open(MiniBoxImageStudioHandoff(imagePNGData: png, sourceLabel: sourceLabel))
     }
 
     public func annotateExisting(_ item: SavedScreenshot) {
@@ -220,9 +265,30 @@ public final class SnapShotMiniApp: MiniApp {
             storage: .shared,
             shortcut: MiniAppRegistry.persistedHotkeyDisplayString(forActionID: id, defaultHotkey: defaultHotkey) ?? "",
             onCapture: { [weak self] in self?.captureRegion() },
+            onCaptureWindow: { [weak self] in self?.captureActiveWindow() },
             onCaptureScreen: { [weak self] in self?.captureFullScreen() },
-            onAnnotate: { [weak self] in self?.annotateExisting($0) }
+            onAnnotate: { [weak self] in self?.annotateExisting($0) },
+            onCropReplayFrame: { [weak self] image in self?.openReplayFrameForCrop(image) },
+            onOpenReplayInStudio: { [weak self] image, label in self?.openReplayFrameInStudio(image, sourceLabel: label) }
         ))
+    }
+
+    /// Replay as its own place of the main window: the live stage of the last minutes of the screen.
+    public func makeReplayView() -> AnyView {
+        AnyView(ReplayLiveStageView(
+            onCropFrame: { [weak self] image in self?.openReplayFrameForCrop(image) },
+            onOpenInStudio: { [weak self] image, label in self?.openReplayFrameInStudio(image, sourceLabel: label) }
+        )
+        .background(.miniboxPageCanvas)
+        .environment(\.colorScheme, .dark))
+    }
+
+    /// The newest saved capture, ready for the Image Studio. Nil when there is none.
+    public func latestStudioHandoff() -> MiniBoxImageStudioHandoff? {
+        guard let item = SnapShotStorage.shared.items.first, let data = try? Data(contentsOf: item.url) else { return nil }
+        let png: Data? = data.starts(with: [0x89, 0x50, 0x4E, 0x47]) ? data
+            : NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:])
+        return png.map { MiniBoxImageStudioHandoff(imagePNGData: $0, sourceLabel: "SnapShot · \(item.momentLabel)") }
     }
 
     private func syncOverlaySettings() {

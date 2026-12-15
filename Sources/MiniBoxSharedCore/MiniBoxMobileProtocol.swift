@@ -229,6 +229,7 @@ public enum MobileScope: String, Codable, Hashable, Sendable, CaseIterable {
     case archiveWrite = "archive.write"
     case decisionRespond = "decision.respond"
     case previewRead = "preview.read"
+    case conversationSync = "conversation.sync"
     case wakeRegister = "wake.register"
 }
 

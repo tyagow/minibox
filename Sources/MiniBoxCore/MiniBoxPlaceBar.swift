@@ -4,9 +4,12 @@ import SwiftUI
 /// When the bar is too narrow the line leaves first, then the names of the buttons.
 public struct MiniBoxPlaceBar<Tools: View>: View {
     nonisolated public static var height: CGFloat { 52 }
+    /// Inside the glass shell the top pill already names the place, so the bar is one quiet 44 pt strip of tools.
+    nonisolated public static var glassHeight: CGFloat { 44 }
 
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.miniboxIsGlassShell) private var isGlass
     let symbol: String
     let name: String
     let phrase: String
@@ -33,9 +36,11 @@ public struct MiniBoxPlaceBar<Tools: View>: View {
             row(showsPhrase: false).environment(\.miniboxBarIsTight, true)
         }
         .padding(.horizontal, metrics.space(16))
-        .frame(maxWidth: .infinity).frame(height: metrics.controlHeight(Self.height))
-        .background(MiniBoxTheme.Obsidian.canvas)
-        .overlay(alignment: .bottom) { Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(height: 1) }
+        .frame(maxWidth: .infinity).frame(height: metrics.controlHeight(isGlass ? Self.glassHeight : Self.height))
+        .background(.miniboxPageCanvas)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(isGlass ? MiniBoxTheme.GlassShell.hairline : MiniBoxTheme.Obsidian.line).frame(height: 1)
+        }
         .miniBoxWindowDragHandle(zoomOnDoubleClick: true)
         .environment(\.colorScheme, .dark)
     }
@@ -45,20 +50,34 @@ public struct MiniBoxPlaceBar<Tools: View>: View {
             if let onBack {
                 MiniBoxBarButton(icon: "chevron.backward", "Voltar", tooltipAlignment: .bottomLeading, action: onBack)
             }
-            Image(systemName: symbol).font(.system(size: metrics.icon(15), weight: .medium)).foregroundStyle(color)
-                .symbolEffect(.bounce, value: isCalling && !reduceMotion).accessibilityHidden(true)
-            Text(name).font(metrics.font(17, weight: .semibold)).tracking(-0.2)
-                .foregroundStyle(MiniBoxTheme.Obsidian.ink).fixedSize()
-                .accessibilityAddTraits(.isHeader)
-            if showsPhrase {
-                Text(phrase).font(metrics.font(13)).foregroundStyle(MiniBoxTheme.Obsidian.faint).fixedSize()
+            if !isGlass {
+                Image(systemName: symbol).font(metrics.iconFont(15, weight: .medium)).foregroundStyle(color)
+                    .symbolEffect(.bounce, value: isCalling && !reduceMotion).accessibilityHidden(true)
+                Text(name).font(metrics.font(17, weight: .semibold)).tracking(-0.2)
+                    .foregroundStyle(MiniBoxTheme.Obsidian.ink).fixedSize()
+                    .accessibilityAddTraits(.isHeader)
+            }
+            if showsPhrase || isGlass {
+                Text(phrase).font(metrics.font(isGlass ? 12.5 : 13, weight: isGlass ? .medium : .regular))
+                    .foregroundStyle(MiniBoxTheme.Obsidian.faint).lineLimit(1).fixedSize(horizontal: !isGlass, vertical: false)
                     .contentTransition(.numericText())
+                    .accessibilityLabel(isGlass ? "\(name): \(phrase)" : phrase)
             }
             Spacer(minLength: metrics.space(8))
             tools.fixedSize()
             MiniBoxScaleButton()
                 .accessibilityLabel("Tamanho do texto e dos controles")
         }
+    }
+}
+
+private struct BarTooltipSide: EnvironmentKey { static let defaultValue: Edge? = nil }
+
+public extension EnvironmentValues {
+    /// A vertical strip can place its tips beside the icons, including tools provided by nested views.
+    var miniBoxBarTooltipSide: Edge? {
+        get { self[BarTooltipSide.self] }
+        set { self[BarTooltipSide.self] = newValue }
     }
 }
 
@@ -76,7 +95,9 @@ extension EnvironmentValues {
 public struct MiniBoxBarButton: View {
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.miniboxBarIsTight) private var isTight
+    @Environment(\.miniBoxBarTooltipSide) private var tooltipSide
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.miniboxIsGlassShell) private var isGlass
     @State private var isHovering = false
     @State private var bounces = 0
     let title: String
@@ -105,7 +126,7 @@ public struct MiniBoxBarButton: View {
         self.action = action
     }
 
-    /// The name stays available to VoiceOver, in native `.help`, and in an instant Obsidian hover tooltip at every window width.
+    /// Keep the name available to VoiceOver and on hover at every window width.
     public init(icon symbol: String, _ title: String, keycap: String = "", color: Color = MiniBoxTheme.Obsidian.ink,
                 isOn: Bool = false, tooltipAlignment: Alignment = .bottomTrailing, action: @escaping () -> Void) {
         self.init(title, symbol: symbol, keycap: keycap, color: color, isOn: isOn, isIconOnly: true,
@@ -118,7 +139,8 @@ public struct MiniBoxBarButton: View {
     private var ink: Color {
         if isPrimary { return MiniBoxTheme.Obsidian.darkInk }
         if isOn { return color }
-        if isGhost { return isHovering ? MiniBoxTheme.Obsidian.ink : MiniBoxTheme.Obsidian.muted }
+        // On the glass shell idle tools rest one step quieter, so a strip of many icons stays calm.
+        if isGhost { return isHovering ? MiniBoxTheme.Obsidian.ink : Self.ghostInk(isGlass: isGlass).color }
         return MiniBoxTheme.Obsidian.ink
     }
     private var fill: Color {
@@ -127,13 +149,18 @@ public struct MiniBoxBarButton: View {
         if isGhost { return isHovering ? MiniBoxTheme.Obsidian.hover : .clear }
         return .white.opacity(isHovering ? 0.11 : 0.07)
     }
-    private var iconSize: CGFloat { metrics.icon(showsTitle ? 13 : 15) }
+    private var iconSize: CGFloat { showsTitle ? 13 : isGlass ? 16 : 15 }
+
+    /// The color of an idle icon-only tool: faint on the glass shell, muted alone. Both pass 4.5:1 on their floor.
+    nonisolated static func ghostInk(isGlass: Bool) -> MiniBoxTheme.SRGB {
+        isGlass ? MiniBoxTheme.Obsidian.RGB.faint : MiniBoxTheme.Obsidian.RGB.muted
+    }
     private var iconWeight: Font.Weight { showsTitle ? .semibold : .medium }
 
     public var body: some View {
         Button(action: action) {
             HStack(spacing: metrics.space(7)) {
-                Image(systemName: symbol).font(.system(size: iconSize, weight: iconWeight))
+                Image(systemName: symbol).font(metrics.iconFont(iconSize, weight: iconWeight))
                     .symbolEffect(.bounce, value: bounces)
                 if showsTitle {
                     Text(title).font(metrics.font(12.5, weight: .semibold))
@@ -148,16 +175,9 @@ public struct MiniBoxBarButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(([help.isEmpty ? title : help, keycap].filter { !$0.isEmpty }).joined(separator: " · "))
-        .accessibilityLabel(title).accessibilityAddTraits(isOn ? .isSelected : [])
-        .overlay(alignment: tooltipAlignment) {
-            if isIconOnly && isHovering {
-                hoverTooltip
-                    .offset(y: side + 6)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
-            }
-        }
-        .zIndex(isHovering ? 50 : 0)
+        .miniBoxIconLabel(name: title, shortcut: keycap, side: tooltipSide ?? (tooltipAlignment.vertical == .top ? .top : .bottom))
+        .accessibilityHint(help)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
         .animation(.easeOut(duration: 0.12), value: isHovering)
         .onHover { inside in
             isHovering = inside
@@ -165,33 +185,8 @@ public struct MiniBoxBarButton: View {
         }
     }
 
-    private var hoverTooltip: some View {
-        let labelText = help.isEmpty ? title : help
-        return HStack(spacing: metrics.space(6)) {
-            Text(labelText)
-                .font(metrics.font(11.5, weight: .semibold))
-                .foregroundStyle(MiniBoxTheme.Obsidian.ink)
-            if !keycap.isEmpty {
-                Text(keycap)
-                    .font(metrics.font(10.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(MiniBoxTheme.Obsidian.muted)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1.5)
-                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-            }
-        }
-        .lineLimit(1)
-        .padding(.horizontal, metrics.space(9))
-        .frame(height: metrics.controlHeight(26))
-        .background(Color(red: 0.14, green: 0.16, blue: 0.21), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75))
-        .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
-        .fixedSize()
-        .allowsHitTesting(false)
-    }
-
     private var side: CGFloat {
-        isIconOnly ? (metrics.density.factor > 1 ? 32 : 28) : metrics.controlHeight(32)
+        isIconOnly ? (isGlass ? max(32, metrics.controlHeight(30)) : metrics.density.factor > 1 ? 32 : 28) : metrics.controlHeight(32)
     }
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)

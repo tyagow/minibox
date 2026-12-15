@@ -14,8 +14,14 @@ public enum MiniBoxTheme {
 
     /// Semantic accents (used sparingly)
     public static let signalGreen = Color(red: 0.18, green: 0.75, blue: 0.42)
-    public static let signalAmber = Color(red: 0.95, green: 0.64, blue: 0.14)
+    public static let signalAmber = signalAmberSRGB.color
+    public static let signalAmberSRGB = SRGB(r: 0.95, g: 0.64, b: 0.14)
     public static let signalRed = Color(red: 0.90, green: 0.26, blue: 0.24)
+    /// The red of a critical state the Radar writes on its navy glass (#FA473D): a critical metric value, a critical
+    /// callout, a chart value over its threshold. Brighter than `signalRed` so the text keeps 4.6:1 on `VetoGlass.row`
+    /// (`signalRed` gives 3.9:1). It replaces four reds that differed by a few percent (2026-12-15).
+    public static let signalCriticalSRGB = SRGB(r: 0.98, g: 0.28, b: 0.24)
+    public static let signalCritical = signalCriticalSRGB.color
 
     /// Neutral surfaces (adapt cleanly to macOS Light & Dark appearances)
     public static let canvasBackground = Color(nsColor: .windowBackgroundColor)
@@ -216,6 +222,9 @@ public enum MiniBoxTheme {
     public static let radiusLG: CGFloat = 14
 
     // MARK: - Typography Scale
+
+    // Fixed sizes: these older tokens have no callers and stay as reference; views use metrics.font(_:) so their text
+    // follows the size Tiago picks in Ajustes (DesignSystemShellGuardTests.fontSizeLiterals).
 
     public static let fontStageTitle = Font.system(size: 21, weight: .bold)
     public static let fontStageTitleCompact = Font.system(size: 16, weight: .bold)
@@ -533,4 +542,132 @@ public extension View {
             .textCase(.uppercase)
             .foregroundStyle(.secondary.opacity(0.82))
     }
+}
+
+// MARK: - Crystal Glass shell
+
+public extension MiniBoxTheme {
+    /// Crystal Glass. The desktop stays visible between locally shaded reading surfaces.
+    enum GlassShell {
+        public static let windowRadius: CGFloat = 18
+        public static let tintSRGB = SRGB(r: 0.22, g: 0.29, b: 0.39)
+        public static let tintOpacity = 0.065
+        public static let tint = tintSRGB.color.opacity(tintOpacity)
+        public static let sheenTopOpacity = 0.055
+        public static var sheen: LinearGradient {
+            LinearGradient(colors: [.white.opacity(sheenTopOpacity), .white.opacity(0.012)], startPoint: .top, endPoint: .bottom)
+        }
+        public static var specularRim: LinearGradient {
+            LinearGradient(stops: [.init(color: .white.opacity(0.78), location: 0),
+                                   .init(color: .white.opacity(0.28), location: 0.38),
+                                   .init(color: .white.opacity(0.32), location: 1)], startPoint: .top, endPoint: .bottom)
+        }
+
+        public static let cardSRGB = SRGB(r: 0.035, g: 0.055, b: 0.09)
+        public static let cardOpacity = 0.88
+        public static let card = cardSRGB.color.opacity(cardOpacity)
+        public static let selectedSRGB = SRGB(r: 0.065, g: 0.09, b: 0.14)
+        public static let selectedOpacity = 0.92
+        public static let selected = selectedSRGB.color.opacity(selectedOpacity)
+        /// The Chat's conversation list and rail: the card navy, a little more see-through than a card.
+        public static let columnOpacity = 0.85
+        public static let column = cardSRGB.color.opacity(columnOpacity)
+        public static let columnLine = Color.white.opacity(0.11)
+        public static let hairline = Color.white.opacity(0.06)
+        public static var cardRim: LinearGradient {
+            LinearGradient(colors: [.white.opacity(0.25), .white.opacity(0.06)], startPoint: .top, endPoint: .bottom)
+        }
+
+        public static let composerOpacity = 0.92
+        public static let composer = selectedSRGB.color.opacity(composerOpacity)
+        public static let composerRadius: CGFloat = 34
+        public static let sendSRGB = SRGB(r: 0.75, g: 0.95, b: 0.92)
+        public static let send = sendSRGB.color
+        /// The send button while there is nothing to send: the mint at 60%, drawn by the button itself and never dimmed
+        /// again by SwiftUI's disabled look, under Obsidian dark ink. SwiftUI's own 50% dimming left the arrow at
+        /// 4.2–4.5:1 on rendered pixels (W15K); this keeps it above 5:1 on the composer's darkest ground (R18).
+        public static let sendIdleOpacity = 0.6
+        public static let sendIdle = send.opacity(sendIdleOpacity)
+        public static var composerRim: LinearGradient {
+            LinearGradient(colors: [.white.opacity(0.46), .white.opacity(0.15)], startPoint: .top, endPoint: .bottom)
+        }
+
+        /// Keep the user's reading multiplier and density. Only the main window uses these base sizes.
+        public static let place: CGFloat = 12
+        public static let title: CGFloat = 23
+        public static let headline: CGFloat = 16
+        public static let body: CGFloat = 14
+        public static let gap: CGFloat = 16
+        public static let inset: CGFloat = 16
+        public static let margin: CGFloat = 18
+    }
+}
+
+private struct GlassTile: ViewModifier {
+    @Environment(\.miniboxIsGlassShell) private var glass
+    @Environment(\.miniboxScale) private var metrics
+    let accent: Color
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if glass {
+            let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+            content
+                .padding(metrics.space(MiniBoxTheme.GlassShell.inset))
+                .background {
+                    shape.fill(MiniBoxTheme.GlassShell.card)
+                        .overlay(shape.strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 0.75))
+                        .shadow(color: accent.opacity(0.32), radius: 24, y: 4)
+                }
+        } else { content }
+    }
+}
+
+public extension View {
+    /// Shade compact labels without changing their hit targets or alignment.
+    func miniBoxGlassLabel() -> some View {
+        background {
+            GeometryReader { bounds in
+                if bounds.size.height > 0, bounds.size.width > 0 {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(MiniBoxGlassAwareFill(solid: .clear, glass: MiniBoxTheme.GlassShell.card))
+                        .padding(.horizontal, -6).padding(.vertical, -3)
+                }
+            }
+        }
+    }
+
+    func miniBoxGlassTile(accent: Color) -> some View {
+        modifier(GlassTile(accent: accent))
+    }
+}
+
+private struct GlassShellKey: EnvironmentKey { static let defaultValue = false }
+
+public extension EnvironmentValues {
+    /// True inside the main window: pages paint `Color.clear` and cards become smoked glass.
+    /// Standalone windows and previews keep their solid Obsidian surfaces.
+    var miniboxIsGlassShell: Bool {
+        get { self[GlassShellKey.self] }
+        set { self[GlassShellKey.self] = newValue }
+    }
+}
+
+/// A fill that is solid in a standalone window and glass inside the main window's glass shell.
+public struct MiniBoxGlassAwareFill: ShapeStyle {
+    public let solid: Color
+    public let glass: Color
+
+    public init(solid: Color, glass: Color = .clear) {
+        self.solid = solid
+        self.glass = glass
+    }
+
+    public func resolve(in environment: EnvironmentValues) -> Color {
+        environment.miniboxIsGlassShell ? glass : solid
+    }
+}
+
+public extension ShapeStyle where Self == MiniBoxGlassAwareFill {
+    /// The floor of a page: solid Obsidian canvas alone, nothing inside the glass shell.
+    static var miniboxPageCanvas: MiniBoxGlassAwareFill { MiniBoxGlassAwareFill(solid: MiniBoxTheme.Obsidian.canvas) }
 }

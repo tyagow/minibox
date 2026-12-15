@@ -11,6 +11,7 @@ final class TickerStoryController {
     private let engine = MiniBoxStoryEngine()
     private(set) var stories: [MiniBoxStory] = []
     @ObservationIgnored private var previous: [TickerItem] = []
+    @ObservationIgnored private var rebuilding: Task<Void, Never>?
     private var storiesByID: [String: MiniBoxStory] = [:]
     @ObservationIgnored private var fingerprints: [String: String] = [:]
     @ObservationIgnored private var revisions: [String: Int] = [:]
@@ -24,9 +25,18 @@ final class TickerStoryController {
         storyGroupingEnabled = defaults.object(forKey: Self.groupingKey) as? Bool ?? true
     }
 
-    func update(_ items: [TickerItem]) {
-        guard items != previous else { return }
-        previous = items
+    func update(_ items: [TickerItem]) async {
+        if items != previous {
+            previous = items
+            rebuilding?.cancel()
+            rebuilding = Task { await rebuild(items) }
+        }
+        // The reading and the list can ask for the same snapshot at once.
+        await rebuilding?.value
+    }
+
+    private func rebuild(_ items: [TickerItem]) async {
+        guard !Task.isCancelled else { return }
         // Hash equality detects content changes. The engine needs ordered revisions, not hash order.
         let seen = lastSeenRevision
         var known = revisions
@@ -36,26 +46,31 @@ final class TickerStoryController {
             }
         }
         let next = (known.values.max() ?? 0) + 1
-        revisions.removeAll(keepingCapacity: true)
-        fingerprints.removeAll(keepingCapacity: true)
-        // The engine extracts literal anchors from these fields before any Radar display cleanup.
-        stories = engine.buildStories(from: items.map { item in
-            let id = item.id.uuidString
-            let fields = [id, item.text, item.details ?? "", item.fullContent ?? ""]
-            let content = fields.map { "\($0.utf8.count):\($0)" }.joined()
-            let fingerprint = Data(SHA256.hash(data: Data(content.utf8))).base64EncodedString()
-            fingerprints[id] = fingerprint
-            let revision = known[fingerprint] ?? next
-            revisions[fingerprint] = revision
-            return MiniBoxStoryEvent(
-                id: id, source: item.source, channel: item.channel,
-                title: item.text, body: item.details ?? "", fullContent: item.fullContent,
-                dedupeKey: item.dedupeKey, priority: item.priority.rawValue,
-                hasPendingDecision: item.hasPendingInteraction, decisionID: id,
-                revision: revision,
-                timestamp: item.createdAt, isRead: item.isRead
-            )
-        })
+        // Anchor extraction and clustering scan the entire board on each arrival.
+        let result = await Task.detached(priority: .utility) { [known, engine] in
+            var revisions: [String: Int] = [:]
+            var fingerprints: [String: String] = [:]
+            let stories = engine.buildStories(from: items.map { item in
+                let id = item.id.uuidString
+                let fields = [id, item.text, item.details ?? "", item.fullContent ?? ""]
+                let content = fields.map { "\($0.utf8.count):\($0)" }.joined()
+                let fingerprint = Data(SHA256.hash(data: Data(content.utf8))).base64EncodedString()
+                fingerprints[id] = fingerprint
+                let revision = known[fingerprint] ?? next
+                revisions[fingerprint] = revision
+                return MiniBoxStoryEvent(
+                    id: id, source: item.source, channel: item.channel,
+                    title: item.text, body: item.details ?? "", fullContent: item.fullContent,
+                    dedupeKey: item.dedupeKey, priority: item.priority.rawValue,
+                    hasPendingDecision: item.hasPendingInteraction, decisionID: id,
+                    revision: revision,
+                    timestamp: item.createdAt, isRead: item.isRead
+                )
+            })
+            return (stories, revisions, fingerprints)
+        }.value
+        guard !Task.isCancelled else { return }
+        (stories, revisions, fingerprints) = result
         storiesByID = Dictionary(uniqueKeysWithValues: stories.map { ($0.id, $0) })
         var positions: [UUID: Int] = [:]
         for (position, story) in stories.enumerated() {

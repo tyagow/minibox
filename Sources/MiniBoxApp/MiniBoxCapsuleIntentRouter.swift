@@ -16,11 +16,12 @@ enum MiniBoxCapsuleRoute: Equatable {
         requiresInput: Bool,
         note: String
     )
+    case arrangeWindows
     case maximizeHUD
     case switchSplashTier(MiniBoxSplashTier)
     /// Route B: One exact window, Do Not Disturb, filter or text size command, with Undo.
     case applyHUDControl(TickerHUDCommand)
-    /// Route C: Ask Prism or the web (opens an editable Quick Chat draft, never runs unreviewed shell tools).
+    /// Route C: Send the user’s own question to a new Chat turn, with no attached workspace.
     case askPrism(prompt: String, mode: PrismChatMode)
 }
 
@@ -43,6 +44,8 @@ enum MiniBoxCapsuleIntentRouter {
 
         // Match entire commands before card labels. Never switch models for a question or a draft.
         switch normalized.trimmingCharacters(in: CharacterSet(charactersIn: ".! ")) {
+        case "organizar janelas", "organizar as janelas":
+            return .arrangeWindows
         case "maximiza", "maximizar", "maximiza o ticker", "maximiza ticker", "maximizar o ticker",
              "maximize", "maximize ticker", "maximize the ticker":
             return .maximizeHUD

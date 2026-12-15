@@ -95,6 +95,7 @@ struct PrismModelCommandOverlay: View {
     private let splash = MiniBoxSplashTierState.shared
     private let catalog = MiniBoxModelCatalog.shared
 
+    @State private var connected: [MiniBoxCLI] = []
     @State private var query = ""
     @State private var category = Search.Category.all
     @State private var selection: String?
@@ -130,13 +131,13 @@ struct PrismModelCommandOverlay: View {
 
     private var results: [Search.Row] {
         let providers: [MiniBoxAIBackend] = [
-            .openAICompatible, .splashLocal, .ollama, .lmStudio, .codexCLI, .claudeCLI, .antigravityCLI, .piCLI, .customCLI,
+            .openAICompatible, .splashLocal, .ollama, .lmStudio, .codexCLI, .claudeCLI, .geminiCLI, .cursorCLI, .antigravityCLI, .piCLI, .customCLI,
             .openAI, .anthropic, .gemini, .grok, .openRouter
         ]
         var rows = MiniBoxSplashTier.allCases.filter { splash.installedTiers.contains($0) }.map(Search.Row.init(tier:))
         for backend in providers {
             let profile = profile(for: backend)
-            let missing = backend.requiresAPIKey && profile.resolvedAPIKey() == nil
+            let missing = backend.requiresAPIKey && !connected.contains { $0.cloud == backend } && profile.resolvedAPIKey() == nil
             var options = state(for: profile).models
             let isOwnServer = MiniBoxPrivateEndpoint.isRemote(profile)
             if backend == active.backend || isOwnServer, !profile.model.isEmpty, !options.contains(where: { $0.id == profile.model }) {
@@ -163,17 +164,17 @@ struct PrismModelCommandOverlay: View {
         let rows = results
         let choices = rows.filter(canSelect)
         let selected = choices.first { $0.id == selection } ?? choices.first
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(18), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous)
         VStack(spacing: 0) {
             searchHeader
-            Divider()
+            Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(height: 1)
             filters
             if let draft = Binding($custom) {
                 customEditor(draft)
             } else {
                 modelList(rows, selected: selected?.id)
             }
-            Divider()
+            Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(height: 1)
             effortStrip
             footer
         }
@@ -181,10 +182,10 @@ struct PrismModelCommandOverlay: View {
         .font(metrics.font(.callout))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
-        .background(Color(red: 0.065, green: 0.072, blue: 0.105).opacity(0.88))
-        .background(.ultraThinMaterial)
+        // The popover glass of every panel (docs/DESIGN_SYSTEM.md §6.3, §6.5): it follows Vidro, Fosco and Sólido.
+        .background { ChatFloatingGlass() }
         .clipShape(shape)
-        .overlay(shape.strokeBorder(.white.opacity(0.17)))
+        .overlay(shape.strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 0.75))
         .shadow(color: .black.opacity(0.42), radius: 22, y: 10)
         .onAppear {
             focus = .search
@@ -192,6 +193,7 @@ struct PrismModelCommandOverlay: View {
         }
         .onDisappear { window.handleModelKey = nil }
         .task { await splash.refresh() }
+        .task { connected = await MiniBoxCLI.connected() }
         .task(id: active.backend) { await refresh(active.backend, force: false) }
         .task { if ownServer != nil { await refresh(.openAICompatible, force: false) } }
         .onChange(of: query) { selection = nil; custom = nil }
@@ -234,11 +236,11 @@ struct PrismModelCommandOverlay: View {
                 }
             KeycapPill("Esc", compact: true)
             Button(action: dismiss) {
-                Image(systemName: "xmark").frame(width: 24, height: 24)
-                    .background(.white.opacity(0.08), in: Circle())
-            }.accessibilityLabel("Fechar")
+                Image(systemName: "xmark").frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28))
+                    .background(MiniBoxTheme.Obsidian.pressed, in: Circle()).contentShape(Circle())
+            }.miniBoxIconLabel(name: "Fechar", shortcut: "Esc", side: .bottom)
         }
-        .padding(.horizontal, metrics.space(15)).padding(.vertical, metrics.space(12))
+        .padding(.horizontal, metrics.space(16)).padding(.vertical, metrics.space(12))
     }
 
     private var filters: some View {
@@ -252,7 +254,7 @@ struct PrismModelCommandOverlay: View {
                 }
             }
         }
-        .padding(.horizontal, metrics.space(12)).padding(.vertical, metrics.space(9))
+        .padding(.horizontal, metrics.space(12)).padding(.vertical, metrics.space(8))
     }
 
     private func modelList(_ rows: [Search.Row], selected: String?) -> some View {
@@ -275,8 +277,10 @@ struct PrismModelCommandOverlay: View {
                         Text("Nenhum modelo encontrado").foregroundStyle(.secondary).padding()
                     }
                 }
-                .padding(.horizontal, metrics.space(10)).padding(.bottom, metrics.space(8))
+                .padding(.horizontal, metrics.space(12)).padding(.bottom, metrics.space(8))
             }
+            // The rows fade at the edges instead of being sliced by the divider.
+            .mask { ChatScrollEdgeMask(height: metrics.space(12)) }
             .onChange(of: selected) { _, id in
                 if let row = rows.first(where: { $0.id == id }) {
                     if row.isRecent { scroll.scrollTo("recent-models", anchor: .top) }
@@ -302,7 +306,8 @@ struct PrismModelCommandOverlay: View {
                         .font(metrics.font(11, weight: .semibold))
                         .padding(.horizontal, metrics.space(6))
                         .frame(maxWidth: .infinity, minHeight: metrics.controlHeight(30))
-                        .background(row.id == selected ? prismAccent.opacity(0.4) : .white.opacity(0.08), in: Capsule())
+                        .background(row.id == selected ? prismAccent.opacity(ChatStyle.Sidebar.selectedOpacity) : MiniBoxTheme.Obsidian.pressed, in: Capsule())
+                        .overlay(Capsule().strokeBorder(row.id == selected ? prismAccent.opacity(0.4) : .clear))
                     }
                     .disabled(!canSelect(row))
                     .help(label)
@@ -356,7 +361,7 @@ struct PrismModelCommandOverlay: View {
         let backend = row.backend
         let current = backend == active.backend && row.model.id == active.model
         let symbol = row.isOwnServer ? "desktopcomputer" : backend.isLocal ? "cpu" : backend.usesHTTP ? "cloud" : "terminal"
-        let badge = row.missingKey ? "Sem chave" : current ? "Ativo" : row.isOwnServer ? "Sua rede" : row.category == .cli ? "CLI" : row.category.rawValue
+        let badge = row.missingKey ? "Conectar" : current ? "Ativo" : row.isOwnServer ? "Sua rede" : row.category == .cli ? "CLI" : row.category.rawValue
         return HStack(spacing: metrics.space(6)) {
             Button { apply(row) } label: {
                 HStack(spacing: metrics.space(8)) {
@@ -368,9 +373,9 @@ struct PrismModelCommandOverlay: View {
                     if current { Image(systemName: "checkmark").foregroundStyle(.mint) }
                     Text(badge)
                         .font(metrics.font(10, weight: .semibold))
-                        .foregroundStyle(row.missingKey ? MiniBoxTheme.signalAmber : .white)
-                        .padding(.horizontal, metrics.space(7)).padding(.vertical, metrics.space(3))
-                        .background(.white.opacity(0.09), in: Capsule())
+                        .foregroundStyle(row.missingKey ? MiniBoxTheme.signalAmber : MiniBoxTheme.Obsidian.ink)
+                        .padding(.horizontal, metrics.space(8)).padding(.vertical, metrics.space(2))
+                        .background(MiniBoxTheme.Obsidian.pressed, in: Capsule())
                         .fixedSize()
                     if selected { Image(systemName: "return").foregroundStyle(.secondary) }
                 }
@@ -378,7 +383,7 @@ struct PrismModelCommandOverlay: View {
                 .frame(maxWidth: .infinity, minHeight: metrics.controlHeight(35))
                 .contentShape(Rectangle())
             }
-            .help(row.missingKey ? "Configure a chave de \(backend.shortName) em Ajustes" : row.model.id)
+            .help(row.missingKey ? "Conecte \(backend.shortName) em Ajustes" : row.model.id)
             .accessibilityAddTraits(selected ? .isSelected : [])
             if backend.usesHTTP {
                 let loading = state(for: profile(for: backend)).isLoading
@@ -391,11 +396,14 @@ struct PrismModelCommandOverlay: View {
                 }
                 .frame(width: metrics.controlHeight(24), height: metrics.controlHeight(24))
                 .disabled(loading)
-                .help("Atualizar modelos de \(backend.shortName)")
+                .miniBoxIconLabel(name: "Atualizar modelos de \(backend.shortName)", side: .bottom)
             }
         }
-        .padding(.horizontal, metrics.space(9))
-        .background(selected ? prismAccent.opacity(0.35) : .clear, in: RoundedRectangle(cornerRadius: metrics.corner(9)))
+        .padding(.horizontal, metrics.space(8))
+        .background(selected ? prismAccent.opacity(ChatStyle.Sidebar.selectedOpacity) : .clear,
+                    in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
+            .strokeBorder(selected ? prismAccent.opacity(0.4) : .clear))
     }
 
     private func apply(_ row: Search.Row) {
@@ -483,7 +491,7 @@ struct PrismModelCommandOverlay: View {
                 }
             }
         }
-        .padding(.horizontal, metrics.space(13)).padding(.vertical, metrics.space(9))
+        .padding(.horizontal, metrics.space(12)).padding(.vertical, metrics.space(8))
     }
 
     private var footer: some View {
@@ -510,7 +518,7 @@ struct PrismModelCommandOverlay: View {
                                      symbolName: "checkmark.circle.fill", accent: prismAccent)
             } label: { Image(systemName: "star") }
             .disabled(custom != nil)
-            .help("Salvar como padrão para \(session.chatMode.routingTier.shortLabel)")
+            .miniBoxIconLabel(name: "Salvar como padrão para \(session.chatMode.routingTier.shortLabel)")
             Button("Concluído", action: finish).buttonStyle(ChatPrimaryButton()).help("Concluído (⌘M / Esc)")
         }
         .font(metrics.font(12, weight: .medium))

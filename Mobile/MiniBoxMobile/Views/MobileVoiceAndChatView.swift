@@ -35,11 +35,11 @@ final class MobileVoiceController {
     func start(stopping brief: MobileAudioBriefPlayer?) async {
         brief?.stop()   // stop synthesis before recording
         guard let recognizer, recognizer.supportsOnDeviceRecognition else {
-            state = .unavailable("Reconhecimento de voz no aparelho indisponível em português. Use os botões de lente.")
+            state = .unavailable("Ditado em português indisponível. Confira Ajustes › Geral › Teclado.")
             return
         }
         guard await Self.authorize() else {
-            state = .unavailable("Sem permissão de microfone ou fala. Libere em Ajustes ou use os botões.")
+            state = .unavailable("Libere o microfone e o reconhecimento de fala nos Ajustes.")
             return
         }
         do {
@@ -83,6 +83,10 @@ final class MobileVoiceController {
         return transcript
     }
 
+    func dismissError() {
+        if case .unavailable = state { state = .idle }
+    }
+
     func cancel() {
         task?.cancel()
         stopEngine()
@@ -117,13 +121,12 @@ struct MobileVoiceButton: View {
     @State private var pressing = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.xs) {
+        VStack(alignment: .leading, spacing: Veto.Spacing.xs) {
             Label(pressing ? "Ouvindo…" : "Segure para falar", systemImage: pressing ? "waveform" : "mic")
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(pressing ? MobileObsidian.obsidianInk : MobileObsidian.ink)
-                .frame(maxWidth: .infinity, minHeight: MobileObsidian.minTouch)
-                .background(pressing ? MobileObsidian.ActionRole.primaryMint.surface : MobileObsidian.ActionRole.secondary.surface,
-                            in: RoundedRectangle(cornerRadius: MobileObsidian.Radius.sm, style: .continuous))
+                .foregroundStyle(pressing ? Veto.darkInk : Veto.ink)
+                .frame(maxWidth: .infinity, minHeight: Veto.minTouch)
+                .vetoGlass(fill: pressing ? Veto.mint : Veto.card)
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { _ in
@@ -144,10 +147,10 @@ struct MobileVoiceButton: View {
                 .accessibilityLabel("Falar")
                 .accessibilityHint("Diga compare, barras, só exceções, etapas, frases ou desfazer. Voz nunca aprova nada.")
             if !voice.transcript.isEmpty {
-                Text("“\(voice.transcript)”").font(.footnote).foregroundStyle(MobileObsidian.muted)
+                Text("“\(voice.transcript)”").font(.footnote).foregroundStyle(Veto.mist)
             }
             if case .unavailable(let message) = voice.state {
-                Text(message).font(.footnote).foregroundStyle(MobileObsidian.amber)
+                Text(message).font(.footnote).foregroundStyle(Veto.amber)
             }
         }
         .onDisappear { voice.cancel() }
@@ -254,6 +257,8 @@ struct MobileQuickChatSheet: View {
     @Environment(MobileRadarStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var question = ""
+    @State private var settings = false
+    @Environment(\.dynamicTypeSize) private var type
     @State private var answer = ""
     @State private var status: String?
     @State private var streaming: Task<Void, Never>?
@@ -262,41 +267,47 @@ struct MobileQuickChatSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: MobileObsidian.Spacing.md) {
-                    Text("Sobre: \(card.title)")
+                VStack(alignment: .leading, spacing: Veto.Spacing.md) {
+                    Text(MobileCardReading(card: card).headline)
                         .font(.subheadline)
-                        .foregroundStyle(MobileObsidian.muted)
-                        .lineLimit(2)
+                        .foregroundStyle(.white)
+                        .lineLimit(2).minimumScaleFactor(0.75)
+                    MobileConversationHistory(cardID: card.id)
                     if !store.hasInference {
-                        Label("Pareie sua IA do M5 Max em Ajustes para perguntar. Nenhuma IA na nuvem é usada.",
-                              systemImage: "cpu")
-                            .font(.subheadline)
-                            .foregroundStyle(MobileObsidian.amber)
-                    }
-                    TextField("Perguntar à minha IA", text: $question, axis: .vertical)
-                        .lineLimit(1...5)
-                        .focused($focused)
-                        .padding(MobileObsidian.Spacing.sm)
-                        .frame(minHeight: MobileObsidian.minTouch)
-                        .mobileInsetSurface()
-                        .foregroundStyle(MobileObsidian.ink)
-                        .submitLabel(.send)
-                        .onSubmit(ask)
-                    HStack(spacing: MobileObsidian.Spacing.sm) {
-                        Button(action: ask) {
-                            Label(streaming == nil ? "Perguntar" : "Parar", systemImage: streaming == nil ? "paperplane" : "stop.fill")
-                                .frame(maxWidth: .infinity)
+                        if !question.isEmpty {
+                            Text(question).font(.body).foregroundStyle(.white).textSelection(.enabled)
                         }
-                        .buttonStyle(MobileActionButtonStyle(.primaryMint, fillWidth: true))
-                        .disabled(!store.hasInference || (question.trimmingCharacters(in: .whitespaces).isEmpty && streaming == nil))
-                        Button {
-                            Task { status = await store.semanticLens(instruction: question, for: card.id) ?? "Lente aplicada e verificada." }
-                        } label: {
-                            Label("Virar lente", systemImage: "eye")
-                                .frame(maxWidth: .infinity)
+                        Text("Conecte sua IA nos Ajustes para conversar em privado.")
+                            .font(.subheadline).foregroundStyle(Veto.pearl)
+                        Button("Abrir Ajustes") { settings = true }.buttonStyle(VetoButtonStyle(primary: true))
+                    } else {
+                        TextField("Perguntar à minha IA", text: $question,
+                                  prompt: Text("Perguntar à minha IA").foregroundColor(Veto.pearl), axis: .vertical)
+                            .lineLimit(1...5)
+                            .focused($focused)
+                            .padding(Veto.Spacing.sm)
+                            .frame(minHeight: Veto.minTouch)
+                            .vetoGlass()
+                            .foregroundStyle(Veto.ink)
+                            .submitLabel(.send)
+                            .onSubmit(ask)
+                        let layout = type >= .xxLarge ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
+                        layout {
+                            Button(action: ask) {
+                                Label(streaming == nil ? "Perguntar" : "Parar", systemImage: streaming == nil ? "paperplane" : "stop.fill")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(VetoButtonStyle(primary: true))
+                            .disabled(question.trimmingCharacters(in: .whitespaces).isEmpty && streaming == nil)
+                            Button {
+                                Task { status = await store.semanticLens(instruction: question, for: card.id) ?? "Lente aplicada e verificada." }
+                            } label: {
+                                Label("Mudar lente", systemImage: "eye")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(VetoButtonStyle())
+                            .disabled(question.isEmpty || streaming != nil)
                         }
-                        .buttonStyle(MobileActionButtonStyle(.secondary, fillWidth: true))
-                        .disabled(!store.hasInference || question.isEmpty || streaming != nil)
                     }
                     MobileVoiceButton(pinMode: false, brief: nil) { intent in
                         switch intent {
@@ -307,53 +318,59 @@ struct MobileQuickChatSheet: View {
                         }
                     }
                     if let status {
-                        Text(status).font(.footnote).foregroundStyle(MobileObsidian.muted)
+                        Text(status).font(.footnote).foregroundStyle(Veto.mist)
                     }
                     if !answer.isEmpty {
-                        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.xs) {
+                        VStack(alignment: .leading, spacing: Veto.Spacing.xs) {
                             MobilePill("Inferido · sua IA", systemImage: "cpu", role: .warning)
-                            Text(answer)
+                            MobileMarkdown(answer)
                                 .font(.body)
-                                .foregroundStyle(MobileObsidian.ink)
+                                .foregroundStyle(Veto.ink)
                                 .textSelection(.enabled)
                         }
-                        .padding(MobileObsidian.Spacing.md)
+                        .padding(Veto.Spacing.md)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .mobileCardSurface()
+                        .vetoGlass()
                         Text("A resposta é só leitura. Nada é enviado ao agente nem aprovado por aqui.")
                             .font(.footnote)
-                            .foregroundStyle(MobileObsidian.muted)
+                            .foregroundStyle(Veto.mist)
                     }
                 }
-                .padding(MobileObsidian.Spacing.lg)
+                .padding(Veto.Spacing.lg)
             }
-            .background(MobileObsidian.canvas)
-            .navigationTitle("Perguntar")
+            .scrollDismissesKeyboard(.interactively)
+            .background(VetoStage())
+            .navigationTitle("Conversa privada")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Fechar") { dismiss() } }
             }
         }
-        .presentationDetents([.medium, .large])
-        .presentationBackground(MobileObsidian.canvas)
+        .tint(.white)
+        .sheet(isPresented: $settings) { MobileSettingsSheet() }
+        .presentationDetents([.large])
+        .presentationBackground { VetoStage() }
         .onAppear {
             question = initialQuestion
-            focused = initialQuestion.isEmpty
+            focused = store.hasInference && initialQuestion.isEmpty
         }
+        .task(id: card.revision) { await store.loadEvidence(for: card) }
         .onDisappear { streaming?.cancel() }
     }
 
     private func ask() {
         if let running = streaming {
             running.cancel()
-            streaming = nil
             return
         }
         guard let stream = store.askMyAI(question: question, about: card) else { return }
+        let prompt = question
+        question = ""
         answer = ""
         status = "Pensando no M5 Max…"
         streaming = Task {
             do {
+                await store.remember(prompt, question: true, card: card.id)
                 for try await delta in stream {
                     answer += delta
                     status = nil
@@ -365,7 +382,143 @@ struct MobileQuickChatSheet: View {
             } catch {
                 status = "Sua IA não respondeu. Tente de novo."
             }
+            if !answer.isEmpty {
+                await store.remember(answer, question: false, card: card.id)
+                answer = ""
+            }
             streaming = nil
         }
+    }
+}
+
+struct MobileConversationHistory: View {
+    let cardID: UUID
+    var preview = false
+    @State private var expanded = false
+    @Environment(MobileRadarStore.self) private var store
+
+    var body: some View {
+        let lines = store.conversation(for: cardID)
+        if !lines.isEmpty {
+            LazyVStack(alignment: .leading, spacing: 11) {
+                if preview && lines.count > 2 {
+                    Button(expanded ? "Mostrar só as últimas" : "Ver conversa completa (\(lines.count))") {
+                        expanded.toggle()
+                    }
+                    .buttonStyle(VetoButtonStyle(compact: true))
+                }
+                ForEach(lines.suffix(preview && !expanded ? 2 : lines.count)) { line in
+                    let answer = line.role == "answer"
+                    HStack(alignment: .top, spacing: 9) {
+                        Image(systemName: answer ? "sparkles" : line.role == "question" ? "person" : "chevron.left.forwardslash.chevron.right")
+                            .font(.system(size: 14, weight: .semibold))
+                            .frame(width: 29, height: 29)
+                            .background(.white.opacity(0.065), in: Circle())
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack {
+                                Text(line.author).font(.footnote.weight(.semibold))
+                                Text(MobileStatusLine.age(from: line.timestamp, now: .now))
+                                    .font(.caption).foregroundStyle(Veto.mist)
+                            }
+                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                            if preview && !expanded {
+                                Text(MobileCardReading.lines(line.text, report: true).first ?? "Ver em Ler tudo")
+                                    .font(.footnote).lineLimit(3)
+                                    .foregroundStyle(answer ? Veto.mint : Veto.pearl)
+                            } else {
+                                MobileMarkdown(line.text).font(.subheadline)
+                                    .foregroundStyle(answer ? Veto.mint : Veto.pearl)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .foregroundStyle(answer ? Veto.mint : .white)
+                    .padding(12)
+                    .vetoGlass(radius: 18, fill: answer ? Veto.ActionRole.positive.surface : Veto.card)
+                }
+            }
+        }
+    }
+}
+
+/// The draft stays editable in private chat. Dictation never submits a decision.
+struct MobileComposer: View {
+    let card: MobileRadarCard?
+    let brief: MobileAudioBriefPlayer
+    var compact = false
+    var searching = false
+    @State private var draft = ""
+    @State private var target: MobileRadarCard?
+    @State private var voice = MobileVoiceController()
+    @State private var listening = false
+    @FocusState private var editing: Bool
+
+    var body: some View {
+        // Keep the draft, but remove the field and its focus while searching.
+        if !searching { composer }
+    }
+
+    private var composer: some View {
+        VStack(spacing: 4) {
+            if case .unavailable(let reason) = voice.state {
+                Text(reason).font(.footnote).foregroundStyle(.white)
+                    .padding(12).vetoGlass().frame(maxWidth: .infinity, alignment: .trailing)
+                    .task(id: reason) {
+                        do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                        voice.dismissError()
+                    }
+            }
+            if compact, let card, editing || !draft.isEmpty || listening {
+                Text("Sobre \(MobileCardReading(card: card).headline)")
+                    .font(.footnote).foregroundStyle(Veto.pearl).lineLimit(1)
+            }
+            HStack(spacing: 0) {
+                Button { target = card } label: {
+                    Image(systemName: "terminal").frame(width: 44, height: 44).contentShape(Rectangle())
+                }.accessibilityLabel("Abrir conversa privada")
+                let prompt = "Pergunte à sua IA…"
+                TextField(prompt, text: $draft, prompt: Text(prompt).foregroundColor(Veto.mist))
+                    .font(.subheadline).frame(minHeight: 44).focused($editing).submitLabel(.continue)
+                    .onSubmit { target = card }
+                Button {
+                    Task {
+                        if listening {
+                            draft = await voice.finish()
+                            listening = false
+                        } else {
+                            await voice.start(stopping: brief)
+                            listening = voice.state == .listening
+                        }
+                    }
+                } label: {
+                    Image(systemName: listening ? "stop.fill" : "mic")
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                        .foregroundStyle(listening ? Veto.coral : Veto.mist)
+                }.accessibilityLabel(listening ? "Terminar ditado" : "Ditar pergunta")
+                if !compact || !draft.isEmpty {
+                    Button { target = card } label: {
+                        Image(systemName: "arrow.up").font(.headline)
+                            .frame(width: 30, height: 30).foregroundStyle(Veto.darkInk)
+                            .background(Veto.mint, in: Circle())
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.accessibilityLabel("Continuar na conversa privada")
+                }
+            }
+            .font(.system(size: 17, weight: .semibold))
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .padding(.horizontal, 3).padding(.vertical, 2)
+            .vetoGlass(radius: 24, fill: Veto.band)
+            .disabled(card == nil)
+        }
+        .sheet(item: $target) { selected in MobileQuickChatSheet(card: selected, initialQuestion: draft) }
+        .onChange(of: target) { _, _ in editing = false }
+        // A draft belongs to the card it was written about. When the user moves to another card,
+        // the question must not travel with it: clear the text, the dictation and the "Sobre" line.
+        .onChange(of: card?.id) { _, _ in
+            draft = ""
+            if listening { voice.cancel(); listening = false }
+            editing = false
+        }
+        .onDisappear { if listening { voice.cancel(); listening = false } }
     }
 }

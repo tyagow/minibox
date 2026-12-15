@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 @testable import MiniBoxCore
 @testable import PrismTool
 import Testing
@@ -68,10 +68,20 @@ struct ChatCoordinatorTests {
         #expect(PrismSessionStore.shared.loadSession(id: secret.sessionID) == nil)
         let ids = ChatGroup.make(from: desk, window: desk.main).flatMap(\.rows).map(\.id)
         #expect(!ids.contains(secret.sessionID))
+        _ = NSApplication.shared
+        let turnID = secret.turns[0].id
+        func panel() -> FluidPanel {
+            MiniBoxDesktopCard.show(id: turnID, key: nil, title: "Chat", scale: .init(text: 1, density: .balanced)) { Text("Resposta") }
+        }
+        let answer = panel()
         desk.closeFloating()
         #expect(desk.anonymous === secret)
+        #expect(panel() === answer)
         desk.windowClosed(.main)
         #expect(desk.anonymous == nil && desk.main.session !== secret)
+        let reopened = panel()
+        #expect(reopened !== answer)
+        reopened.close()
     }
 
     @Test("Delete takes one click and the undo brings the same conversation back")

@@ -213,7 +213,6 @@ struct PrismRichMarkdownView: View {
     let isRunning: Bool
     var isHealing = false
     var onStudio: ((Int) -> Void)?
-    var selectedIndex: Int?
     var onMermaidError: ((String, String) -> Void)?
     @Environment(\.miniboxScale) private var metrics
     @State private var cardWidth: CGFloat = 0
@@ -231,24 +230,11 @@ struct PrismRichMarkdownView: View {
                     }
                     .foregroundStyle(.white.opacity(0.78))
                     .frame(maxWidth: .infinity, minHeight: metrics.space(72))
-                    .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 10))
+                    .background(Color.black.opacity(0.28),
+                                in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous))
                 case .visual(let artifact):
-                    if selectedIndex == index {
-                        HStack(spacing: metrics.space(10)) {
-                            Image(systemName: "rectangle.split.2x1")
-                            Text(artifact.kind == .mermaid ? "Diagrama" : artifact.kind.rawValue.uppercased()).fontWeight(.semibold)
-                            Spacer()
-                            Label("Aberto ao lado", systemImage: "arrow.up.right")
-                        }
-                        .font(metrics.font(.callout))
-                        .foregroundStyle(prismAccent)
-                        .padding(metrics.space(12))
-                        .background(prismAccent.opacity(0.13), in: RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(prismAccent.opacity(0.35)))
-                    } else {
-                        PrismInlineVisual(artifact: artifact, isRunning: isRunning, isHealing: isHealing,
-                                          onMermaidError: onMermaidError, onStudio: onStudio.map { open in { open(index) } })
-                    }
+                    PrismInlineVisual(artifact: artifact, isRunning: isRunning, isHealing: isHealing,
+                                      onMermaidError: onMermaidError, onStudio: onStudio.map { open in { open(index) } })
                 case .codeBlock(let language, let code):
                     card(language ?? "Código", symbol: "chevron.left.forwardslash.chevron.right",
                          copyTitle: "Copiar", source: code, index: index) {
@@ -297,8 +283,9 @@ struct PrismRichMarkdownView: View {
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if let onStudio {
-                    Button { onStudio(index) } label: { Label("Abrir ao lado", systemImage: "rectangle.righthalf.inset.filled") }
-                        .buttonStyle(.plain).fixedSize()
+                    // Code and tables are text: they open on the stage over the Chat. "Expandir" names only a visual's viewer.
+                    Button { onStudio(index) } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
+                        .buttonStyle(.plain).fixedSize().miniBoxIconLabel(name: "Abrir grande", side: .bottom)
                 }
                 Button {
                     NSPasteboard.general.clearContents()
@@ -321,9 +308,11 @@ struct PrismRichMarkdownView: View {
             .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { cardWidth = $0 }
         }
         .foregroundStyle(.white.opacity(0.9))
-        .background(Color(red: 11/255, green: 13/255, blue: 18/255))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.11), lineWidth: 0.75))
+        // The corner grows with the density like every other card in the conversation (the question bubble, the error).
+        .background(MiniBoxGlassAwareFill(solid: MiniBoxTheme.Obsidian.canvas, glass: MiniBoxTheme.GlassShell.card))
+        .clipShape(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
+            .strokeBorder(MiniBoxTheme.Obsidian.lineStrong, lineWidth: 0.75))
     }
 }
 
@@ -334,7 +323,7 @@ struct PrismRichMarkdownView: View {
 public enum PrismAttributedMarkdownBuilder {
     public static func build(
         from markdown: String,
-        accent: NSColor = NSColor(srgbRed: 0.733, green: 0.667, blue: 1, alpha: 1),
+        accent: NSColor = MiniBoxTheme.PlaceAccent.chat.nsColor,
         fontScale: CGFloat = 1,
         onCodeBlock: ((_ headerOffset: Int, _ language: String, _ code: String) -> Void)? = nil
     ) -> NSAttributedString {
@@ -651,7 +640,7 @@ public enum PrismAttributedMarkdownBuilder {
 struct SelectableMarkdownView: NSViewRepresentable {
     @Environment(\.miniboxScale) private var metrics
     let markdown: String
-    var accent: NSColor = NSColor(srgbRed: 0.733, green: 0.667, blue: 1, alpha: 1)
+    var accent: NSColor = MiniBoxTheme.PlaceAccent.chat.nsColor
 
     func makeNSView(context: Context) -> AutoSizingTextView {
         let tv = AutoSizingTextView()

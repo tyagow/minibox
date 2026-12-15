@@ -11,8 +11,7 @@ import SwiftUI
 
 public enum AudioBriefTheme {
     /// Warm Amber — AudioBrief's signature accent color.
-    public static let accent = Color(red: 0.96, green: 0.62, blue: 0.12)
-    public static let accentDeep = Color(red: 0.82, green: 0.47, blue: 0.07)
+    public static let accent = MiniBoxTheme.signalAmber
 }
 
 public enum AudioBriefDefaultsKey {

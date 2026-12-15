@@ -2,6 +2,12 @@ import Foundation
 import Testing
 @testable import TickerTool
 
+let radarPostContext = """
+The staging run finished on build 412. All 42 checks passed on both machines, and the event log shows no writes to production.
+A second run would occupy the test queue for ten minutes. We can restore the previous build from the signed archive in under a minute.
+Please review the results before we schedule the next run.
+"""
+
 @MainActor
 struct TickerTwoWayFiveLayersTests {
     private typealias JSON = [String: Any]
@@ -81,16 +87,35 @@ struct TickerTwoWayFiveLayersTests {
         #expect(try await f.mcp("ticker_status", other: true)["rejected_missing_evidence_count"] as? Int == 0)
     }
 
+    @Test func postsRequireFullProseBeforeCreatingCards() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        let missing = try await f.mcp("ticker_post", ["text": "Build ready"], error: true)
+        let error = try #require(missing["error"] as? String)
+        for term in ["headline", "text", "full_content", "what changed", "evidence", "cost", "what you need", "280", "80"] {
+            #expect(error.contains(term))
+        }
+        _ = try await f.mcp("ticker_ask", ["text": "Ready?", "full_content": "All checks passed.", "wait_ms": 0], error: true)
+        _ = try await f.mcp("ticker_post_interactive", ["template": "read_ack", "text": radarPostContext,
+                                                         "full_content": radarPostContext], error: true)
+        _ = try await f.mcp("ticker_post", ["text": "Build ready", "full_content": String(repeating: radarPostContext, count: 220)], error: true)
+        #expect(f.board.items.isEmpty)
+        _ = try await f.mcp("ticker_post", ["text": "Build ready", "full_content": radarPostContext])
+        #expect(f.board.items.first?.fullContent == radarPostContext)
+        _ = try await f.mcp("ticker_post", ["text": "50%", "template": "progress"])
+        #expect(f.board.items.count == 2)
+    }
+
     @Test func postingSurfacesOnlyOwnRepliesUntilReceipt() async throws {
         let f = try Fixture()
         defer { f.cleanup() }
-        let args: JSON = ["text": "Read?", "actions": [["id": "ok", "label": "OK"]], "wait_ms": 0]
+        let args: JSON = ["text": "Read?", "full_content": radarPostContext, "actions": [["id": "ok", "label": "OK"]], "wait_ms": 0]
         let card = try await f.mcp("ticker_post_interactive", args)
         let id = try #require(card["interaction_id"] as? String)
         guard case .committed(let response) = f.broker.commitResponse(
             interactionID: id, actionID: "ok", inputText: "Only staging", store: f.board
         ) else { Issue.record("Response failed"); return }
-        let info = ["text": "Progress"]
+        let info = ["text": "Progress", "full_content": radarPostContext]
         #expect(try await f.mcp("ticker_post", info, other: true)["pending_human_replies"] == nil)
         let posts = [
             try json(f.rest("POST", "/api/items", info)), try json(f.rest("POST", "/api/interactions", args)),
@@ -117,18 +142,20 @@ struct TickerTwoWayFiveLayersTests {
         let f = try Fixture()
         defer { f.cleanup() }
         let dump = "Build ready\n" + String(repeating: "🚴", count: 321)
-        let post = try await f.mcp("ticker_post", ["text": dump])
+        let rejected = try await f.mcp("ticker_post", ["text": dump], error: true)
+        #expect(rejected["accepted"] as? Bool == false && f.board.items.isEmpty)
+        let post = try json(f.rest("POST", "/api/items", ["text": dump]))
         let advisory = try #require(post["protocol_advisory"] as? JSON)
         #expect((advisory["guidance"] as? String)?.contains("full_content") == true)
         #expect(f.board.items.first?.text == "Build ready")
         #expect(f.board.items.first?.fullContent == dump)
-        #expect(try await f.mcp("ticker_status")["advisories_emitted_count"] as? Int == 1)
+        #expect(try await f.mcp("ticker_status")["advisories_emitted_count"] as? Int == 2)
     }
 
     @Test func inboxSurvivesClearRestartAndOnlyDrainsOnBoundReceipt() async throws {
         let f = try Fixture()
         defer { f.cleanup() }
-        let card = try await f.mcp("ticker_post_interactive", ["text": "Proceed?", "actions": [["id": "approve", "label": "Approve"]]])
+        let card = try await f.mcp("ticker_post_interactive", ["text": "Proceed?", "full_content": radarPostContext, "actions": [["id": "approve", "label": "Approve"]]])
         let poll = try next(card, "ticker_get_response")
         #expect(poll["wait_ms"] as? Int == 20000)
         let id = try #require(poll["interaction_id"] as? String)
@@ -146,7 +173,7 @@ struct TickerTwoWayFiveLayersTests {
             f.board.post(text: "Board update \(index)")
             if index.isMultiple(of: 10) { await Task.yield() }
         }
-        #expect(f.board.item(interactionID: id) == nil)
+        #expect(f.board.item(interactionID: id)?.interaction?.response?.id == response.id)
         #expect(f.board.clear() == TickerStore.maxStoredItems)
         f.board = TickerStore(storageURL: f.board.storageURL)
         f.broker = TickerResponseBroker()
@@ -192,7 +219,7 @@ struct TickerTwoWayFiveLayersTests {
         let invalid = try await f.mcp("ticker_ask", args, error: true)
         #expect(invalid["retryable"] as? Bool == true)
         #expect(f.board.items.isEmpty)
-        args["full_content"] = "Add staging index. Risk of table locks. Dry run passed."
+        args["full_content"] = "Add staging index. Risk of table locks. Dry run passed.\n" + radarPostContext
         let card = try await f.mcp("ticker_ask", args)
         #expect(card["warnings"] != nil)
         let id = try #require(next(card, "ticker_get_response")["interaction_id"] as? String)
@@ -202,6 +229,16 @@ struct TickerTwoWayFiveLayersTests {
         let answered = try json(f.rest("GET", "/api/interactions/\(id)"))
         let received = try await f.mcp("ticker_update", next(answered, "ticker_update"))
         var reply = try next(received, "ticker_reply")
+        let answeredState = try #require(f.board.item(interactionID: id)?.interaction)
+        for message in ["Received", "Checking", "Still working"] {
+            reply["message"] = message
+            _ = try await f.mcp("ticker_reply", reply)
+        }
+        let informed = try #require(f.board.item(interactionID: id)?.interaction)
+        #expect(informed.status == .responded && informed.response == first)
+        #expect(informed.agentReceipt == answeredState.agentReceipt && informed.deliveredToAgentAt == answeredState.deliveredToAgentAt)
+        #expect(informed.threadMessages.count == answeredState.threadMessages.count + 3)
+        reply["mode"] = "ask"
         reply["message"] = "Which environment?"
         #expect(reply["response_id"] as? String == first.id.uuidString)
         let before = try #require(f.board.item(interactionID: id)?.interaction?.expiresAt)
@@ -219,7 +256,7 @@ struct TickerTwoWayFiveLayersTests {
         let page = try await f.mcp("ticker_inbox", ["include_acknowledged": true, "since": first.id.uuidString])
         #expect(page["count"] as? Int == 1)
         reply["response_id"] = second.id.uuidString
-        reply["resolve"] = true
+        reply["mode"] = "resolve"
         reply["message"] = "Closed as requested."
         let closed = try await f.mcp("ticker_reply", reply)
         #expect(closed["next"] is NSNull)
@@ -243,7 +280,7 @@ struct TickerTwoWayFiveLayersTests {
         #expect(try f.rest("GET", "/api/v1/protocol-health", local: false).statusCode == 403)
         #expect(f.handler.handle(.init(method: "POST", path: "/api/v1/verify-2way")).statusCode == 401)
         #expect(f.board.items.isEmpty)
-        let info = ["text": "evt_123", "priority": "breaking"]
+        let info = ["text": "evt_123", "priority": "breaking", "full_content": radarPostContext]
         for _ in 1...3 { _ = try f.rest("POST", "/api/items", info) }
         let burst = try await f.mcp("ticker_post", info)
         #expect(burst["rate_limit_advisory"] != nil)

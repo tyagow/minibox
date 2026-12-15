@@ -161,7 +161,7 @@ public struct MiniBoxLocalPrototypeStageView: View {
             MiniBoxTheme.hudFill
             VStack(spacing: scale.space(12)) {
                 Image(systemName: "macwindow.on.rectangle")
-                    .font(.system(size: scale.icon(28), weight: .semibold))
+                    .font(scale.iconFont(28, weight: .semibold))
                     .foregroundStyle(mint.backgroundColor)
                 Text(active.link.label)
                     .font(scale.font(.headline))
@@ -172,7 +172,7 @@ public struct MiniBoxLocalPrototypeStageView: View {
                     .lineLimit(2)
                     .truncationMode(.middle)
                 Button {
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                    withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.settle) {
                         hasActivated = true
                     }
                 } label: {
@@ -234,14 +234,14 @@ public struct MiniBoxLocalPrototypeStageView: View {
                             let token = selected ? mint : neutral
                             Button {
                                 if !hasActivated {
-                                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+                                    withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.settle) {
                                         if !selected { browser = PrototypeBrowser(link) }
                                         hasActivated = true
                                     }
                                     return
                                 }
                                 guard !selected else { return }
-                                withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+                                withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.settle) {
                                     browser = PrototypeBrowser(link)
                                 }
                             } label: {
@@ -271,12 +271,12 @@ public struct MiniBoxLocalPrototypeStageView: View {
             if iconsOnly {
                 MiniAppIconButton(symbolName: "safari", help: "Abrir no navegador", action: open)
                 if let onToggleTheater {
-                    MiniAppIconButton(symbolName: "arrow.up.left.and.arrow.down.right", help: "Teatro") { onToggleTheater() }
+                    MiniAppIconButton(symbolName: MiniBoxTheaterEntry.symbol, help: MiniBoxTheaterEntry.title) { onToggleTheater() }
                 }
             } else {
                 MiniAppActionButton("Abrir no navegador", symbolName: "safari", size: .compact, action: open)
                 if let onToggleTheater {
-                    MiniAppActionButton("Teatro", symbolName: "arrow.up.left.and.arrow.down.right", size: .compact) { onToggleTheater() }
+                    MiniAppActionButton(MiniBoxTheaterEntry.title, symbolName: MiniBoxTheaterEntry.symbol, size: .compact) { onToggleTheater() }
                 }
             }
         }

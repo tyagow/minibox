@@ -52,27 +52,27 @@ struct RadarVisualCraftPassBTests {
         #expect(text.contains("Arquivar tudo que não espera resposta"))
         // The main-window bar has no maximize icon: the traffic lights and a double-click on the bar zoom.
         #expect(!text.contains("Maximizar ou restaurar a janela do Veto"))
-        // Comando… and its undo moved to the lens row, as visible icons.
+        // Comando… and its undo live in the composer capsule, as visible icons.
         #expect(text.contains("\"terminal\""))
         #expect(text.contains("Desfazer comando"))
-        // Hairline dividers between tool groups.
-        #expect(text.contains("Rectangle().fill(palette.line).frame(width: 1, height: metrics.space(16))"))
+        // Tool groups in the rail are split by hairlines.
+        #expect(text.contains("railDivider"))
     }
 
-    @Test("The view strip and the AI channel strip are one lens row")
+    @Test("Both Radar hosts use one rail: no view strip, no lens row; the AI channels live in the sources popover")
     func unifiedLensRow() throws {
         let surface = try Self.source("TickerSurfaceView.swift")
         let channels = try Self.source("TickerAIChannelFilter.swift")
         #expect(!surface.contains("viewStrip("))
         #expect(!surface.contains("TickerAIChannelStripView"))
         #expect(!channels.contains("struct TickerAIChannelStripView"))
-        #expect(surface.contains("lensRow(width:"))
+        #expect(!surface.contains("lensRow(width:"))
+        #expect(!surface.contains("inShell"))
         #expect(surface.contains("TickerAIChannelTabs("))
         #expect(surface.contains("TickerAIChannelFilterButton("))
         // Active AI: a 2 pt Radar underline, not a bordered capsule.
-        #expect(channels.contains("Capsule().fill(TickerTheme.radar).frame(height: 2)"))
+        #expect(channels.contains("Capsule().fill(RadarGlass.amber).frame(height: 2)"))
         #expect(!channels.contains("strokeBorder(token.borderColor"))
-        #expect(TickerRadarChrome.lensRowHeight == 40)
     }
 
     @Test("Chrome above the first card stays within 120 pt at 1.0×, 1.25× and 1.44× XL",
@@ -88,6 +88,42 @@ struct RadarVisualCraftPassBTests {
         // Even at 1.44× XL the two bars stay well under the old three stacked bars.
         #expect(main <= 135)
         #expect(floating <= 135)
+    }
+
+    @Test("Radar inks on glass and action labels meet R18 even over a white desktop")
+    func radarGlassContrast() throws {
+        func sample(_ view: some View) throws -> MiniBoxTheme.SRGB {
+            let image = try #require(ImageRenderer(content: view.frame(width: 8, height: 8)).cgImage)
+            // Sample in explicit sRGB. NSBitmapImageRep.colorAt would reinterpret these pixels in the display profile.
+            let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+            let context = try #require(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                                 space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            let pixel = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+            return .init(r: Double(pixel[0]) / 255, g: Double(pixel[1]) / 255, b: Double(pixel[2]) / 255)
+        }
+        let inks = [RadarGlass.primary, RadarGlass.secondary, RadarGlass.tertiary, RadarGlass.filtered,
+                    RadarGlass.amber, RadarGlass.orange, RadarGlass.metric]
+        let primary = MiniBoxTheme.actionToken(for: .primaryMint)
+        let secondary = MiniBoxTheme.actionToken(for: .secondary)
+        for fill in [RadarGlass.light, RadarGlass.shade, RadarGlass.row, RadarGlass.paneTop,
+                     RadarGlass.paneMiddle, RadarGlass.paneBottom, RadarGlass.popoverLight, RadarGlass.popoverShade] {
+            let surface = try sample(fill.background(Color.white))
+            for ink in inks {
+                let color = try sample(ink)
+                let ratio = MiniBoxTheme.wcagContrastRatio(color, surface)
+                #expect(ratio >= 4.5, "\(color.hex) over \(surface.hex) = \(ratio)")
+            }
+            let smoke = try sample(RadarGlass.smokeHighlight.background(fill).background(Color.white))
+            #expect(MiniBoxTheme.wcagContrastRatio(secondary.foreground, smoke) >= 4.5)
+        }
+        let pearl = try sample(RadarGlass.pearlShade.background(Color.black))
+        #expect(MiniBoxTheme.wcagContrastRatio(primary.foreground, pearl) >= 5.3)
+        #expect(primary.contrastRatio >= 5.3)
+        for fill in [RadarGlass.metric, RadarGlass.amber, RadarGlass.filtered] {
+            let badge = try sample(fill)
+            #expect(MiniBoxTheme.wcagContrastRatio(MiniBoxTheme.Obsidian.RGB.darkInk, badge) >= 5.3)
+        }
     }
 
     // MARK: - Calm rows
@@ -142,7 +178,7 @@ struct RadarVisualCraftPassBTests {
         #expect(text.contains(".tracking(-0.4)"))
         #expect(!text.contains("Capsule().fill(.mint.opacity(0.7))"))
         #expect(!text.contains("accent: .mint"))
-        #expect(text.contains("accent: TickerTheme.radar"))
+        #expect(text.contains("accent: RadarGlass.amber"))
     }
 
     @Test("The canvas does not repeat the reading headline above Barras / Frases / Teatro")
@@ -159,7 +195,7 @@ struct RadarVisualCraftPassBTests {
     func unifiedModoLivreChrome() throws {
         #expect(TickerFluidChrome.headerHeight == 40)
         #expect(TickerFluidChrome.horizontalInset == 16)
-        #expect(TickerFluidChrome.cornerRadius == 16)
+        #expect(TickerFluidChrome.cornerRadius == MiniBoxTheme.GlassShell.windowRadius)
         let fluid = try Self.source("TickerFluidViews.swift")
         // "+N" is plain faint digits, without a coral capsule.
         #expect(!fluid.contains("TickerTheme.radar.opacity(0.22)"))

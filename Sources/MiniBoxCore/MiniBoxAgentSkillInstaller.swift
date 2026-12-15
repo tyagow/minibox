@@ -55,7 +55,7 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
             switch self {
             case .symlinkRefused: "Link simbólico recusado no caminho de instalação."
             case .invalidFile: "O destino não é um arquivo comum."
-            case .unmanagedFile: "Existe uma SKILL.md externa neste caminho; o MiniBox não altera nem remove arquivos que não criou."
+            case .unmanagedFile: "Existe uma SKILL.md externa neste caminho; o Veto não altera nem remove arquivos que não criou."
             case .failures(let message): message
             }
         }
@@ -63,10 +63,18 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
 
     public let homeDirectory: URL
     public let serverPort: Int
+    /// Where `minibox-listen.sh` and `minibox-hook.sh` are read from: the app's Resources
+    /// folder in MiniBox.app (copied there by scripts/build-app.sh), the repo's scripts/ in tests.
+    public let resourceDirectory: URL?
 
-    public init(homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser, serverPort: Int = 4789) {
+    public init(
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
+        serverPort: Int = 4789,
+        resourceDirectory: URL? = Bundle.main.resourceURL
+    ) {
         self.homeDirectory = homeDirectory
         self.serverPort = serverPort
+        self.resourceDirectory = resourceDirectory
     }
 
     public static func canonicalSkillMarkdown(serverPort: Int = 4789) -> String {
@@ -84,6 +92,8 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
         # Talk to Tiago through MiniBox
 
         - “Fala comigo pelo MiniBox”, “me responde pelo Radar”, “manda no Radar” (antes: Ticker) or “ask me in MiniBox” means send the message now and keep using MiniBox for the rest of the conversation. Use HTTP if MCP is unavailable.
+        - \(MiniBoxCapabilityRegistry.postingRule)
+        - \(MiniBoxCapabilityRegistry.replyRule)
         - **Rich-Context Golden Rule (NEVER send empty 1-liners):** Keep `text` as a short human headline, and **dump rich, complete context into `full_content`** on EVERY update, incident, digest, and decision (affected entities/files/services, tables, metrics, logs, diffs, options, risks, checks, and rollback). Do NOT pre-summarize away evidence — MiniBox's local AI automatically cleans the noise and renders Layer-1 summaries and Layer-2 visuals/charts for Tiago. Omit secrets. Keep the same identity throughout.
         - Peça aprovação 2-way (`ticker_ask` / `/api/interactions`) antes de deploy arriscado, comando destrutivo, bloqueio ou escolha de arquitetura.
         - Envie um resumo completo ao concluir se Tiago estiver em outra tarefa (manchete em `text` + resultado verificado e evidências em `full_content`).
@@ -94,7 +104,7 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
 
         1. Read `minibox_agent_instructions`. Check `ticker_inbox` at turn start and end. Use `ticker_post` for updates.
         2. Use `ticker_ask` to wait or `ticker_post_interactive` to keep working independently. Supply `text`, concrete `full_content` and `template: "decision_sheet"` for structured decisions (or `"visual_review"` for UI/design mocks). Set `multi_turn: true` for discussion.
-        3. Follow `next`. Save `item_id` and `interaction_id`. While pending repeat `ticker_get_response` with that interaction and `wait_ms: 25000`. For clarification use `ticker_reply` with the current interaction_id, response_id and message.
+        3. Save item_id and interaction_id. Use ticker_get_response for one card. \(MiniBoxCapabilityRegistry.listenerRule)
         4. Read the choice, note, and any `selected_variant_id` / `visual_pins`. Call `ticker_update(id: item_id, response_id: response_id, agent_receipt_phase: "received")`. After verification call it again with `completed` or `failed` and truthful `agent_receipt_detail`.
 
         ### Visual Mock Example (`ticker_post_interactive` with `visual_review`)
@@ -105,7 +115,7 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
         {
           "text": "Revisar layout do card (A vs B)",
           "template": "visual_review",
-          "full_content": "Compare spacing and CTA emphasis between variants A and B; click the canvas to drop numbered pins (#1, #2, #3).",
+          "full_content": "A keeps the button below the title with 24 px of padding. B puts the title inside a dark card and drops the button to test how easily people find the next step. Both previews use the same 960 by 600 viewport. Restoring the button takes one layout change. Pick the clearer hierarchy and mark any missing cues with numbered pins (#1, #2, #3).",
           "visual_mock": {
             "viewport": {"width": 960, "height": 600},
             "variants": [
@@ -134,14 +144,14 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
         curl -fsS -X POST '\(base)/api/interactions' -H 'Content-Type: application/json' -d '{"text":"Aplicar o limite em staging?","template":"approval","full_content":"Staging only. Change queue limit from 20 to 30. Dry run passed. Risk of higher memory use. Restore 20 to roll back."}'
         ```
 
-        Substitute the returned IDs for the placeholders. Repeat only the GET while pending. Check the inbox at turn start and end. Match your own interaction and item before handling a response.
+        Substitute the returned IDs for the placeholders. For one card, wait with GET. Leave a listener before going idle. Check the inbox at turn start and end. Match your own interaction and item before handling a response.
 
         ```sh
         curl -fsS '\(base)/api/interactions/<interaction_id>?wait_ms=25000'
         curl -fsS '\(base)/api/inbox'
         ```
 
-        Read `response.decision_answers` for sheets. Read `response.action_id` and `response.input_text` (inbox rows use `action_id` and `note`). Acknowledge the exact `response_id` first. For a multi-turn follow-up, POST the response_id and message to /api/interactions/<interaction_id>/reply.
+        Read `response.decision_answers` for sheets. Read `response.action_id` and `response.input_text` (inbox rows use `action_id` and `note`). Acknowledge the exact `response_id` first. For a multi-turn follow-up, POST mode=ask, response_id and message to /api/interactions/<interaction_id>/reply.
 
         ```sh
         curl -fsS -X PATCH '\(base)/api/items/<item_id>' -H 'Content-Type: application/json' -d '{"response_id":"<response_id>","agent_receipt_phase":"received"}'
@@ -536,7 +546,7 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
         }
     }
 
-    private func replaceFile(_ directory: Int32, name: String, data: Data) throws {
+    private func replaceFile(_ directory: Int32, name: String, data: Data, mode: mode_t = 0o600) throws {
         // Atomic replacement relative to the pinned directory, even if an ancestor is renamed.
         let temporary = ".\(UUID().uuidString).tmp"
         let fd = openat(directory, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -544,8 +554,281 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
         defer { unlinkat(directory, temporary, 0) }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         try file.write(contentsOf: data)
+        if mode != 0o600 { guard fchmod(fd, mode) == 0 else { throw fileError() } }
         try file.close()
         guard renameat(directory, temporary, directory, name) == 0 else { throw fileError() }
+    }
+
+    private func fileMode(_ directory: Int32, name: String) -> mode_t? {
+        var info = stat()
+        guard fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { return nil }
+        return info.st_mode & 0o777
+    }
+
+    // MARK: - Harness: listener and hooks (spec 2026-12-14 generation 5.1, section 4.7)
+
+    /// The agent hosts whose hooks MiniBox manages. Claude Code gets the wake, context and
+    /// Stop hooks; Codex gets only the Stop hook, because it has no asyncRewake.
+    public enum HookHost: String, Sendable, CaseIterable {
+        case claude, codex
+
+        /// Relative to the home directory. Codex reads `$CODEX_HOME/hooks.json`, default `~/.codex`.
+        public var settingsPath: String {
+            switch self {
+            case .claude: ".claude/settings.json"
+            case .codex: ".codex/hooks.json"
+            }
+        }
+    }
+
+    public enum HarnessStatus: Sendable, Equatable {
+        case installedCurrent, needsUpdate, notInstalled, symlinkRefused, inaccessible
+    }
+
+    public static let binRelativePath = ".minibox/bin"
+    public static let listenerName = "minibox-listen"
+    public static let hookName = "minibox-hook"
+    /// Claude Code enforces `timeout` on asyncRewake hooks; minibox-hook stops its listener
+    /// at 86,100 s, before this limit.
+    public static let rewakeTimeoutSeconds = 86_400
+    /// Every handler MiniBox writes runs this path, which is how uninstall finds only its own.
+    static let hookMarker = "/\(binRelativePath)/\(hookName)"
+    private static let bundledScripts = [(source: "minibox-listen.sh", name: listenerName),
+                                         (source: "minibox-hook.sh", name: hookName)]
+
+    public var binDirectory: URL { homeDirectory.appendingPathComponent(Self.binRelativePath) }
+    public var listenerPath: String { binDirectory.appendingPathComponent(Self.listenerName).path }
+    public var hookPath: String { binDirectory.appendingPathComponent(Self.hookName).path }
+
+    /// The handlers MiniBox owns for one host, by hook event, in the order they are written.
+    /// Shapes follow https://code.claude.com/docs/en/hooks and the Codex hooks page
+    /// (https://learn.chatgpt.com/docs/hooks): event → matcher groups → command handlers.
+    public static func hookHandlers(for host: HookHost, hookPath: String, serverPort: Int) -> [(event: String, handlers: [[String: Any]])] {
+        let quoted = "'" + hookPath.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
+        let url = serverPort == 4789 ? "" : " --url http://127.0.0.1:\(serverPort)"
+        func command(_ arguments: String, _ extra: [String: Any] = [:]) -> [String: Any] {
+            ["type": "command", "command": "\(quoted) \(arguments)\(url)"].merging(extra) { _, new in new }
+        }
+        switch host {
+        case .claude:
+            return [
+                ("SessionStart", [command("context", ["timeout": 10])]),
+                ("UserPromptSubmit", [command("context", ["timeout": 10])]),
+                ("Stop", [
+                    // asyncRewake wakes an idle session on exit 2; async keeps a client that
+                    // does not know asyncRewake from running the long poll in the foreground.
+                    command("rewake", ["async": true, "asyncRewake": true, "timeout": rewakeTimeoutSeconds]),
+                    command("stop --agent claude --wait-listener 3", ["timeout": 15])
+                ])
+            ]
+        case .codex:
+            return [("Stop", [command("stop --agent codex", ["timeout": 15])])]
+        }
+    }
+
+    private static func isMiniBoxHandler(_ handler: Any) -> Bool {
+        ((handler as? [String: Any])?["command"] as? String)?.contains(hookMarker) == true
+    }
+
+    /// Merges MiniBox's handlers into a settings document, or removes them when `install` is false.
+    /// Other keys, events, groups and handlers are kept. A handler MiniBox wrote before is
+    /// replaced in place, so a second run changes nothing. Returns nil when nothing changes.
+    public static func mergingHooks(
+        into existing: Data?, host: HookHost, hookPath: String, serverPort: Int, install: Bool
+    ) throws -> Data? {
+        let invalid = InstallationError.failures("Formato de \(host.settingsPath) inválido. Arquivo preservado.")
+        // A file that is not UTF-8 is refused, never read as empty and overwritten.
+        if let existing, !existing.isEmpty, String(data: existing, encoding: .utf8) == nil { throw invalid }
+        let text = existing.flatMap { String(data: $0, encoding: .utf8) }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let original: [String: Any]
+        if text.isEmpty {
+            original = [:]
+        } else {
+            guard let parsed = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { throw invalid }
+            original = parsed
+        }
+        var root = original
+        guard var hooks = (root["hooks"] ?? [String: Any]()) as? [String: Any] else { throw invalid }
+        var firstRemoved: [String: Int] = [:]
+        var removedAny = false
+        for (event, value) in hooks {
+            guard let groups = value as? [Any] else { continue }
+            var kept: [Any] = []
+            var removedHere = false
+            for group in groups {
+                guard var dictionary = group as? [String: Any], let handlers = dictionary["hooks"] as? [Any],
+                      handlers.contains(where: isMiniBoxHandler) else {
+                    kept.append(group)
+                    continue
+                }
+                removedAny = true
+                removedHere = true
+                if firstRemoved[event] == nil { firstRemoved[event] = kept.count }
+                let others = handlers.filter { !isMiniBoxHandler($0) }
+                if !others.isEmpty {
+                    dictionary["hooks"] = others
+                    kept.append(dictionary)
+                }
+            }
+            if removedHere { hooks[event] = kept.isEmpty ? nil : kept }
+        }
+        if install {
+            for (event, handlers) in hookHandlers(for: host, hookPath: hookPath, serverPort: serverPort) {
+                if hooks[event] != nil && !(hooks[event] is [Any]) { throw invalid }
+                var groups = hooks[event] as? [Any] ?? []
+                let group: [String: Any] = ["hooks": handlers]
+                groups.insert(group, at: min(firstRemoved[event] ?? groups.count, groups.count))
+                hooks[event] = groups
+            }
+        }
+        if hooks.isEmpty && (removedAny || root["hooks"] == nil) {
+            root["hooks"] = nil
+        } else {
+            root["hooks"] = hooks
+        }
+        guard !NSDictionary(dictionary: root).isEqual(to: original) else { return nil }
+        var data = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        data.append(0x0A)
+        return data
+    }
+
+    private func bundledScript(_ source: String) throws -> Data {
+        guard let directory = resourceDirectory,
+              let data = try? Data(contentsOf: directory.appendingPathComponent(source)), !data.isEmpty else {
+            throw InstallationError.failures("\(source) não está no pacote do MiniBox.")
+        }
+        return data
+    }
+
+    /// Installs `~/.minibox/bin/minibox-listen` and `~/.minibox/bin/minibox-hook` (mode 755).
+    /// Rewrites a file only when its bytes or mode differ.
+    @discardableResult
+    public func installListenerTools() throws -> URL {
+        let scripts = try Self.bundledScripts.map { (name: $0.name, data: try bundledScript($0.source)) }
+        try withDirectory(.claude, relativePath: Self.binRelativePath, create: true) { _, directory in
+            for script in scripts {
+                if try readFile(directory, name: script.name) == script.data,
+                   fileMode(directory, name: script.name) == 0o755 { continue }
+                try replaceFile(directory, name: script.name, data: script.data, mode: 0o755)
+            }
+        }
+        return binDirectory.appendingPathComponent(Self.listenerName)
+    }
+
+    /// Removes the two scripts MiniBox installed. Other files in `~/.minibox/bin` stay.
+    public func uninstallListenerTools() throws {
+        do {
+            try withDirectory(.claude, relativePath: Self.binRelativePath, create: false) { _, directory in
+                for script in Self.bundledScripts where try hasFile(directory, name: script.name) {
+                    guard unlinkat(directory, script.name, 0) == 0 else { throw fileError() }
+                }
+            }
+        } catch POSIXError.ENOENT { return }
+    }
+
+    /// A folder's own hooks. Claude Code reads this file only for sessions opened in that folder,
+    /// and treats it as personal, outside the project's shared settings.
+    public static let folderSettingsPath = ".claude/settings.local.json"
+
+    /// The settings file for the host, or for one folder. Only Claude Code reads hooks per folder.
+    private func hookFile(_ host: HookHost, folder: URL?) throws -> (target: MiniBoxAgentTarget, directory: String, name: String) {
+        let path: String
+        let target: MiniBoxAgentTarget
+        if let folder {
+            guard host == .claude else { throw InstallationError.failures("O Codex só aceita ganchos para todas as pastas.") }
+            path = Self.folderSettingsPath
+            target = .workspace(folder)
+        } else {
+            path = host.settingsPath
+            target = .claude
+        }
+        return (target, (path as NSString).deletingLastPathComponent, (path as NSString).lastPathComponent)
+    }
+
+    /// Writes MiniBox's handlers into the host's settings, or into one folder's, keeping everything else.
+    public func installHooks(for host: HookHost, folder: URL? = nil) throws {
+        try editHooks(for: host, folder: folder, install: true)
+    }
+
+    /// Removes only the handlers MiniBox wrote. Missing settings, or a missing folder, are not an error.
+    public func uninstallHooks(for host: HookHost, folder: URL? = nil) throws {
+        do { try editHooks(for: host, folder: folder, install: false) } catch POSIXError.ENOENT { return }
+    }
+
+    /// The listener, the hook script and the host's hooks, together.
+    public func installHarness(for host: HookHost) throws {
+        try installListenerTools()
+        try installHooks(for: host)
+    }
+
+    /// Removes the host's handlers, and the two scripts once no other host still runs them.
+    /// Idempotent: a second call finds nothing to remove and writes nothing.
+    public func uninstallHarness(for host: HookHost) throws {
+        try uninstallHooks(for: host)
+        guard !HookHost.allCases.contains(where: { $0 != host && hasHooks(for: $0) }) else { return }
+        try uninstallListenerTools()
+    }
+
+    /// Whether the host's settings hold at least one MiniBox handler. A missing file holds none.
+    public func hasHooks(for host: HookHost, folder: URL? = nil) -> Bool {
+        let settings: Data?
+        do {
+            let file = try hookFile(host, folder: folder)
+            settings = try withDirectory(file.target, relativePath: file.directory, create: false) { _, directory in
+                try readFile(directory, name: file.name)
+            }
+        } catch { return false }
+        return (try? Self.mergingHooks(into: settings, host: host, hookPath: hookPath,
+                                       serverPort: serverPort, install: false)) != nil
+    }
+
+    private func editHooks(for host: HookHost, folder: URL?, install: Bool) throws {
+        let file = try hookFile(host, folder: folder)
+        let name = file.name
+        try withDirectory(file.target, relativePath: file.directory, create: install) { _, directory in
+            let existing = try readFile(directory, name: name)
+            if existing == nil && !install { return }
+            guard let updated = try Self.mergingHooks(into: existing, host: host, hookPath: hookPath,
+                                                      serverPort: serverPort, install: install) else { return }
+            guard try readFile(directory, name: name) == existing else {
+                throw InstallationError.failures("Arquivo alterado durante a configuração. Tente novamente.")
+            }
+            try replaceFile(directory, name: name, data: updated, mode: fileMode(directory, name: name) ?? 0o600)
+        }
+    }
+
+    /// `installedCurrent` only when both scripts match the bundle (mode 755) and every MiniBox
+    /// handler for the host is present and current. `notInstalled` when neither part exists.
+    public func inspectHarness(for host: HookHost) -> HarnessStatus {
+        func missingIsEmpty<T>(_ empty: T, _ body: () throws -> T) throws -> T {
+            do { return try body() } catch POSIXError.ENOENT { return empty }
+        }
+        do {
+            let scripts = Self.bundledScripts.map { (name: $0.name, data: try? bundledScript($0.source)) }
+            let installed: [(Data, mode_t?, Data?)] = try missingIsEmpty([]) {
+                try withDirectory(.claude, relativePath: Self.binRelativePath, create: false) { _, directory in
+                    try scripts.compactMap { script in
+                        try readFile(directory, name: script.name).map { ($0, fileMode(directory, name: script.name), script.data) }
+                    }
+                }
+            }
+            let scriptsCurrent = installed.count == scripts.count
+                && installed.allSatisfy { data, mode, bundled in mode == 0o755 && (bundled == nil || bundled == data) }
+            let path = host.settingsPath
+            let settings: Data? = try missingIsEmpty(nil) {
+                try withDirectory(.claude, relativePath: (path as NSString).deletingLastPathComponent,
+                                  create: false) { _, directory in
+                    try readFile(directory, name: (path as NSString).lastPathComponent)
+                }
+            }
+            let hooksMissing = try Self.mergingHooks(into: settings, host: host, hookPath: hookPath,
+                                                     serverPort: serverPort, install: true) != nil
+            let hooksPresent = try Self.mergingHooks(into: settings, host: host, hookPath: hookPath,
+                                                     serverPort: serverPort, install: false) != nil
+            if installed.isEmpty && !hooksPresent { return .notInstalled }
+            return scriptsCurrent && !hooksMissing ? .installedCurrent : .needsUpdate
+        } catch InstallationError.symlinkRefused { return .symlinkRefused }
+        catch { return .inaccessible }
     }
 
     public func uninstall(target: MiniBoxAgentTarget) throws {

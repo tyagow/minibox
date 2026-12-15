@@ -2,13 +2,13 @@ import Foundation
 import MiniBoxCore
 import SwiftUI
 
-/// The nine places of Settings, in the order of the list.
+/// The eleven places of Settings, in the order of the list.
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case ai, agents, radar, chat
-    case snapshot, shortcuts, permissions, display, advanced
+    case ai, agents, radar, chat, voice
+    case style, snapshot, shortcuts, permissions, display, advanced
 
-    static let veto: [Self] = [.ai, .agents, .radar, .chat]
-    static let miniBox: [Self] = [.snapshot, .shortcuts, .permissions, .display, .advanced]
+    static let veto: [Self] = [.ai, .agents, .radar, .chat, .voice]
+    static let miniBox: [Self] = [.style, .snapshot, .shortcuts, .permissions, .display, .advanced]
 
     var id: String { rawValue }
 
@@ -17,7 +17,9 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .ai: "IA"
         case .agents: "Agentes"
         case .radar: "Radar"
-        case .chat: "Chat e voz"
+        case .chat: "Chat"
+        case .voice: "Voz"
+        case .style: "Estilo e tema"
         case .snapshot: "SnapShot"
         case .shortcuts: "Atalhos"
         case .permissions: "Permissões"
@@ -32,6 +34,8 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .agents: "link"
         case .radar: "dot.radiowaves.left.and.right"
         case .chat: "bubble.left.fill"
+        case .voice: "waveform"
+        case .style: "paintpalette"
         case .snapshot: "camera.viewfinder"
         case .shortcuts: "keyboard"
         case .permissions: "hand.raised"
@@ -42,9 +46,9 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 
     var color: Color {
         switch self {
-        case .radar: Color(red: 1, green: 0.54, blue: 0.39)
-        case .chat: Color(red: 0.73, green: 0.67, blue: 1)
-        case .snapshot: Color(red: 0.45, green: 0.80, blue: 0.91)
+        case .radar: MiniBoxTheme.PlaceAccent.radar.color
+        case .chat: MiniBoxTheme.PlaceAccent.chat.color
+        case .snapshot: MiniBoxTheme.PlaceAccent.snapshot.color
         default: SettingsLook.muted
         }
     }

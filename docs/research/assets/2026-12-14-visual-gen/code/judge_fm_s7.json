@@ -1,0 +1,37 @@
+{
+ "scores": [
+  {
+   "check": "A white rocket is visible and it lifts off (moves up) during the clip",
+   "score": 10,
+   "why": "White rocket sits on pad then clearly rises with a growing exhaust plume across frames."
+  },
+  {
+   "check": "A circular progress ring is mostly GREEN (about 95%) with only a SMALL red slice",
+   "score": 8,
+   "why": "Ring is predominantly green but the orange slice is ~15%, slightly larger than a 5% sliver."
+  },
+  {
+   "check": "The ring does NOT end fully red or mostly red",
+   "score": 10,
+   "why": "Green remains dominant throughout; no red-dominant state appears."
+  },
+  {
+   "check": "A radar dish is visible with an orange or redwarning light",
+   "score": 6,
+   "why": "Small white dish appears bottom-right but its light is yellow, not orange/red."
+  },
+  {
+   "check": "No garbled text or random letters appear",
+   "score": 10,
+   "why": "No text or letters present in any frame."
+  },
+  {
+   "check": "Clean, premium, calm motion-graphics look (no glitches, no melting shapes)",
+   "score": 9,
+   "why": "Smooth, consistent 3D shapes and calm gradient background with no glitches."
+  }
+ ],
+ "overall": 9,
+ "seconds": 26.7,
+ "video": "fm_s7.mp4"
+}

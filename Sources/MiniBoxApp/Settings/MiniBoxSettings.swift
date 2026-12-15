@@ -11,8 +11,8 @@ import TickerTool
 extension SettingsContext {
     var entries: [SettingEntry] {
         _ = revision
-        return aiEntries + agentEntries + radarEntries + chatEntries + captureEntries + shortcutEntries + permissionEntries
-            + displayEntries + advancedEntries
+        return aiEntries + agentEntries + radarEntries + chatEntries + voiceEntries + styleEntries + captureEntries + shortcutEntries
+            + permissionEntries + displayEntries + advancedEntries
     }
 
     private func flagEntry(_ id: String, _ pane: SettingsPane, _ group: String, _ title: String, words: String, key: String,
@@ -21,6 +21,32 @@ extension SettingsContext {
         let isOn = flag(key, default: value)
         return .init(id: id, pane: pane, group: group, title: title, words: words, state: isOn ? on.map { .plain($0) } ?? .good("Ligado") : .off(off),
                      controls: [.toggle(isOn) { [self] in setFlag(key, $0); after() }])
+    }
+
+    // MARK: Estilo e tema
+
+    /// One entry; `StyleSettingsView` draws it with a picture of each step (SettingsHome).
+    var styleEntries: [SettingEntry] {
+        let step = appearance.preset
+        let state: SettingState = appearance.systemReducesTransparency
+            ? .plain("O Mac está com Reduzir transparência ligado, então todas as janelas ficam Sólido.")
+            : .plain("\(appearance.isFineTuned ? "Ajuste fino perto de \(step.title)" : step.title) em todas as janelas. \(step.detail)")
+        return [
+            .init(id: SettingEntry.styleID, pane: .style, group: "Transparência", title: "Estilo das janelas",
+                  words: "estilo tema aparência transparência transparente opaco fosco vidro sólido janela fundo contraste", isWide: true,
+                  state: state,
+                  controls: [.segments(.init(options: MiniBoxTransparency.allCases.map { .init(id: $0.rawValue, title: $0.title) },
+                                             selected: step.rawValue) { [self] in
+                      if let chosen = MiniBoxTransparency(rawValue: $0) { setStyle(chosen.level) }
+                  })])
+        ]
+    }
+
+    /// Every change of style can be undone with ⌘Z, like any other setting.
+    func setStyle(_ level: Double) {
+        let before = appearance.level
+        guard abs(before - level) > 0.0001 else { return }
+        undo.perform("Trocar o estilo") { [self] in appearance.level = level; touch() } revert: { [self] in appearance.level = before; touch() }
     }
 
     // MARK: SnapShot
@@ -52,7 +78,8 @@ extension SettingsContext {
         return path.count <= 48 ? path : "…/" + folder.pathComponents.suffix(2).joined(separator: "/")
     }
 
-    private func pickFolder(_ prompt: String) -> URL? {
+    func pickFolder(_ prompt: String) -> URL? {
+        if let pickFolderOverride { return pickFolderOverride(prompt) }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -352,10 +379,12 @@ extension SettingsContext {
         case .radar:
             if problems > 0 { return .problem("O servidor da equipe espera você") }
             return .plain(urgency.dndEnabled ? "Em silêncio" : ticker.autoShowOnIncoming ? "Chama só quando precisa" : "Só o número no ícone")
-        case .chat:
-            if problems > 0 { return .problem("Falta a chave da voz") }
+        case .chat: return .plain("Leitura e memória")
+        case .style: return .plain(appearance.systemReducesTransparency ? "Sólido (pelo Mac)" : appearance.preset.title)
+        case .voice:
+            if problems > 0 { return .problem(voice.voiceProvider == .openAI ? "Falta a chave da voz" : "A voz não lê agora") }
             let speed = ["normal", "rápida", "muito rápida"][[.normal, .brisk, .fast].firstIndex(of: voice.speedPreset) ?? 0]
-            let name = voice.voiceProvider == .macOSNative ? "do Mac" : voice.voiceProvider == .openAI ? "OpenAI"
+            let name = voice.voiceProvider == .macOSNative ? "do Mac (robótica)" : voice.voiceProvider == .openAI ? "OpenAI"
                 : AudioBriefVoiceCatalog.edgePTBR.first { $0.id == voice.edgeVoicePTBR }.map { Self.firstName($0.name) } ?? "natural"
             return .plain("Voz \(name), \(speed)")
         case .snapshot: return .plain("Salva em \(captures.folderURL.lastPathComponent)")

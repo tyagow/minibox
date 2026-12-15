@@ -4,19 +4,26 @@ import SwiftUI
 
 /// The captures of the user: take one, find one, use one.
 struct SnapShotPage: View {
-    static let color = Color(red: 0.45, green: 0.80, blue: 0.91)
+    static let color = MiniBoxTheme.PlaceAccent.snapshot.color
 
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Inside the main window Replay is its own top pill, so the page drops its own Replay toggle.
+    @Environment(\.miniboxIsGlassShell) private var isGlass
     @Bindable var storage: SnapShotStorage
     let shortcut: String
     let onCapture: () -> Void
+    var onCaptureWindow: () -> Void = {}
     let onCaptureScreen: () -> Void
     let onAnnotate: (SavedScreenshot) -> Void
+    var onCropReplayFrame: (CGImage) -> Void = { _ in }
+    var onOpenReplayInStudio: (CGImage, String) -> Void = { _, _ in }
     var canSeeScreen: @MainActor () -> Bool = { Permissions.hasScreenRecordingPermission }
 
     @State var selectedID: String?
     @State var openedID: String?
+    @State private var showReplay = false
+    @State private var captureMode = SnapShotCaptureMode.loadSaved()
     @State private var query = ""
     @State private var hoveredID: String?
     @State private var hoveredTool: String?
@@ -29,7 +36,7 @@ struct SnapShotPage: View {
 
     private var items: [SavedScreenshot] { SnapShotStorage.filterItems(storage.items, query: query) }
     private var opened: SavedScreenshot? { items.first { $0.id == openedID } }
-    private var spring: Animation? { reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84) }
+    private var spring: Animation? { reduceMotion ? nil : MiniBoxTheme.Motion.settle }
 
     private var colGap: CGFloat { metrics.space(22) }
     private var rowGap: CGFloat { metrics.space(26) }
@@ -43,16 +50,23 @@ struct SnapShotPage: View {
             bar
             if !isAllowed { permissionNotice }
             ZStack {
-                if storage.items.isEmpty { empty }
-                else if items.isEmpty { noMatch }
-                else { grid }
-                if let opened { preview(opened).transition(previewTransition) }
+                if showReplay && !isGlass {
+                    ReplayLiveStageView(
+                        onCropFrame: onCropReplayFrame,
+                        onOpenInStudio: onOpenReplayInStudio
+                    )
+                } else {
+                    if storage.items.isEmpty { empty }
+                    else if items.isEmpty { noMatch }
+                    else { grid }
+                    if let opened { preview(opened).transition(previewTransition) }
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .bottom) { undoPill }
             .animation(spring, value: openedID)
         }
-        .background(Ink.canvas)
+        .background(.miniboxPageCanvas)
         .environment(\.colorScheme, .dark)
         .onAppear(perform: refresh)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
@@ -73,13 +87,33 @@ struct SnapShotPage: View {
         let count = storage.items.count
         let phrase = count == 0 ? "marque uma área da tela" : count == 1 ? "1 captura" : "\(count) capturas"
         return MiniBoxPlaceBar(symbol: "camera.viewfinder", name: "SnapShot", phrase: phrase, color: Self.color,
-                               onBack: opened == nil ? nil : { openedID = nil }) {
+                               onBack: showReplay && !isGlass ? { showReplay = false } : (opened == nil ? nil : { openedID = nil })) {
             HStack(spacing: metrics.space(8)) {
-                if count > 0 { search }
+                if !(showReplay && !isGlass) && count > 0 { search }
+                if !(showReplay && !isGlass) {
+                    CaptureModePicker(selection: $captureMode, compact: true)
+                        .onChange(of: captureMode) { _, mode in mode.save() }
+                }
+                if !isGlass {
+                    MiniBoxBarButton(
+                        showReplay ? "Capturas" : "Replay",
+                        symbol: "clock.arrow.circlepath",
+                        help: showReplay ? "Voltar para capturas" : "Voltar no tempo nos últimos minutos da tela",
+                        color: Self.color,
+                        isOn: showReplay || ReplayCoordinator.shared.state == .recording
+                    ) {
+                        showReplay.toggle()
+                    }
+                }
                 MiniBoxBarButton("Abrir a pasta", symbol: "folder", isIconOnly: true, action: storage.openFolderInFinder)
-                MiniBoxBarButton("Tela inteira", symbol: "macwindow", help: "Capturar a tela inteira", action: onCaptureScreen)
-                MiniBoxBarButton("Capturar", symbol: "camera.viewfinder", keycap: shortcut, help: "Marcar uma área da tela",
-                                 color: Self.color, isPrimary: true, action: onCapture)
+                MiniBoxBarButton("Capturar", symbol: captureMode.symbolName, keycap: captureMode == .area ? shortcut : "",
+                                 help: captureMode.tooltip, color: Self.color, isPrimary: true) {
+                    switch captureMode {
+                    case .area: onCapture()
+                    case .window: onCaptureWindow()
+                    case .monitor: onCaptureScreen()
+                    }
+                }
             }
         }
         .zIndex(1)
@@ -93,15 +127,16 @@ struct SnapShotPage: View {
                 .onExitCommand { query = ""; focus = .grid }
             if !query.isEmpty {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Ink.faint) }
-                    .buttonStyle(.plain).help("Limpar")
+                    .buttonStyle(.plain).miniBoxIconLabel(name: "Limpar a busca", side: .bottom)
             }
         }
         .font(metrics.font(.callout))
         .padding(.horizontal, metrics.space(10))
         .frame(width: 130 * metrics.text, height: metrics.controlHeight(32))
-        .background(Ink.inset, in: RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous))
+        .background(MiniBoxGlassAwareFill(solid: Ink.inset, glass: MiniBoxTheme.GlassShell.card),
+                    in: RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
-            .strokeBorder(focus == .search ? Self.color.opacity(0.7) : .clear))
+            .strokeBorder(focus == .search ? Self.color.opacity(0.7) : isGlass ? MiniBoxTheme.GlassShell.columnLine : .clear))
     }
 
     private var permissionNotice: some View {
@@ -184,15 +219,16 @@ struct SnapShotPage: View {
     }
 
     private func tools(_ item: SavedScreenshot, size: CGFloat) -> some View {
-        let violet = Color(red: 0.73, green: 0.67, blue: 1), coral = Color(red: 1, green: 0.54, blue: 0.39)
+        let violet = MiniBoxTheme.PlaceAccent.chat.color, coral = MiniBoxTheme.PlaceAccent.radar.color
         return MiniBoxToolDock(groups: [[
-            .init(id: "copy", symbol: "doc.on.doc", title: "Copiar", color: Self.color) { SnapShotActions.copy(item, from: storage) },
+            .init(id: "copy", symbol: "doc.on.doc", title: "Copiar", hint: "⌘C", color: Self.color) { SnapShotActions.copy(item, from: storage) },
             .init(id: "chat", symbol: "bubble.left", title: "Perguntar ao Chat", color: violet) { SnapShotActions.askChat(item, storage) },
+            .init(id: "studio", symbol: "wand.and.stars", title: "Abrir no Estúdio", color: violet) { SnapShotActions.openInStudio(item, storage) },
             .init(id: "radar", symbol: "dot.radiowaves.left.and.right", title: "Mandar ao Radar", color: coral) { SnapShotActions.sendToRadar(item) },
             .init(id: "pin", symbol: "pin", title: "Fixar na tela", color: MiniBoxTheme.signalAmber) { SnapShotActions.pin(item, storage) },
             .init(id: "draw", symbol: "pencil.tip", title: "Desenhar em cima", color: MiniBoxTheme.signalGreen) { onAnnotate(item) }
         ], [
-            .init(id: "delete", symbol: "trash", title: "Apagar", color: MiniBoxTheme.actionToken(for: .destructive).foregroundColor) { remove(item) }
+            .init(id: "delete", symbol: "trash", title: "Apagar", hint: "⌫", color: MiniBoxTheme.actionToken(for: .destructive).foregroundColor) { remove(item) }
         ]], hovered: $hoveredTool, size: size)
     }
 
@@ -208,14 +244,15 @@ struct SnapShotPage: View {
                 .foregroundStyle(Ink.faint).lineLimit(1).textSelection(.enabled)
         }
         .padding(metrics.space(18))
-        .background(Ink.canvas)
+        // The open capture covers the grid: solid alone, a deep smoked glass inside the shell.
+        .background(MiniBoxGlassAwareFill(solid: Ink.canvas, glass: MiniBoxTheme.GlassShell.tintSRGB.color.opacity(0.88)))
         .overlay(alignment: .leading) { step(-1, "chevron.left", "Anterior") }
         .overlay(alignment: .trailing) { step(1, "chevron.right", "Próxima") }
     }
 
     @ViewBuilder private func step(_ delta: Int, _ symbol: String, _ title: String) -> some View {
         if let index = items.firstIndex(where: { $0.id == openedID }), items.indices.contains(index + delta) {
-            MiniBoxBarButton(title, symbol: symbol, isIconOnly: true) { show(items[index + delta]) }.padding(metrics.space(12))
+            MiniBoxBarButton(icon: symbol, title, keycap: delta < 0 ? "←" : "→", tooltipAlignment: .top) { show(items[index + delta]) }.padding(metrics.space(12))
         }
     }
 
@@ -290,7 +327,7 @@ struct SnapShotPage: View {
 
     private var empty: some View {
         VStack(spacing: metrics.space(14)) {
-            Image(systemName: "camera.viewfinder").font(.system(size: metrics.icon(44), weight: .light)).foregroundStyle(Self.color)
+            Image(systemName: "camera.viewfinder").font(metrics.iconFont(44, weight: .light)).foregroundStyle(Self.color)
             Text("Suas capturas ficam aqui").font(metrics.font(20, weight: .bold)).foregroundStyle(Ink.ink)
             Text(shortcut.isEmpty ? "Marque uma área da tela." : "Aperte \(shortcut) em qualquer app e marque uma área.")
                 .font(metrics.font(.headline).weight(.regular)).foregroundStyle(Ink.muted)

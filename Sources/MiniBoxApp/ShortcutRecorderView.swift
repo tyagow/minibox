@@ -21,7 +21,7 @@ struct ShortcutRecorderView: View {
             if hotkey != defaultHotkey, !isRecording {
                 Button(action: onReset) { Image(systemName: "arrow.counterclockwise") }
                     .buttonStyle(SettingsButtonStyle(kind: .quiet))
-                    .help("Voltar para \(defaultHotkey?.displayString ?? "sem atalho")")
+                    .miniBoxIconLabel(name: "Voltar para \(defaultHotkey?.displayString ?? "sem atalho")")
             }
             Button { isRecording ? stop() : start() } label: {
                 Text(isRecording ? "Aperte as teclas…" : hotkey?.displayString ?? "Criar")

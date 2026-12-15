@@ -3,10 +3,19 @@ import Carbon.HIToolbox
 import Foundation
 import MiniBoxCore
 import Testing
-import TickerTool
+@testable import TickerTool
 
 @Suite("Ticker HUD & MCP Board Tests")
 struct TickerTests {
+    @Test("A listener retries indefinitely at eight seconds and resets after recovery")
+    func listenerBackoff() {
+        var backoff = TickerListenerBackoff()
+        let delays = (0..<7).map { _ in backoff.nextDelay() }
+        #expect(delays == [500, 1000, 2000, 4000, 8000, 8000, 8000].map { Duration.milliseconds($0) })
+        backoff.reset()
+        let first = backoff.nextDelay()
+        #expect(first == .milliseconds(500))
+    }
 
     @Test("TickerMiniApp satisfies MiniBox contract invariants and metadata")
     @MainActor
@@ -21,9 +30,11 @@ struct TickerTests {
 
         let app = TickerMiniApp(
             store: TickerStore(storageURL: tempURL),
-            config: TickerConfigStore(defaults: defaults),
-            startServerAutomatically: false
+            config: TickerConfigStore(defaults: defaults)
         )
+        #expect(app.mcpServer.status == .stopped && !app.hudController.isVisible)
+        app.restartServer()
+        #expect(app.mcpServer.status == .stopped)
         let violations = MiniAppContractValidator.validate([app])
         #expect(violations.isEmpty, "Violations: \(violations)")
 
@@ -127,6 +138,7 @@ struct TickerTests {
                 "name": "ticker_post",
                 "arguments": [
                     "text": "PR #42 merged cleanly — staging deploy live",
+                    "full_content": radarPostContext,
                     "source": "Claude Code",
                     "priority": "breaking",
                     "url": "https://github.com/tyagow/minibox"
@@ -281,7 +293,7 @@ struct TickerTests {
 
         // 3. MCP ticker_post creates then upserts in place with dedupe_key
         let mcpPost1 = try callMCPTool(handler: handler, id: 11, name: "ticker_post", arguments: [
-            "text": "Deploy #412 canary at 25%",
+            "text": "Deploy #412 canary at 25%", "full_content": radarPostContext,
             "details": "Zero 5xx on us-east-1",
             "source": "Claude",
             "channel": "deploys",
@@ -293,7 +305,7 @@ struct TickerTests {
         #expect(mcpPost1.payload["updated"] as? Bool == false)
 
         let mcpPost2 = try callMCPTool(handler: handler, id: 12, name: "ticker_post", arguments: [
-            "text": "Deploy #412 live at 100%",
+            "text": "Deploy #412 live at 100%", "full_content": radarPostContext,
             "details": "Canary complete — p99 down 38%",
             "source": "Claude",
             "channel": "deploys",
@@ -315,7 +327,7 @@ struct TickerTests {
         let updatedDict = try #require(mcpUpdate.payload["item"] as? [String: Any])
         #expect(updatedDict["text"] as? String == "Deploy #412 verified")
         #expect(updatedDict["pinned"] as? Bool == true)
-        #expect(updatedDict["read"] as? Bool == true)
+        #expect(updatedDict["read"] as? Bool == false) // New agent text must be visible.
         #expect(updatedDict["priority"] as? String == "breaking")
 
         // Missing item returns isError == true
@@ -325,9 +337,13 @@ struct TickerTests {
         ])
         #expect(missingUpdate.isError == true)
 
-        // 5. MCP ticker_dismiss removes by dedupe_key
-        let mcpDismiss = try callMCPTool(handler: handler, id: 15, name: "ticker_dismiss", arguments: [
+        // 5. Even the owner must explicitly include pinned cards when dismissing by dedupe_key.
+        let skipped = try callMCPTool(handler: handler, id: 15, name: "ticker_dismiss", arguments: [
             "dedupe_key": "deploy-412"
+        ])
+        #expect(skipped.isError && store.activeItems.count == 2)
+        let mcpDismiss = try callMCPTool(handler: handler, id: 16, name: "ticker_dismiss", arguments: [
+            "dedupe_key": "deploy-412", "include_pinned": true
         ])
         #expect(mcpDismiss.isError == false)
         #expect(mcpDismiss.payload["dismissed"] as? Bool == true)
@@ -366,7 +382,7 @@ struct TickerTests {
         let patchedItem = try #require(restPatchJSON["item"] as? [String: Any])
         #expect(patchedItem["text"] as? String == "BTC alert patched")
         #expect(patchedItem["priority"] as? String == "urgent")
-        #expect(patchedItem["read"] as? Bool == true)
+        #expect(patchedItem["read"] as? Bool == false)
 
         // 7. REST GET /api/channels & POST/GET /api/feeds
         let restChannels = handler.handle(TickerHTTPRequest(method: "GET", path: "/api/channels"))

@@ -21,9 +21,10 @@ extension ChatView {
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = PrismDocumentLoader.allowedContentTypes
 
-        panel.showHere()
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        loadDroppedFileURL(url)
+        MiniBoxFilePicker.open(panel) { urls in
+            guard let url = urls.first else { return }
+            loadDroppedFileURL(url)
+        }
     }
 
     func handleDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
@@ -109,7 +110,7 @@ extension ChatView {
                 title: "Buscando a transcrição do YouTube…",
                 subtitle: videoID,
                 symbolName: "play.rectangle.fill",
-                accent: Color(red: 0.92, green: 0.24, blue: 0.22)
+                accent: MiniBoxTheme.signalRed
             )
             let origin = session
             Task { @MainActor in

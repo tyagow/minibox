@@ -17,6 +17,11 @@ struct PrismChatArtifact: Identifiable {
     let markdown: String
 
     var isDocument: Bool { id.index < 0 }
+    /// A drawing, chart, page or SVG: it opens in the viewer, never on the stage.
+    var isVisual: Bool {
+        guard !isDocument, case .visual? = segments.first else { return false }
+        return true
+    }
 
     static func isLong(_ turn: PrismConversationTurn) -> Bool { turn.markdown.count > 1_600 }
 
@@ -70,7 +75,25 @@ struct PrismChatArtifact: Identifiable {
     }
 }
 
-/// A diagram, a table, code or a long answer beside the conversation. Two widths, one click each.
+/// Text opened large (code, a table, a long answer): a stage over the Chat, inset from its edges, on the floating glass. The conversation stays
+/// one column under it and comes back with Esc or the close button. It is never a split.
+struct ChatStage<Content: View>: View {
+    @Environment(\.miniboxScale) private var metrics
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous)
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background { ChatFloatingGlass().clipShape(shape) }
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 0.75))
+            .padding(metrics.space(ChatStyle.Sidebar.margin))
+            .accessibilityAddTraits(.isModal)
+    }
+}
+
+/// A table, code or a long answer, large on the stage. Visuals open in the viewer (`ChatVisualViewer`).
 struct ChatArtifactPane: View {
     @Environment(\.miniboxScale) private var metrics
     let session: PrismCardSession
@@ -92,8 +115,7 @@ struct ChatArtifactPane: View {
                 .transition(.opacity)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(metrics.space(14))
-        .background(ChatStyle.panel)
+        .padding(metrics.space(MiniBoxTheme.Space.s4))
         .onChange(of: item.id) { sourceMode = false }
     }
 
@@ -120,7 +142,7 @@ struct ChatArtifactPane: View {
                 ChatIconButton(isWide.wrappedValue ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                                isWide.wrappedValue ? "Painel menor" : "Painel maior") { isWide.wrappedValue.toggle() }
             }
-            ChatIconButton("xmark", "Fechar (Esc)") { select(nil) }
+            ChatIconButton("xmark", "Fechar", shortcut: "Esc") { select(nil) }
         }
         .miniBoxWindowDragHandle()
     }

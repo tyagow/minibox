@@ -193,14 +193,16 @@ public struct TickerAIChannelFilterState: Equatable, Sendable {
 // MARK: - View
 
 /// One calm text tab per AI. It lives inside the Radar lens row, beside the view tabs.
-/// The active AI gets a 2 pt Radar underline; counts are faint monospaced digits, and turn Radar coral only while an AI waits.
+/// The active AI gets a 2 pt Radar underline; counts are faint monospaced digits, and turn amber only while an AI waits.
 struct TickerAIChannelTabs: View {
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Binding var filter: TickerAIChannelFilterState
+    let controller: TickerHUDController
+    private var filter: TickerAIChannelFilterState { controller.channelFilter }
     let channels: [TickerAIChannelSummary]
     let palette: TickerHUDPalette
     var compact = false
+    var vertical = false
     @Namespace private var underline
 
     static func symbol(for name: String) -> String {
@@ -213,30 +215,55 @@ struct TickerAIChannelTabs: View {
     }
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: metrics.space(14)) {
-                tab(title: "Todas", count: nil, pending: channels.reduce(0) { $0 + $1.pendingCount },
-                    isSelected: filter.selectedAI == nil, help: "Mostrar todas as IAs") {
-                    filter.selectedAI = nil
+        if vertical {
+            tabs
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                tabs.padding(.trailing, metrics.space(36))
+            }
+            .mask {
+                HStack(spacing: 0) {
+                    Rectangle()
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: metrics.space(36))
                 }
-                ForEach(channels) { channel in
-                    tab(title: channel.name, count: channel.totalCount, pending: channel.pendingCount,
-                        isSelected: filter.selectedAI == channel.id, help: help(for: channel)) {
-                        filter.selectedAI = filter.selectedAI == channel.id ? nil : channel.id
+            }
+        }
+    }
+
+    private var tabs: some View {
+        let layout = vertical ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: metrics.space(14)))
+        return layout {
+            tab(title: "Todas", count: nil, pending: 0,
+                isSelected: filter.selectedAI == nil && controller.lens == nil, help: "Mostrar todas as IAs") {
+                controller.browse()
+            }
+            HStack(spacing: metrics.space(2)) {
+                ForEach([TickerRadarLens.urgent, .requests, .sources, .reports], id: \.self) { lens in
+                    let selected = controller.lens == lens
+                    MiniBoxBarButton(lens.title, symbol: lens.icon, color: RadarGlass.amber,
+                                     isOn: selected, isIconOnly: vertical || !selected) {
+                        controller.browse(lens: selected ? nil : lens)
                     }
                 }
             }
-            .padding(.horizontal, metrics.space(2))
-            .padding(.trailing, metrics.space(36))
-        }
-        // A soft trailing fade says "more AIs to the side" instead of a hard cut.
-        .mask {
-            HStack(spacing: 0) {
-                Rectangle()
-                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: metrics.space(36))
+            ForEach(channels) { channel in
+                HStack(spacing: 0) {
+                    tab(title: channel.name, count: channel.totalCount, pending: channel.pendingCount,
+                        isSelected: filter.selectedAI == channel.id, help: help(for: channel)) {
+                        controller.browse(source: channel.id)
+                    }
+                    TickerSourceButton(reader: controller.reader, name: channel.name)
+                }
+            }
+            ForEach(controller.reader.savedTopics, id: \.self) { topic in
+                let selected = controller.lens == .topic(topic)
+                MiniBoxBarButton(topic.title, symbol: "bookmark.fill", color: RadarGlass.amber, isOn: selected) {
+                    controller.browse(lens: selected ? nil : .topic(topic))
+                }
             }
         }
-        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.86), value: filter)
+        .padding(.horizontal, metrics.space(2))
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.settle, value: filter)
     }
 
     private func help(for channel: TickerAIChannelSummary) -> String {
@@ -251,7 +278,7 @@ struct TickerAIChannelTabs: View {
         Button(action: action) {
             HStack(spacing: metrics.space(5)) {
                 Group {
-                    if compact {
+                    if compact && count == nil {
                         Image(systemName: count == nil ? "square.grid.2x2" : Self.symbol(for: title))
                     } else {
                         Text(title)
@@ -260,27 +287,30 @@ struct TickerAIChannelTabs: View {
                     .font(metrics.font(12.5, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(isSelected ? palette.primaryText : palette.secondaryText)
                     .lineLimit(1)
+                if vertical { Spacer(minLength: 2) }
                 if let count {
-                    Text("\(pending > 0 ? pending : count)")
+                    Text("\(count)")
                         .font(metrics.font(11, weight: .medium, design: .monospaced))
                         .monospacedDigit()
-                        .foregroundStyle(pending > 0 ? TickerTheme.radar : palette.tertiaryText)
+                        .foregroundStyle(pending > 0 ? RadarGlass.amber : palette.tertiaryText)
                 }
             }
             .padding(.horizontal, compact ? metrics.space(6) : 0)
             .frame(minHeight: metrics.controlHeight(28))
             .background(compact ? palette.line : .clear, in: Capsule())
             .overlay(alignment: .bottom) {
+                if vertical { Rectangle().fill(palette.divider).frame(height: 0.5) }
+            }
+            .overlay(alignment: .bottom) {
                 if isSelected {
-                    Capsule().fill(TickerTheme.radar).frame(height: 2)
+                    Capsule().fill(RadarGlass.amber).frame(height: 2)
                         .matchedGeometryEffect(id: "ai-underline", in: underline)
                 }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(help)
-        .accessibilityLabel(pending > 0 ? "\(title), \(pending) esperando você" : title)
+        .miniBoxIconLabel(name: help, side: vertical ? .trailing : .bottom)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -297,7 +327,7 @@ struct TickerAIChannelFilterButton: View {
             ? "Filtrar por data, tipo e status, \(filter.refinementCount) ativos"
             : "Filtrar por data, tipo e status"
         MiniBoxBarButton(icon: filter.hasRefinements ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle",
-                         label, color: TickerTheme.radar, isOn: filter.hasRefinements || showFilters) {
+                         label, color: RadarGlass.amber, isOn: filter.hasRefinements || showFilters) {
             showFilters.toggle()
         }
         .popover(isPresented: $showFilters, arrowEdge: .bottom) { filterPopover }
@@ -305,30 +335,26 @@ struct TickerAIChannelFilterButton: View {
 
     private var filterPopover: some View {
         VStack(alignment: .leading, spacing: metrics.space(10)) {
-            Picker("Data", selection: $filter.dateWindow) {
-                ForEach(TickerDateFilter.allCases) { Text($0.label).tag($0) }
-            }
-            Picker("Tipo", selection: $filter.contractType) {
-                ForEach(TickerContractFilter.allCases) { Text($0.label).tag($0) }
-            }
-            Picker("Status", selection: $filter.status) {
-                ForEach(TickerStatusFilter.allCases) { Text($0.label).tag($0) }
-            }
+            // Drawn menus and button: the system pop-up keeps 13 pt whatever the text size.
+            MiniBoxMenuPicker("Data", selection: $filter.dateWindow, options: TickerDateFilter.allCases) { $0.label }
+            MiniBoxMenuPicker("Tipo", selection: $filter.contractType, options: TickerContractFilter.allCases) { $0.label }
+            MiniBoxMenuPicker("Status", selection: $filter.status, options: TickerStatusFilter.allCases) { $0.label }
             if filter.hasRefinements {
                 Button {
                     filter.clearRefinements()
                 } label: {
                     Label("Limpar filtros", systemImage: "xmark.circle")
                         .font(metrics.font(12, weight: .semibold))
-                        .frame(minHeight: metrics.space(28))
                 }
+                .buttonStyle(.miniBoxSecondary)
                 .help("Voltar para qualquer data, tipo e status")
                 .accessibilityLabel("Limpar filtros")
             }
         }
-        .pickerStyle(.menu)
         .font(metrics.font(12))
         .padding(metrics.space(14))
         .frame(minWidth: metrics.space(260))
+        .foregroundStyle(RadarGlass.primary)
+        .miniBoxPopoverGlass()
     }
 }

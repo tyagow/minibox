@@ -5,12 +5,21 @@ import Testing
 
 @MainActor
 struct TickerHUDWindowTests {
+    @Test func compactListFollowsTheAvailableColumnAndKeepsItsModeInsideTheBand() {
+        #expect(TickerRadarLayout.compactList(width: 240, text: 1, wasCompact: false))
+        #expect(TickerRadarLayout.compactList(width: 780, text: 1, wasCompact: true))
+        #expect(!TickerRadarLayout.compactList(width: 780, text: 1, wasCompact: false))
+        #expect(!TickerRadarLayout.compactList(width: 810, text: 1, wasCompact: true))
+    }
+
     private func isolated(_ test: (TickerHUDController, UserDefaults) throws -> Void) throws {
         let suite = "minibox.test.presets.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".json")
         let hud = TickerHUDController(store: TickerStore(storageURL: url), config: .init(defaults: defaults),
                                       urgency: .init(defaults: defaults), defaults: defaults)
+        // The Radar opens on the screen under the pointer; pin that screen so the real mouse cannot move it mid-test.
+        hud.pointerScreenFrameOverride = NSScreen.screens.first?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         defer {
             hud.hideHUD()
             defaults.removePersistentDomain(forName: suite)
@@ -21,7 +30,7 @@ struct TickerHUDWindowTests {
 
     /// The one persisted frame: where the window rests when nothing expands it for a while.
     private func restingFrame(_ defaults: UserDefaults) -> NSRect? {
-        defaults.string(forKey: "minibox.ticker.surfaceFrame").map(NSRectFromString)
+        defaults.string(forKey: TickerHUDController.frameKey).map(NSRectFromString)
     }
 
     @Test func archivePersistsAndBulkTriageKeepsOpenDecisions() throws {
@@ -43,9 +52,12 @@ struct TickerHUDWindowTests {
             #expect(store.archivedItems.isEmpty)
             #expect(store.activeItems.first?.fullContent == "Detalhes")
             let batch = store.archiveCompletedAndRead()
-            #expect(Set(batch.map(\.id)) == [read.id, replied.id, info.id])
+            // The pinned card stays: only its own Arquivar takes it off the board.
+            #expect(Set(batch.map(\.id)) == [read.id, replied.id])
+            #expect(store.activeItems.contains { $0.id == info.id })
+            #expect(store.archive(id: info.id) != nil)
             store.reload()
-            #expect(store.archivedItems.map(\.id) == batch.map(\.id))
+            #expect(Set(store.archivedItems.map(\.id)) == [read.id, replied.id, info.id])
             #expect(store.activeItems.map(\.id) == [pending.id])
             #expect(store.pendingActionItems.first?.id == pending.id)
 
@@ -72,7 +84,8 @@ struct TickerHUDWindowTests {
             #expect(hud.state.selectedItemID == first.id)
             #expect(hud.store.activeItems.first == original)
             hud.archiveCompleted()
-            #expect(hud.state.selectedItemID == nil && hud.store.activeItems.isEmpty)
+            // The pinned card stays; only the plain one leaves in the batch.
+            #expect(hud.store.activeItems.map(\.id) == [first.id])
             #expect(hud.undoArchive())
             #expect(hud.store.activeItems.map(\.id) == [first.id, next.id])
             #expect(hud.store.archivedItems.isEmpty)
@@ -81,7 +94,7 @@ struct TickerHUDWindowTests {
 
     @Test func everyViewKeepsItsOwnSizeAndTheWindowKeepsOneFrame() throws {
         try isolated { hud, defaults in
-            let width = NSApp == nil ? 1440 : NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }?.visibleFrame.width ?? 1440
+            let width = hud.pointerScreenFrameOverride?.width ?? 1440
             let before = Set(defaults.dictionaryRepresentation().keys)
             hud.present(.bar, userInitiated: false)
             #expect(hud.presentation == .bar)
@@ -92,29 +105,136 @@ struct TickerHUDWindowTests {
             hud.present(.focus, userInitiated: false)
             #expect(restingFrame(defaults)?.size == CGSize(width: 500, height: 600))
             let keys = Set(defaults.dictionaryRepresentation().keys).subtracting(before)
-            #expect(keys == ["minibox.ticker.surfaceFrame", "minibox.ticker.radar.floating"])
+            #expect(keys == [TickerHUDController.frameKey, "minibox.ticker.radar.floating"])
             let reopened = TickerHUDController(store: hud.store, config: hud.config, urgency: hud.urgency, defaults: defaults)
             #expect(reopened.presentation == .focus && reopened.activeDisplayFrame == hud.activeDisplayFrame)
             hud.resetFloatingPosition()
-            #expect(defaults.string(forKey: "minibox.ticker.surfaceFrame") == nil)
+            #expect(defaults.string(forKey: TickerHUDController.frameKey) == nil)
         }
     }
 
     @Test func numberKeysFollowTheIcons() throws {
         try isolated { hud, defaults in
-            #expect(hud.presentView(key: "3") && hud.layout.view == .columns)
-            #expect(!hud.presentView(key: "8") && !hud.presentView(key: "x"))
+            #expect(hud.presentView(key: "2") && hud.layout.view == .columns)
+            let report = try #require(hud.store.post(text: "Revisão semanal", messageType: "report"))
+            hud.open(report)
+            #expect(hud.presentView(key: "3") && hud.layout.view == .focus)
+            #expect(hud.state.selectedItemID == nil && hud.queue.first?.id == report.id)
+            #expect(!hud.presentView(key: "7") && !hud.presentView(key: "x"))
             let main = TickerHUDController(store: hud.store, config: hud.config, place: .main, defaults: defaults)
             #expect(main.presentView(key: "1") && main.presentation == .list)
         }
     }
 
-    @Test func focusShowsTheNextDecisionWithoutAClickAndNeverMarksItSeen() throws {
+    @Test func glassRailAndSectionsRememberIndependentChoices() throws {
+        try isolated { hud, defaults in
+            let main = TickerHUDController(store: hud.store, config: hud.config, place: .main, defaults: defaults)
+            let news = try #require(hud.store.post(text: "Atualização"))
+            let waiting = try #require(hud.store.post(text: "Decidir?", interaction: .init(actions: [.init(id: "ok", label: "OK")])))
+            let groups = main.feedRows(main.displayItems).groups
+            let first = try #require(groups.first)
+            let last = try #require(groups.last)
+            #expect(!main.showFiltered)
+            main.showFiltered = true
+            main.layout.railCollapsed = true
+            main.layout.toggle(first)
+            #expect(main.queue.map(\.id) == [news.id])
+            main.layout.toggle(last)
+            let saved = TickerRadarLayout.load(.main, from: defaults)
+            #expect(saved.railCollapsed && saved.isCollapsed(first) && saved.isCollapsed(last))
+            #expect(saved.filteredExpanded == true)
+            main.layout.toggle(first)
+            #expect(main.queue.map(\.id) == [waiting.id])
+            #expect(!TickerRadarLayout.load(.floating, from: defaults).railCollapsed)
+        }
+    }
+
+    @Test func glassFocusOrdersByUrgencyAndMovesWithoutMarkingViewed() throws {
+        try isolated { hud, defaults in
+            let main = TickerHUDController(store: hud.store, config: hud.config, place: .main, defaults: defaults)
+            let action = TickerCardAction(id: "ok", label: "OK")
+            let urgent = try #require(hud.store.post(text: "Urgente?", priority: .breaking, interaction: .init(actions: [action])))
+            let normal = try #require(hud.store.post(text: "Outra?", interaction: .init(actions: [action])))
+            main.present(.focus)
+            #expect(main.focusOrder.layers.map(\.id) == [urgent.id, normal.id])
+            main.focusPreviewID = main.focusOrder.item(at: 1)?.id
+            #expect(main.focusOrder.layers.map(\.id) == [normal.id, urgent.id])
+            #expect(main.focusOrder.item(at: -1)?.id == urgent.id)
+            #expect(hud.store.items.allSatisfy { !$0.isRead && $0.interaction?.status == .pending })
+            let report = try #require(hud.store.post(text: "Galeria pronta", messageType: "report"))
+            #expect(main.focusOrder.news.map(\.id) == [report.id] && main.focusOrder.items.count == 2)
+        }
+    }
+
+    @Test func focusKeysOnlyOpenThePreviewAndLeaveCommandsAlone() throws {
+        try isolated { hud, defaults in
+            let main = TickerHUDController(store: hud.store, config: hud.config, place: .main, defaults: defaults)
+            main.present(.focus)
+            let deck = TickerFocusDeck(controller: main, palette: .init(accent: TickerTheme.radar))
+            #expect(deck.handlePreviewKey(.return) == .ignored)
+            let item = try #require(hud.store.post(text: "Publicar?", interaction: .init(actions: [.init(id: "yes", label: "Sim")])))
+            main.focusPreviewID = item.id
+            main.openCommand()
+            #expect(deck.handlePreviewKey(.return) == .ignored)
+            #expect(deck.handlePreviewKey(.escape) == .ignored)
+            main.closeCommand()
+            #expect(deck.handlePreviewKey(.escape) == .handled)
+            #expect(main.focusPreviewID == nil && main.state.selectedItemID == nil)
+            #expect(deck.handlePreviewKey(.return) == .handled)
+            #expect(main.state.selectedItemID == item.id && hud.store.pendingActionItems.first?.id == item.id)
+        }
+    }
+
+    @Test func focusNewsEndsOnAWholeWord() throws {
+        func pixels(_ title: some View) throws -> Data {
+            let view = title.font(.system(size: 19, weight: .semibold)).frame(width: 120, alignment: .leading)
+            let image = try #require(ImageRenderer(content: view).cgImage)
+            return try #require(image.dataProvider?.data as Data?)
+        }
+        let actual = try pixels(TickerFocusHeadline(title: "Publicar amanhã com segurança"))
+        let expected = try pixels(Text("Publicar\namanhã…"))
+        #expect(actual == expected)
+    }
+
+    @Test func restingGlassRowHasNoToolIcons() throws {
+        try isolated { hud, _ in
+            let item = try #require(hud.store.post(text: "Informe"))
+            hud.store.markRead(id: item.id)
+            hud.layout.details = []
+            let row = TickerRadarRow(controller: hud, palette: .init(accent: TickerTheme.radar), item: item, layout: .list(wide: true))
+                .frame(width: 1000).environment(\.miniboxIsGlassShell, true)
+            let bitmap = NSBitmapImageRep(cgImage: try #require(ImageRenderer(content: row).cgImage))
+            // No metadata or metric in this fixture. Only the row background should be here.
+            let hasInk = (840..<990).contains { (bitmap.colorAt(x: $0, y: bitmap.pixelsHigh / 2)?.alphaComponent ?? 1) > 0.8 }
+            #expect(!hasInk)
+        }
+    }
+
+    @Test func focusOpensOnReportsAndReturnsToTheSamePreview() throws {
+        try isolated { hud, defaults in
+            let main = TickerHUDController(store: hud.store, config: hud.config, place: .main, defaults: defaults)
+            let report = try #require(hud.store.post(text: "Roteiro revisado", messageType: "report"))
+            let other = try #require(hud.store.post(text: "Legendas prontas", messageType: "report"))
+            main.open(report)
+            main.present(.focus)
+            #expect(main.state.selectedItemID == nil && main.focusOrder.news.isEmpty)
+            #expect(main.focusOrder.layers.map(\.id) == [report.id, other.id])
+            let deck = TickerFocusDeck(controller: main, palette: .init(accent: TickerTheme.radar))
+            #expect(deck.handlePreviewKey(.return) == .handled && main.state.selectedItemID == report.id)
+            TickerRadarChrome.backButton(main).action()
+            #expect(main.state.selectedItemID == nil && main.focusOrder.item(at: 0)?.id == report.id)
+            main.open(other)
+            main.applyCommand(try #require(TickerHUDCommand.parse("modo foco", currentScale: 1)))
+            #expect(main.state.selectedItemID == nil && main.focusOrder.item(at: 0)?.id == other.id)
+        }
+    }
+
+    @Test func pathsShowsTheNextDecisionWithoutAClickAndNeverMarksItSeen() throws {
         try isolated { hud, _ in
             let action = TickerCardAction(id: "ok", label: "OK")
             let first = try #require(hud.store.post(text: "Primeira", interaction: .init(actions: [action])))
             let second = try #require(hud.store.post(text: "Segunda", interaction: .init(actions: [action])))
-            hud.present(.focus)
+            hud.present(.paths)
             hud.openNextDecision()
             #expect(hud.state.selectedItemID == second.id && !hud.isProtected)
             #expect(hud.store.items.allSatisfy { !$0.isRead && $0.interaction?.status == .pending })
@@ -209,10 +329,14 @@ struct TickerHUDWindowTests {
             hud.open(first)
             let draft = hud.store.decisions.draft(for: first)
             draft.inputText = "Minha resposta"
+            draft.focusedField = .note
+            draft.selection = NSRange(location: 3, length: 2)
             let second = try #require(hud.store.post(text: "Segunda", interaction: .init(actions: [.init(id: "go", label: "Ir")])))
             hud.receiveIncoming(second)
             #expect(hud.state.selectedItemID == first.id && hud.incomingDecision?.id == second.id)
-            #expect(draft.inputText == "Minha resposta")
+            #expect(hud.store.decisions.draft(for: first) === draft)
+            #expect(draft.inputText == "Minha resposta" && draft.focusedField == .note)
+            #expect(draft.selection == NSRange(location: 3, length: 2))
             hud.closeDetail()
             #expect(hud.presentation == .bar && restingFrame(defaults) == bar)
         }

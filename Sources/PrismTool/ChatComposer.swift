@@ -40,7 +40,7 @@ extension ChatView {
         if session.isEphemeral, session.turns.isEmpty { return "Pergunte. Nada desta conversa fica salvo neste Mac." }
         guard session.chatMode == .fast else { return session.chatMode.promise }
         if let folder = session.workspaceDisplayName { return "Pergunte sobre \(folder)…" }
-        return !session.hasSource ? PrismChatMode.fast.promise : "Pergunte sobre o texto…"
+        return !session.hasSource ? PrismChatMode.fast.promise : (session.ingested.hasImage ? "Pergunte sobre a imagem…" : "Pergunte sobre o texto…")
     }
 
     @ViewBuilder
@@ -65,7 +65,8 @@ extension ChatView {
                 }
             }
             .font(metrics.font(.callout))
-            .buttonStyle(.bordered)
+            // Drawn push buttons that grow with the text (the AppKit bordered button keeps 13 pt).
+            .buttonStyle(.miniBoxSecondary)
             .padding(metrics.space(8))
             .frame(maxWidth: .infinity)
             .background(MiniBoxTheme.signalAmber.opacity(0.08))
@@ -104,19 +105,22 @@ extension ChatView {
     func chip(_ title: String, _ help: String, color: Color = .white, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).lineLimit(1).truncationMode(.middle).font(metrics.font(.caption).weight(.semibold)).foregroundStyle(color)
-                .padding(.horizontal, metrics.space(9)).frame(minHeight: metrics.controlHeight(26))
+                .padding(.horizontal, metrics.space(8)).frame(minHeight: metrics.controlHeight(26))
                 .background(color.opacity(0.14), in: Capsule()).contentShape(Capsule())
         }.buttonStyle(.plain).help(help)
     }
 
-    func roundButton(_ symbol: String, _ help: String, foreground: Color, fill: Color, border: Color = .clear, action: @escaping () -> Void) -> some View {
+    func roundButton(_ symbol: String, _ help: String, shortcut: String? = nil, foreground: Color, fill: Color, border: Color = .clear, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: metrics.icon(12), weight: .bold)).foregroundStyle(foreground)
+            Image(systemName: symbol).font(metrics.iconFont(12, weight: .bold)).foregroundStyle(foreground)
                 .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28))
                 .background(fill, in: Circle())
                 .overlay(Circle().strokeBorder(border, lineWidth: 1))
+                .miniBoxFocusRing(cornerRadius: metrics.controlHeight(28) / 2)
                 .contentShape(Circle())
-        }.buttonStyle(.plain).help(help).accessibilityLabel(help)
+        }
+        // The colors passed in are the final look, disabled included: the plain style would dim them again by half.
+        .buttonStyle(ChatPressStyle()).miniBoxIconLabel(name: help, shortcut: shortcut)
     }
 
     /// A clean gap between groups: no vertical rule, just space.
@@ -137,9 +141,9 @@ extension ChatView {
                 ComposerMicButton(isListening: listening, action: toggleVoiceDictation)
                 roundButton(
                     "arrow.up",
-                    "Enviar (Return)",
-                    foreground: hasText ? ChatStyle.ink : MiniBoxTheme.Obsidian.faint.opacity(0.55),
-                    fill: hasText ? session.chatMode.color : ChatStyle.raised,
+                    "Enviar", shortcut: "Enter",
+                    foreground: hasText || isGlassShell ? ChatStyle.ink : MiniBoxTheme.Obsidian.faint,
+                    fill: hasText ? session.chatMode.color : isGlassShell ? MiniBoxTheme.GlassShell.sendIdle : ChatStyle.raised,
                     border: hasText ? .clear : ChatStyle.hairline,
                     action: submitCommand
                 )
@@ -149,61 +153,139 @@ extension ChatView {
         .fixedSize()
     }
 
+    /// Workspace, memory and instructions belong beside the conversation list.
+    var conversationTools: some View {
+        ChatGhostActionBar(groups: [composerActionGroups[1]], hovered: $window.hoveredTool, iconSize: 32)
+            .padding(metrics.space(4)).background(MiniBoxTheme.GlassShell.card, in: Capsule())
+            .overlay(Capsule().strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 0.75))
+            .popover(isPresented: .init(get: { panel != nil && panel != .shortcuts }, set: { if !$0 { panel = nil } })) {
+                if let panel { panelContent(panel) }
+            }
+    }
+
+    private var commandField: some View {
+        TextField(commandPlaceholder, text: commandTextBinding, axis: .vertical)
+            .textFieldStyle(.plain)
+            .font(isGlassShell ? metrics.font(MiniBoxTheme.GlassShell.body) : metrics.font(.body))
+            .foregroundStyle(MiniBoxTheme.Obsidian.ink)
+            .lineLimit(1...6)
+            // The ideal width stays fixed, so a long draft grows the field down instead of flipping the whole
+            // composer into its two-row layout in the middle of a word. No minimum: in a narrow column at 1.44× the
+            // composer's last layout gives the field its own line, and a minimum wider than that line pushed the whole
+            // Chat past the window's right edge (W16K).
+            .frame(minWidth: 0, idealWidth: metrics.space(180), maxWidth: .infinity, alignment: .leading)
+            .focused($isCommandFocused)
+            .onSubmit { submitCommand() }
+    }
+
+    /// The field and the send button side by side, or the button on its own line under the field when both do not fit.
+    private func fieldAndSend(listening: Bool, hasText: Bool) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: metrics.space(8)) {
+                commandField
+                composerTrailingControls(listening: listening, hasText: hasText)
+            }
+            VStack(alignment: .trailing, spacing: metrics.space(6)) {
+                commandField
+                composerTrailingControls(listening: listening, hasText: hasText)
+            }
+        }
+    }
+
     var commandBar: some View {
         let listening = voiceController.state.isListening
         let hasText = !session.commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(16), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: isGlassShell ? metrics.controlHeight(MiniBoxTheme.GlassShell.composerRadius)
+                                                                : metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous)
         let groups = composerActionGroups
 
-        return VStack(alignment: .leading, spacing: metrics.space(8)) {
+        let context = MiniBoxContextVault.shared.injection
+        let showsContext = MiniBoxContextBar.showsRow(showsPicker: false, hasEntries: !context.entries.isEmpty, hasText: !context.text.isEmpty)
+
+        // Spacing 0: a row above the capsule brings its own gap, so an empty context bar leaves no dead band above it.
+        return VStack(alignment: .leading, spacing: 0) {
             MiniBoxContextBar(draft: commandTextBinding, showsPicker: false)
+                .padding(.bottom, showsContext ? metrics.space(8) : 0)
             if let voiceError = voiceController.state.errorMessage {
                 HStack {
                     Text(voiceError).foregroundStyle(MiniBoxTheme.signalAmber).lineLimit(2)
                     Spacer(minLength: 4)
                     Button("Fechar") { voiceController.clearError() }.buttonStyle(.plain)
-                }.font(metrics.font(.caption))
+                }.font(metrics.font(.caption)).padding(.bottom, metrics.space(8))
             }
 
-            VStack(alignment: .leading, spacing: metrics.space(10)) {
-                // Return sends. Shift+Return adds a line.
-                TextField(commandPlaceholder, text: commandTextBinding, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(metrics.font(.body))
-                    .foregroundStyle(MiniBoxTheme.Obsidian.ink)
-                    .lineLimit(1...6)
-                    .focused($isCommandFocused)
-                    .onSubmit { submitCommand() }
-
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: metrics.space(4)) {
-                        modelPill
-                        composerGap(8)
-                        ChatGhostActionBar(groups: groups, hovered: $window.hoveredTool, iconSize: 28, dividerHeight: 0, dividerPadding: 5)
-                        Spacer(minLength: metrics.space(4))
-                        composerTrailingControls(listening: listening, hasText: hasText)
-                    }
-                    HStack(spacing: metrics.space(3)) {
-                        modelPill
-                        composerGap(5)
-                        ChatGhostActionBar(groups: groups, hovered: $window.hoveredTool, iconSize: 24, dividerHeight: 0, dividerPadding: 4)
-                        Spacer(minLength: metrics.space(2))
-                        composerTrailingControls(listening: listening, hasText: hasText)
-                    }
-                    VStack(alignment: .leading, spacing: metrics.space(6)) {
-                        ChatGhostActionBar(groups: groups, hovered: $window.hoveredTool, iconSize: 24, dividerHeight: 0, dividerPadding: 4)
-                        HStack(spacing: metrics.space(6)) {
+            VStack(alignment: .leading, spacing: metrics.space(isGlassShell ? 4 : 10)) {
+                if isGlassShell {
+                    let actions = showsInlineList ? [groups[2]] : [groups[1], groups[2]]
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: metrics.space(10)) {
+                            ChatGhostActionBar(groups: actions, hovered: $window.hoveredTool, iconSize: 30)
+                            commandField
+                            ChatGhostActionBar(groups: [groups[0]], hovered: $window.hoveredTool, iconSize: 30)
                             modelPill
+                            composerTrailingControls(listening: listening, hasText: hasText)
+                        }
+                        VStack(alignment: .leading, spacing: metrics.space(8)) {
+                            fieldAndSend(listening: listening, hasText: hasText)
+                            // Every tool stays a visible icon: the groups wrap to a new line instead of scrolling out of sight.
+                            FlowWrapRow(spacing: metrics.space(8), alignment: .leading) {
+                                ForEach(Array((actions + [groups[0]]).enumerated()), id: \.offset) { _, group in
+                                    ChatGhostActionBar(groups: [group], hovered: $window.hoveredTool, iconSize: 28)
+                                }
+                                modelPill
+                            }
+                        }
+                    }
+                    .popover(isPresented: .init(get: { panel == .shortcuts || (!showsInlineList && panel != nil) },
+                                                set: { if !$0 { panel = nil } }), arrowEdge: .top) {
+                        if let panel { panelContent(panel) }
+                    }
+                } else {
+                    commandField
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: metrics.space(4)) {
+                            modelPill
+                            composerGap(8)
+                            ChatGhostActionBar(groups: groups, hovered: $window.hoveredTool, iconSize: 28, dividerHeight: 0, dividerPadding: 5)
                             Spacer(minLength: metrics.space(4))
                             composerTrailingControls(listening: listening, hasText: hasText)
                         }
+                        HStack(spacing: metrics.space(3)) {
+                            modelPill
+                            composerGap(5)
+                            ChatGhostActionBar(groups: groups, hovered: $window.hoveredTool, iconSize: 24, dividerHeight: 0, dividerPadding: 4)
+                            Spacer(minLength: metrics.space(2))
+                            composerTrailingControls(listening: listening, hasText: hasText)
+                        }
+                        VStack(alignment: .leading, spacing: metrics.space(6)) {
+                            // Every tool stays a visible icon: in a narrow column the groups wrap to a new line, never
+                            // one rigid row wider than the window (W16K).
+                            FlowWrapRow(spacing: metrics.space(6), alignment: .leading) {
+                                ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
+                                    ChatGhostActionBar(groups: [group], hovered: $window.hoveredTool, iconSize: 24)
+                                }
+                            }
+                            // The model's name on its own line when it cannot sit beside the send button whole.
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: metrics.space(6)) {
+                                    modelPill
+                                    Spacer(minLength: metrics.space(4))
+                                    composerTrailingControls(listening: listening, hasText: hasText)
+                                }
+                                VStack(alignment: .trailing, spacing: metrics.space(6)) {
+                                    modelPill.frame(maxWidth: .infinity, alignment: .leading)
+                                    composerTrailingControls(listening: listening, hasText: hasText)
+                                }
+                            }
+                        }
+                    }
+                    .popover(isPresented: .init(get: { panel != nil }, set: { if !$0 { panel = nil } }), arrowEdge: .top) {
+                        if let panel { panelContent(panel) }
                     }
                 }
-                .popover(isPresented: .init(get: { panel != nil }, set: { if !$0 { panel = nil } }), arrowEdge: .top) {
-                    if let panel { panelContent(panel) }
-                }
             }
-            .padding(.horizontal, metrics.space(14)).padding(.top, metrics.space(12)).padding(.bottom, metrics.space(9))
+            .padding(.horizontal, metrics.space(isGlassShell ? 16 : 12))
+            .padding(.vertical, metrics.space(isGlassShell ? 8 : 12))
             .background(ChatStyle.elevated, in: shape)
             .overlay {
                 if listening {
@@ -213,6 +295,9 @@ extension ChatView {
                         session.chatMode == .fast ? Color.white.opacity(0.16) : session.chatMode.color.opacity(0.42),
                         lineWidth: 1
                     )
+                } else if isGlassShell {
+                    // Mock A: a light rim on the top edge of the glass capsule, fading toward the bottom.
+                    shape.strokeBorder(MiniBoxTheme.GlassShell.composerRim, lineWidth: 0.75)
                 } else {
                     shape.strokeBorder(
                         LinearGradient(
@@ -224,11 +309,12 @@ extension ChatView {
                     )
                 }
             }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: session.chatMode)
+            .animation(reduceMotion ? nil : MiniBoxTheme.Motion.fade, value: session.chatMode)
+            .animation(reduceMotion ? nil : MiniBoxTheme.Motion.hover, value: isCommandFocused)
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 6)
-        .padding(.bottom, 14)
+        .padding(.horizontal, metrics.space(ChatStyle.Thread.pageMargin))
+        .padding(.top, metrics.space(ChatStyle.Thread.pageGap))
+        .padding(.bottom, metrics.space(16))
     }
 
     func bindVoiceTranscriptHandler() {
@@ -277,55 +363,80 @@ extension ChatView {
                 Text("↑ ↓ ↵")
             }
             .font(metrics.font(10, weight: .medium, design: .monospaced)).foregroundStyle(.secondary)
-            .padding(metrics.space(11))
-            Divider()
+            .padding(metrics.space(12))
+            Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(height: 1)
             ScrollViewReader { reader in
                 ScrollView {
-                    VStack(spacing: 2) {
+                    VStack(spacing: metrics.space(2)) {
                         ForEach(matches.indices, id: \.self) { index in
                             let command = matches[index]
                             let selected = index == slashIndex
                             Button { selectSlash(command) } label: {
                                 HStack(spacing: metrics.space(10)) {
                                     Image(systemName: command.info.icon).frame(width: metrics.space(20))
-                                        .foregroundStyle(selected ? Color.white : Color.secondary)
+                                        .foregroundStyle(selected ? MiniBoxTheme.Obsidian.ink : MiniBoxTheme.Obsidian.muted)
                                     Text(command.id).font(metrics.font(12, weight: .semibold, design: .monospaced))
                                         .frame(width: metrics.text * 74, alignment: .leading)
-                                    Text(command.info.detail).font(metrics.font(12)).foregroundStyle(.white.opacity(0.72))
+                                    Text(command.info.detail).font(metrics.font(12)).foregroundStyle(MiniBoxTheme.Obsidian.muted)
                                         .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                                     Spacer(minLength: 0)
                                     if selected { Image(systemName: "return").imageScale(.small) }
                                 }
-                                .padding(.horizontal, metrics.space(10)).padding(.vertical, metrics.space(9))
-                                .background(selected ? prismAccent.opacity(0.28) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                                .padding(.horizontal, metrics.space(12)).padding(.vertical, metrics.space(8))
+                                .background(selected ? prismAccent.opacity(ChatStyle.Sidebar.selectedOpacity) : .clear,
+                                            in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous))
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain).id(index)
                             .onHover { if $0 { slashIndex = index } }
                         }
-                    }.padding(6)
+                    }.padding(metrics.space(4))
                 }
                 .frame(maxHeight: CGFloat(matches.count) * (metrics.space(18) + metrics.text * 15 + 2) + 12)
                 .onChange(of: slashIndex) { reader.scrollTo(slashIndex) }
             }
         }
         .frame(maxWidth: readingWidth)
-        .background(Color(red: 0.105, green: 0.114, blue: 0.148), in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.16)))
+        .background {
+            MiniBoxGlassBackdrop(.popover, blurs: false)
+                .clipShape(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous))
+        }
+        .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous)
+            .strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 0.75))
         .shadow(color: .black.opacity(0.42), radius: 16, y: 6)
-        .padding(.horizontal, 14).padding(.vertical, 6)
+        .padding(.horizontal, metrics.space(16)).padding(.vertical, metrics.space(8))
     }
 
     /// The arrows, Return and Escape go to what is open now: the models, the search, the commands or the artifact.
     func handleKey(_ event: NSEvent) -> Bool {
         let code = event.keyCode
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        // The large viewer of a visual uses Esc first (W16J, the Radar's order of W16I).
+        if modifiers.isEmpty, ChatEscapeOrder.closeViewer(keyCode: code) {
+            scheduleCommandFocus()
+            return true
+        }
         if window.showModelSwitcherPopover {
             if code == 53 { window.showModelSwitcherPopover = false; return true }
             return modifiers.isEmpty && window.handleModelKey?(code) == true
         }
+        if window.isSearchOpen { return handleSearchKey(code, modifiers) }
         if isSearchFocused, handleListKey(code, modifiers) { return true }
         return modifiers.isEmpty && handleChatKey(code)
+    }
+
+    /// While the search is open the arrows choose a result, Return opens it and Escape closes the panel.
+    private func handleSearchKey(_ code: UInt16, _ modifiers: NSEvent.ModifierFlags) -> Bool {
+        guard modifiers.isEmpty else { return false }
+        let search = window.search
+        switch code {
+        case 125: search.move(1)
+        case 126: search.move(-1)
+        case 36, 76: if let target = search.selected { openSearchResult(target) }
+        case 53: closeSearch()
+        default: return false
+        }
+        return true
     }
 
     private func handleListKey(_ code: UInt16, _ modifiers: NSEvent.ModifierFlags) -> Bool {
@@ -547,19 +658,18 @@ struct ComposerMicButton: View {
     @State private var isHovering = false
 
     var body: some View {
-        let help = isListening ? "Parar o ditado" : "Ditar (⌥⇧V)"
+        let help = isListening ? "Parar o ditado" : "Ditar"
         let primaryToken = MiniBoxTheme.actionToken(for: .primary)
         Button(action: action) {
             Image(systemName: isListening ? "stop.fill" : "mic.fill")
-                .font(.system(size: metrics.icon(12), weight: .semibold))
+                .font(metrics.iconFont(12, weight: .semibold))
                 .foregroundStyle(isListening ? primaryToken.foregroundColor : isHovering ? MiniBoxTheme.Obsidian.ink : MiniBoxTheme.Obsidian.faint)
                 .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28))
                 .background(isListening ? primaryToken.backgroundColor : isHovering ? ChatStyle.hover : .clear, in: Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .help(help)
-        .accessibilityLabel(help)
+        .miniBoxIconLabel(name: help, shortcut: "⌥⇧V")
         .onHover { isHovering = $0 }
     }
 }

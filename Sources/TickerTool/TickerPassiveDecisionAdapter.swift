@@ -196,6 +196,7 @@ public enum TickerPassiveDecisionAdapter {
 /// Calm banner for a passive multi-decision card: says why there are no native buttons,
 /// opens the sender's page, and prepares a numbered reply in the composer. It never sends or approves.
 struct TickerPassiveDecisionAdapterView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.miniboxScale) private var metrics
     let hint: TickerPassiveDecisionHint
     let source: String
@@ -219,19 +220,19 @@ struct TickerPassiveDecisionAdapterView: View {
         }
         .padding(metrics.space(12))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(warning.backgroundColor.opacity(0.55), in: RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous))
+        .background(warning.backgroundColor.opacity(0.55), in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
+            RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
                 .strokeBorder(warning.borderColor, lineWidth: 0.75)
                 .allowsHitTesting(false)
         )
-        .animation(.spring(response: 0.32, dampingFraction: 0.86), value: expanded)
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.settle, value: expanded)
     }
 
     private var header: some View {
         HStack(alignment: .top, spacing: metrics.space(8)) {
             Image(systemName: "list.number")
-                .font(.system(size: metrics.icon(13), weight: .semibold))
+                .font(metrics.iconFont(13, weight: .semibold))
                 .foregroundStyle(warning.foregroundColor)
                 .padding(.top, 1)
                 .accessibilityHidden(true)
@@ -316,7 +317,7 @@ struct TickerPassiveDecisionAdapterView: View {
                     get: { notes[decision.number] ?? "" },
                     set: { notes[decision.number] = $0 }
                 ))
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.miniBoxField)
                 .font(metrics.font(12))
                 .padding(.leading, metrics.space(18))
                 .accessibilityLabel("Ajuste da decisão \(decision.number)")
@@ -336,8 +337,8 @@ struct TickerPassiveDecisionAdapterView: View {
                 .foregroundStyle(token.foregroundColor)
                 .padding(.horizontal, metrics.space(10))
                 .frame(minHeight: metrics.space(28))
-                .background(token.backgroundColor, in: RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
+                .background(token.backgroundColor, in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                     .strokeBorder(token.borderColor, lineWidth: 0.75).allowsHitTesting(false))
                 .contentShape(Rectangle())
         }
@@ -355,8 +356,8 @@ struct TickerPassiveDecisionAdapterView: View {
                 .foregroundStyle(token.foregroundColor)
                 .padding(.horizontal, metrics.space(11))
                 .frame(minHeight: metrics.space(30))
-                .background(token.backgroundColor, in: RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
+                .background(token.backgroundColor, in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                     .strokeBorder(token.borderColor, lineWidth: 0.75).allowsHitTesting(false))
                 .contentShape(Rectangle())
         }

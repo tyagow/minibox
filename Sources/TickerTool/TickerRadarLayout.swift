@@ -3,12 +3,29 @@ import Foundation
 import MiniBoxCore
 
 /// The ways to read the same messages. Each one answers one question. The bar exists only in the floating window.
+/// There is no Filtro lens (2026-12-15, rail option B): the Lista already ends with the same "Filtradas" section.
 public enum TickerHUDPresentation: String, CaseIterable, Identifiable, Codable, Sendable {
-    case bar, list, columns, focus, recap, paths, filter
+    case bar, list, columns, focus, recap, paths
 
     static let maxBarHeight: CGFloat = 68
 
     public var id: String { rawValue }
+
+    /// The modes of the Radar, in the order of their icons and number keys, in the main window and the detached one.
+    /// Barra is the detached window folded into a strip; its own button reaches it, so it is not one of the modes.
+    static let radarModes: [TickerHUDPresentation] = allCases.filter { $0 != .bar }
+
+    /// Lenses that are gone, and where a saved choice of one lands.
+    static let retired: [String: TickerHUDPresentation] = ["filter": .list]
+
+    /// A layout saved with a retired lens keeps everything else and opens on the lens that replaced it.
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        guard let value = Self(rawValue: raw) ?? Self.retired[raw] else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Unknown Radar view \(raw)"))
+        }
+        self = value
+    }
 
     public var title: String {
         switch self {
@@ -18,7 +35,6 @@ public enum TickerHUDPresentation: String, CaseIterable, Identifiable, Codable, 
         case .focus: "Foco"
         case .recap: "Novidades"
         case .paths: "Caminhos"
-        case .filter: "Filtro"
         }
     }
 
@@ -27,10 +43,9 @@ public enum TickerHUDPresentation: String, CaseIterable, Identifiable, Codable, 
         case .bar: "Quem espera por mim?"
         case .list: "O que precisa de mim?"
         case .columns: "Quem disse o quê?"
-        case .focus: "Qual é a próxima decisão?"
+        case .focus: "um item por vez"
         case .recap: "O que mudou agora há pouco?"
         case .paths: "O que cada opção muda?"
-        case .filter: "O que eu não li?"
         }
     }
 
@@ -42,7 +57,6 @@ public enum TickerHUDPresentation: String, CaseIterable, Identifiable, Codable, 
         case .focus: "viewfinder"
         case .recap: "clock.arrow.circlepath"
         case .paths: "arrow.triangle.branch"
-        case .filter: "line.3.horizontal.decrease"
         }
     }
 
@@ -50,10 +64,10 @@ public enum TickerHUDPresentation: String, CaseIterable, Identifiable, Codable, 
     var firstSize: CGSize {
         switch self {
         case .bar: CGSize(width: 920, height: 56)
-        case .list, .focus: CGSize(width: 480, height: 580)
-        case .columns: CGSize(width: 820, height: 560)
-        case .recap, .filter: CGSize(width: 600, height: 560)
-        case .paths: CGSize(width: 680, height: 580)
+        case .list, .focus: CGSize(width: 480, height: 584)
+        case .columns: CGSize(width: 824, height: 560)
+        case .recap: CGSize(width: 600, height: 560)
+        case .paths: CGSize(width: 680, height: 584)
         }
     }
 
@@ -66,7 +80,8 @@ public enum TickerHUDPresentation: String, CaseIterable, Identifiable, Codable, 
         case "focus", "foco": self = .focus
         case "recap", "novidades", "history": self = .recap
         case "paths", "caminhos": self = .paths
-        case "filter", "filtro": self = .filter
+        // The Filtro lens is gone: its section closes the Lista.
+        case "filter", "filtro": self = .list
         default: return nil
         }
     }
@@ -112,6 +127,34 @@ struct TickerRadarLayout: Codable, Equatable {
     /// A suggestion the user closed never comes back.
     var closedHints: Set<String> = []
 
+    // Optional so layouts saved before disclosure controls keep their view, sizes and grouping.
+    var filteredExpanded: Bool?
+    private var collapsed: Set<String>?
+
+    var railCollapsed: Bool {
+        get { collapsed?.contains("rail") == true }
+        set { setCollapsed(newValue, key: "rail") }
+    }
+
+    func isCollapsed(_ group: TickerRadarGroup) -> Bool {
+        collapsed?.contains(listGrouping.rawValue + "." + group.id) == true
+    }
+
+    mutating func toggle(_ group: TickerRadarGroup) {
+        setCollapsed(!isCollapsed(group), key: listGrouping.rawValue + "." + group.id)
+    }
+
+    private mutating func setCollapsed(_ value: Bool, key: String) {
+        var keys = collapsed ?? []
+        if value { keys.insert(key) } else { keys.remove(key) }
+        collapsed = keys.isEmpty ? nil : keys
+    }
+
+    /// Use the allocated list width. Keep the previous presentation while dragging inside the 40 pt band.
+    static func compactList(width: CGFloat, text: CGFloat, wasCompact: Bool) -> Bool {
+        width < 760 * text + (wasCompact ? 40 : 0)
+    }
+
     static func key(_ place: TickerRadarPlace) -> String { "minibox.ticker.radar." + place.rawValue }
 
     static func load(_ place: TickerRadarPlace, from defaults: UserDefaults) -> Self {
@@ -130,6 +173,8 @@ struct TickerRadarGroup: Identifiable, Equatable {
     let title: String
     var items: [TickerItem]
 
+    static let filteredID = "2"
+
     /// Keeps the order it receives, which already puts what needs the user first.
     static func make(_ items: [TickerItem], by grouping: TickerRadarGrouping, place: (TickerItem) -> TickerPlacement) -> [Self] {
         var groups: [Self] = []
@@ -140,7 +185,7 @@ struct TickerRadarGroup: Identifiable, Equatable {
             case .need: switch place(item) {
                 case .needsYou: ("0", "Precisa de você")
                 case .goodToKnow: ("1", "Vale saber")
-                case .filtered: ("2", "Filtradas")
+                case .filtered: (filteredID, "Filtradas")
                 }
             }
             if let index = groups.firstIndex(where: { $0.id == id }) { groups[index].items.append(item) }
@@ -193,11 +238,14 @@ struct TickerRadarHint: Equatable {
     let text: String
     let view: TickerHUDPresentation
 
+    /// The suggestion that opens the Lista's "Filtradas" section.
+    static let filteredID = "filter"
+
     static func pick(layout: TickerRadarLayout, waitingAgents: Int, waiting: Int, filteredUrgent: Int) -> Self? {
         let rules: [(Bool, Self)] = [
             (waitingAgents >= 3, .init(id: "columns", text: "\(waitingAgents) IAs esperam você. Ver lado a lado?", view: .columns)),
             (waiting >= 4, .init(id: "focus", text: "\(waiting) decisões na fila. Ver uma por vez?", view: .focus)),
-            (filteredUrgent >= 5, .init(id: "filter", text: "\(filteredUrgent) “urgentes” foram cortadas. Conferir?", view: .filter))
+            (filteredUrgent >= 5, .init(id: filteredID, text: "\(filteredUrgent) “urgentes” foram cortadas. Conferir?", view: .list))
         ]
         guard layout.view == .list else { return nil }
         return rules.first { $0.0 && !layout.closedHints.contains($0.1.id) }?.1

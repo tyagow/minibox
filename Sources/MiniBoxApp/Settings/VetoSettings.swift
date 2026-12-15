@@ -4,7 +4,7 @@ import PrismTool
 import SwiftUI
 import TickerTool
 
-/// The entries of IA, Agentes, Radar and Chat e voz.
+/// The entries of IA, Agentes, Radar, Chat and Voz.
 extension SettingsContext {
     // MARK: IA
 
@@ -14,8 +14,16 @@ extension SettingsContext {
             id: "ai-reader", pane: .ai, group: who, title: "Ler o que as IAs mandam",
             words: "modelo ia splash l1 l2 triagem leitor resumo radar ticker local particular", state: readerState,
             controls: [.timing(seconds: jobs.remote.flatMap { seconds($0) }), .caption("Automático")])
-        return [reader] + AIJob.allCases.map { entry($0, who) } + [backupEntry(who)] + computerEntries
-            + MiniBoxAIKeyProvider.allCases.map(accountEntry)
+        var providers = (jobs.connected + MiniBoxCLI.allCases.filter { !jobs.connected.contains($0) }).map { cli in
+            SettingEntry(id: "ai-cli-" + cli.id, pane: .ai, group: jobs.connected.contains(cli) ? "Conectados" : "Disponíveis",
+                         title: cli.backend.shortName, words: "cli login entrar provedor modelo conta " + (cli.cloud?.shortName ?? ""),
+                         state: .plain(jobs.connected.contains(cli) ? "Conectado via CLI" : "Conectar neste Mac"))
+        }
+        let tools = SettingEntry(id: "ai-mcp", pane: .ai, group: "Ferramentas externas", title: "Conectar ferramentas",
+                                 words: "higgsfield mcp oauth adicionar servidor stdio http", state: .plain("Teste e escolha as ferramentas da IA."))
+        providers.insert(tools, at: jobs.connected.isEmpty ? providers.count : jobs.connected.count)
+        return providers + [.imageStudio, reader] + AIJob.allCases.map { entry($0, who) } + [backupEntry(who)]
+            + computerEntries + MiniBoxAIKeyProvider.allCases.map(accountEntry)
     }
 
     private var readerState: SettingState {
@@ -50,8 +58,8 @@ extension SettingsContext {
         if obstacle != nil {
             if job != .talk, jobs.obstacle(talk) == nil {
                 controls.append(.button("Usar a da conversa", style: .fix) { [self] in pick(talk, job) })
-            } else if jobs.needsKey(profile), let account = profile.backend.vaultProvider {
-                controls.append(pasteButton(account, style: .fix))
+            } else if jobs.needsKey(profile), let cli = jobs.connected.first {
+                controls.append(.button("Usar " + cli.backend.shortName, style: .fix) { [self] in pick(.init(backend: cli.backend, model: "auto"), job) })
             } else {
                 controls.append(.button("Testar de novo", style: .fix) { [self] in Task { await jobs.test(profile) }; return nil })
             }
@@ -79,14 +87,14 @@ extension SettingsContext {
 
     private func backupEntry(_ group: String) -> SettingEntry {
         let backup = jobs.backup, name = AIJobs.name(backup.fallbackProfile)
-        let known: [(String, String, MiniBoxAIProfile)] = [
+        let known: [(String, String, MiniBoxAIProfile)] = jobs.connected.map { ($0.backend.rawValue, "Usar " + $0.backend.shortName + " via CLI", MiniBoxAIProfile(backend: $0.backend, model: "auto")) } + [
             ("gemini", "Usar o Gemini", .init(backend: .gemini)), ("anthropic", "Usar o Claude", .init(backend: .anthropic))
         ]
         let current = backup.fallbackProfile.backend.rawValue
         var options = known.map { SettingOption(id: $0.0, title: $0.1) }
         if !known.contains(where: { $0.0 == current }) { options.insert(.init(id: current, title: "Usar \(name)"), at: 0) }
         options.append(.init(id: "none", title: "Parar e avisar"))
-        let leaves = backup.fallbackProfile.backend.requiresAPIKey ? "O texto sai do seu Mac. As mensagens do Radar, nunca." : ""
+        let leaves = !MiniBoxPrivateEndpoint.isPrivate(backup.fallbackProfile) ? "O texto sai do seu Mac. As mensagens do Radar, nunca." : ""
         let state = !backup.isEnabled ? "Nada vai para outra IA. O trabalho para e o Chat avisa." : "\(name) responde no lugar. \(leaves)"
         return .init(id: "ai-backup", pane: .ai, group: group, title: "Quando a escolhida não responder",
                      words: "fallback reserva nuvem offline plano b", state: .plain(state.trimmingCharacters(in: .whitespaces)),
@@ -154,7 +162,7 @@ extension SettingsContext {
             state = .off("Sem chave. Copie a chave na sua conta e clique em Colar.")
             controls = [pasteButton(account)]
         }
-        return .init(id: id, pane: .ai, group: "Contas na nuvem", title: account.plainName,
+        return .init(id: id, pane: .ai, group: "Avançado", title: account.plainName,
                      words: "chave api key conta nuvem senha provedor token vault claude gpt", state: notes[id] ?? state, controls: controls)
     }
 
@@ -174,24 +182,128 @@ extension SettingsContext {
             id: "agents-receive", pane: .agents, group: here, title: "Receber mensagens das IAs",
             words: "mcp servidor hub ligar health handshake 2-way porta", state: receiveState,
             controls: [.toggle(ticker.mcpEnabled) { [self] on in changeServer { $0.mcpEnabled = on } }])
-        return [receive] + MiniBoxAgentTarget.agents.map { agentEntry($0, here) } + computerAccessEntries + [
-            .init(id: "agents-note", pane: .agents, group: "O que todas as IAs devem saber", title: "Recado fixo",
-                  words: "instruções preset regras idioma estilo studio prompt", isWide: true,
-                  state: .plain("Vai junto com as instruções de cada IA conectada."),
-                  controls: [.note(ticker.agentInstructions.customNotes) { [ticker] in ticker.agentInstructions.customNotes = $0 }])
-        ]
+        let wake = SettingEntry(
+            id: "agents-wake", pane: .agents, group: here, title: "Acordar a IA com a sua resposta",
+            words: "hooks ganchos acordar ouvinte listener claude codex resposta radar settings.json hooks.json parada ocupada",
+            state: notes["agents-wake"] ?? wakeState,
+            controls: [.toggle(agents.wakeHooksOn) { [self] on in
+                agents.setWakeHooks(on)
+                if let failure = agents.failure { note("agents-wake", .init(kind: .off, text: "Não deu certo. \(failure)")) }
+                touch()
+            }])
+        let fixedNote = SettingEntry(
+            id: "agents-note", pane: .agents, group: "O que todas as IAs devem saber", title: "Recado fixo",
+            words: "instruções preset regras idioma estilo studio prompt", isWide: true,
+            state: .plain("Vai junto com as instruções de cada IA conectada."),
+            controls: [.note(ticker.agentInstructions.customNotes) { [ticker] in ticker.agentInstructions.customNotes = $0 }])
+        // Appended step by step: one long `+` chain of arrays and closures is too slow for Swift 6.1 to type-check.
+        var entries: [SettingEntry] = [receive, wake]
+        entries.append(contentsOf: wakeFolderEntries(here))
+        entries.append(contentsOf: MiniBoxAgentTarget.agents.map { (agent: MiniBoxAgentTarget) -> SettingEntry in agentEntry(agent, here) })
+        entries.append(contentsOf: sessionEntries)
+        entries.append(contentsOf: computerAccessEntries)
+        entries.append(fixedNote)
+        return entries
+    }
+
+    /// Names every file the switch writes, on and off, so nothing changes on this Mac unseen.
+    private var wakeState: SettingState {
+        let files = agents.wakeFiles.joined(separator: ", ")
+        let codex = " No Codex, aprove uma vez em /hooks."
+        return agents.wakeHooksOn
+            ? .good("Ligado. Sua resposta chega na hora, mesmo com a IA parada. Grava em \(files); o resto desses arquivos fica igual.\(codex)")
+            : .off("Desligado. Ao ligar, grava em \(files); o resto desses arquivos fica igual.\(codex)")
+    }
+
+    /// "Only in some folders": a picker, then one row per chosen folder with its own remove button.
+    private func wakeFolderEntries(_ group: String) -> [SettingEntry] {
+        let words = "pasta pastas folder projeto hooks ganchos acordar settings.local.json só algumas"
+        let file = MiniBoxAgentSkillInstaller.folderSettingsPath
+        let count = agents.wakeFolders.count
+        let state: SettingState = count == 0
+            ? .off("Nenhuma pasta. Cada pasta escolhida acorda só as conversas do Claude Code abertas nela. Grava em <pasta>/\(file) e em ~/.minibox/bin; o resto fica igual. O Codex só tem a opção para todas as pastas.")
+            : .plain("\(count == 1 ? "1 pasta" : "\(count) pastas"). Fora delas, nada muda.")
+        let picker = SettingEntry(
+            id: "agents-wake-folders", pane: .agents, group: group, title: "Acordar só em algumas pastas",
+            words: words, state: notes["agents-wake-folders"] ?? state,
+            controls: [.button("Escolher pasta…", help: "Liga o gancho só nesta pasta") { [self] in
+                guard let folder = pickFolder("Acordar nesta pasta") else { return nil }
+                agents.addWakeFolder(folder)
+                note("agents-wake-folders", agents.failure.map { .init(kind: .off, text: "Não deu certo. \($0)") }
+                     ?? .good("Ligado em \(Self.short(folder))."))
+                touch()
+                return nil
+            }])
+        return [picker] + agents.wakeFolders.map { folder in
+            let id = "wake-folder-" + folder.path
+            let on = agents.wakeFoldersOn.contains(folder.path)
+            var controls: [SettingControl] = []
+            if !on {
+                controls.append(.button("Religar", style: .fix, help: "Grava o gancho de novo nesta pasta") { [self] in
+                    agents.addWakeFolder(folder)
+                    if let failure = agents.failure { note(id, .init(kind: .off, text: "Não deu certo. \(failure)")) }
+                    touch()
+                    return nil
+                })
+            }
+            controls.append(.button("Remover", style: .quiet, help: "Tira o gancho desta pasta; o resto do arquivo fica igual") { [self] in
+                agents.removeWakeFolder(folder)
+                note("agents-wake-folders", agents.failure.map { .init(kind: .off, text: "Não deu certo. \($0)") }
+                     ?? .plain("Removido de \(Self.short(folder))."))
+                touch()
+                return nil
+            })
+            return SettingEntry(
+                id: id, pane: .agents, group: group, title: Self.short(folder), words: words,
+                state: notes[id] ?? (on ? .good("Ligado. Grava em \(file) desta pasta.")
+                                        : .problem("O gancho saiu de \(file). Religue ou remova.")),
+                controls: controls)
+        }
+    }
+
+    /// One row per local session that can lock itself out (a key or a bound T3 thread). Reset asks twice.
+    private var sessionEntries: [SettingEntry] {
+        let group = "Sessões das IAs"
+        return computers.resettableSessionIDs().map { session in
+            let id = "session-" + session
+            let symbol = "arrow.counterclockwise"
+            if confirmingReset == session {
+                return SettingEntry(
+                    id: id, pane: .agents, group: group, title: session,
+                    words: "sessão chave reset resetar travada 403 bloqueada key",
+                    state: .problem("Resetar? Apaga a chave e o vínculo com a conversa do T3. As respostas guardadas ficam."),
+                    controls: [
+                        .button("Confirmar", symbol: symbol, style: .fix, help: "Resetar a sessão \(session) agora") { [self] in
+                            confirmingReset = nil
+                            let ok = resetSession(session)
+                            note(id, ok ? .good("Resetada. A IA volta a falar com o mesmo nome.") : .init(kind: .off, text: "Não deu certo. O Radar está desligado?"))
+                            return nil
+                        },
+                        .button("Cancelar", style: .quiet, help: "Manter a sessão \(session) como está") { [self] in
+                            confirmingReset = nil
+                            return nil
+                        },
+                    ])
+            }
+            return SettingEntry(
+                id: id, pane: .agents, group: group, title: session,
+                words: "sessão chave reset resetar travada 403 bloqueada key",
+                state: notes[id] ?? .plain("Se esta IA receber erro 403, resete aqui."),
+                controls: [.button("", symbol: symbol, style: .quiet, help: "Resetar a sessão \(session)") { [self] in
+                    confirmingReset = session
+                    return nil
+                }])
+        }
     }
 
     private var receiveState: SettingState {
         guard ticker.mcpEnabled else { return .problem("Desligado: nenhuma IA consegue chamar você") }
+        if let problem = radar?.mcpServer.status.problem { return .problem(problem) }
         switch agents.roundTrip {
         case .running: return .busy("Mandando uma pergunta e esperando a resposta…")
         case .passed(let date): return .good("Ligado. Pergunta e resposta testadas \(date.formatted(.relative(presentation: .named).locale(.ptBR))).")
         case .failed(let reason): return .problem(reason)
         case .never: break
-        }
-        if case .failed = radar?.mcpServer.status {
-            return .problem("Outro programa usa a porta \(ticker.mcpPort). Troque a porta em Avançado.")
         }
         return .good("Ligado")
     }
@@ -201,7 +313,7 @@ extension SettingsContext {
         var controls: [SettingControl] = []
         func connect(_ title: String, _ style: SettingButton.Style) -> SettingControl {
             .button(title, style: style, help: target == .claude ? "Roda: claude " + agents.claudeArguments.joined(separator: " ") : nil) { [self] in
-                Task { await agents.connect(target); report(target, "Conectado. Reinicie o \(target.plainName) para ele ver o MiniBox.") }
+                Task { await agents.connect(target); report(target, "Conectado. Reinicie o \(target.plainName) para ele ver o Veto.") }
                 return nil
             }
         }
@@ -235,17 +347,17 @@ extension SettingsContext {
     private var computerAccessEntries: [SettingEntry] {
         let group = "Outros computadores"
         let list = computers.principals
-        let state = list.isEmpty ? "Nenhum. As IAs deste Mac continuam funcionando." : "Cada um tem a própria senha. Desligar corta na hora."
+        let state = list.isEmpty ? "Nenhum. As IAs deste Mac continuam funcionando." : "Cada Mac tem acesso próprio. Revogar corta o acesso na hora."
         let pair = SettingEntry(
             id: "agents-pair", pane: .agents, group: group, title: "Computadores com permissão",
             words: "token senha tailscale remoto principal notebook vps parear conectar outro", state: notes["agents-pair"] ?? .plain(state),
-            controls: [.disclose(open: "Conectar outro", close: "Cancelar")]) { [self] in AnyView(PairingForm(context: self)) }
+            controls: [.disclose(open: "Conectar outro Mac", close: "Fechar")]) { [self] in AnyView(PairingForm(context: self)) }
         return [pair] + list.map { computer in
             let used = computer.lastUsedAt.map { "Falou \($0.formatted(.relative(presentation: .named).locale(.ptBR)))" } ?? "Ainda não falou"
             let reach = computer.scope == .fullSuite ? "Radar, Chat e capturas" : "só Radar"
             return .init(id: "computer-\(computer.id)", pane: .agents, group: group, title: computer.name,
                          words: "computador token senha remoto desligar", state: .init(kind: computer.lastUsedAt == nil ? .off : .good, text: "\(used) · \(reach)"),
-                         controls: [.button("Desligar", style: .quiet, help: "A senha dele para de valer agora") { [self] in
+                         controls: [.button("Revogar", style: .quiet, help: "O acesso dele termina agora") { [self] in
                 computers.revokePrincipal(id: computer.id)
                 note("agents-pair", .plain("\(computer.name) não entra mais."))
                 return nil
@@ -279,6 +391,12 @@ extension SettingsContext {
                 if sound != .none { urgency.playSound(sound) }
             })])
         ]
+        if let store {
+            entries.append(.init(id: "radar-history", pane: .radar, group: "Conversas", title: "Histórico local",
+                                 words: "histórico busca memória prazo armazenamento tamanho",
+                                 state: .plain("Escolha quanto tempo e espaço reservar para as conversas antigas."),
+                                 controls: [.disclose(open: "Limites", close: "Fechar")]) { AnyView(TickerHistoryLimits(store: store)) })
+        }
         entries += filterEntries
         entries += channels.map(channelEntry)
         entries += feedEntries
@@ -293,10 +411,11 @@ extension SettingsContext {
         let activeRules = reader.rules
         let learnedCount = activeRules.filter { $0.origin == .learned }.count
         let rulesText: String
-        if activeRules.isEmpty {
+        let count = activeRules.count + reader.sourceRuleCount
+        if count == 0 {
             rulesText = "Nenhuma regra pessoal ainda. Diga no Radar ou escreva uma regra aqui."
         } else {
-            let total = activeRules.count == 1 ? "1 regra ativa" : "\(activeRules.count) regras ativas"
+            let total = count == 1 ? "1 regra ativa" : "\(count) regras ativas"
             let learned = learnedCount == 0 ? "" : learnedCount == 1 ? " (1 aprendida)" : " (\(learnedCount) aprendidas)"
             rulesText = total + learned + ". Nunca esconde perguntas abertas."
         }
@@ -307,8 +426,8 @@ extension SettingsContext {
         )
         let rules = SettingEntry(
             id: "radar-filter-rules", pane: .radar, group: group, title: "Regras do filtro",
-            words: "regra filtro aprender esconder mostrar ruido voz silencio",
-            state: activeRules.isEmpty ? .off(rulesText) : .good(rulesText),
+            words: "regra fonte filtro aprender esconder mostrar ruido voz silencio",
+            state: count == 0 ? .off(rulesText) : .good(rulesText),
             controls: [.disclose(open: "Ver regras", close: "Fechar")]
         ) { [self] in AnyView(FilterRulesEditor(context: self)) }
         return [quality, rules]
@@ -394,7 +513,7 @@ extension SettingsContext {
 
     private static func state(_ connection: TickerStreamConnectionState, _ count: Int) -> SettingState {
         switch connection {
-        case .connected: .good("Conectado · \(count) avisos desde que o MiniBox abriu")
+        case .connected: .good("Conectado · \(count) avisos desde que o Veto abriu")
         case .connecting: .busy("Conectando…")
         case .reconnecting: .busy("Sem resposta. Tentando de novo…")
         case .authError: .problem("A senha não vale mais. Desligue e cole um convite novo.")
@@ -403,9 +522,59 @@ extension SettingsContext {
         }
     }
 
-    // MARK: Chat e voz
+    // MARK: Chat
 
     var chatEntries: [SettingEntry] {
+        [defaultFolderEntry, folderEditEntry] + [
+            elsewhere("chat-reading", "Modo de leitura: alívio, um por vez ou completo", "leitura alívio completo passo", "Fica na barra de ferramentas do Chat."),
+            elsewhere("chat-memory", "Memória, contexto e pastas", "memória contexto skills pasta biblioteca blocos projeto", "Fica ao lado do campo de pergunta.")
+        ] + [.replay]
+    }
+
+    /// The folder every new chat starts with. Off by default. The folder popover sets it too ("Usar como pasta padrão").
+    var defaultFolderEntry: SettingEntry {
+        let folders = PrismWorkspaceStore.shared
+        let current = folders.defaultFolder
+        let state: SettingState = current.map { .good("Toda conversa nova começa em \(PrismWorkspaceStore.shortDisplayPath($0)).") }
+            ?? .off("Nenhuma. Cada conversa nova começa sem pasta.")
+        var controls: [SettingControl] = [.button(current == nil ? "Escolher pasta…" : "Trocar…", symbol: "folder") {
+            let panel = NSOpenPanel()
+            panel.title = "Pasta padrão do Chat"
+            panel.prompt = "Usar como padrão"
+            panel.canChooseFiles = false
+            panel.canChooseDirectories = true
+            panel.allowsMultipleSelection = false
+            panel.canCreateDirectories = true
+            if let current, let url = PrismWorkspaceStore.validateDirectory(current) { panel.directoryURL = url }
+            MiniBoxFilePicker.open(panel) { urls in
+                if let url = urls.first { folders.setDefaultFolder(url.path) }
+            }
+            return nil
+        }]
+        if current != nil {
+            controls.append(.button("Sem pasta padrão", style: .quiet) {
+                folders.setDefaultFolder(nil)
+                return { folders.setDefaultFolder(current) }
+            })
+        }
+        return .init(id: "chat-default-folder", pane: .chat, group: "Pasta", title: "Pasta padrão do Chat",
+                     words: "pasta padrão projeto diretório folder default workspace nova conversa", state: state, controls: controls)
+    }
+
+    /// Attaching a folder can also let the AI edit its files (Pi). The choice used to sit in the folder popover.
+    var folderEditEntry: SettingEntry {
+        let folders = PrismWorkspaceStore.shared
+        let on = folders.autoActivatePiOnFolderAttach
+        return .init(id: "chat-folder-edit", pane: .chat, group: "Pasta", title: "Ao anexar uma pasta, permitir editar os arquivos",
+                     words: "pi full power editar bash arquivos ferramentas pasta anexar",
+                     state: .plain(on ? "A IA pode ler e editar os arquivos da pasta (Pi)." : "A IA só lê a pasta. Você libera a edição na própria pasta."),
+                     controls: [.toggle(on) { folders.autoActivatePiOnFolderAttach = $0 }])
+    }
+
+    // MARK: Voz
+
+    /// One voice reads for the whole suite: the Radar cards, the Chat answers and the Resumo em áudio.
+    var voiceEntries: [SettingEntry] {
         let group = "Voz que lê para você", voice = voice
         func choice<T: RawRepresentable>(_ path: ReferenceWritableKeyPath<AudioBriefConfigStore, T>, _ names: [(T, String)]) -> SettingControl
         where T.RawValue: LosslessStringConvertible {
@@ -414,38 +583,87 @@ extension SettingsContext {
             })
         }
         let source: String = switch voice.voiceProvider {
-        case .edgeNeural: "Natural e grátis. Precisa de internet; sem ela, usa a do Mac."
-        case .macOSNative: "Funciona sem internet. Nada sai do seu Mac."
-        case .openAI: "Paga, pela sua conta OpenAI."
+        case .edgeNeural: "Natural e grátis, da Microsoft. Precisa de internet. Sem ela, avisa e não lê com outra voz."
+        case .openAI: "Natural e paga, pela sua conta OpenAI."
+        case .macOSNative: "Robótica. Funciona sem internet e nada sai do seu Mac."
         }
-        let hasKey = jobs.vault.keySource(for: .openAI).isConfigured
-        let provider: SettingState = voice.voiceProvider == .openAI && !hasKey
-            ? .problem("Falta a chave da OpenAI. Por enquanto lê a voz do Mac.") : .good(source)
-        let fix: [SettingControl] = provider.kind == .problem ? [pasteButton(.openAI, style: .fix)] : []
         let language = defaults.string(forKey: MiniBoxVoiceDictationController.languageDefaultsKey) ?? MiniBoxVoiceLanguage.ptBR.rawValue
         return [
-            .init(id: "voice-source", pane: .chat, group: group, title: "Voz", words: "áudio audio brief voz neural edge openai tts prism macos",
-                  state: notes["key-openai"].flatMap { provider.kind == .problem ? $0 : nil } ?? provider,
-                  controls: fix + [choice(\.voiceProvider, [(.edgeNeural, "Natural"), (.macOSNative, "Do Mac"), (.openAI, "OpenAI")])]),
+            voiceStatusEntry(group),
+            .init(id: "voice-source", pane: .voice, group: group, title: "Tipo de voz",
+                  words: "áudio audio brief voz neural edge microsoft openai tts prism macos mac robótica robotica sistema say",
+                  state: .plain(source),
+                  controls: [choice(\.voiceProvider, [(.edgeNeural, "Natural (Edge)"), (.openAI, "OpenAI"), (.macOSNative, "Voz do Mac (robótica)")])]),
             voiceEntry("voice-pt", "Em português", group, Self.portuguese),
             voiceEntry("voice-en", "Em inglês", group, Self.english),
-            .init(id: "voice-speed", pane: .chat, group: group, title: "Velocidade", words: "rapidez rate ritmo",
+            .init(id: "voice-speed", pane: .voice, group: group, title: "Velocidade", words: "rapidez rate ritmo",
                   state: .plain("Também muda no tocador, durante a leitura."),
                   controls: [choice(\.speedPreset, [(.normal, "Normal"), (.brisk, "Rápida"), (.fast, "Muito rápida")])]),
-            .init(id: "voice-length", pane: .chat, group: group, title: "Tamanho do resumo falado", words: "duração segundos target seconds",
+            .init(id: "voice-length", pane: .voice, group: "Resumo em áudio", title: "Tamanho do resumo falado", words: "duração segundos target seconds",
                   state: .plain("Textos curtos são lidos inteiros."),
                   controls: [choice(\.lengthPreset, [(.quick, "20 s"), (.standard, "30 s"), (.detailed, "45 s")])]),
-            .init(id: "voice-language", pane: .chat, group: group, title: "Idioma do resumo", words: "língua tradução inglês português",
+            .init(id: "voice-language", pane: .voice, group: "Resumo em áudio", title: "Idioma do resumo", words: "língua tradução inglês português",
                   state: .plain(voice.languageMode == .auto ? "O mesmo do texto original." : "Traduz antes de ler."),
                   controls: [choice(\.languageMode, [(.auto, "Igual ao texto"), (.portugueseBR, "Português"), (.englishUS, "Inglês")])]),
-            .init(id: "voice-dictation", pane: .chat, group: "Sua voz", title: "Você dita em", words: "ditado microfone idioma falar dictation",
+            .init(id: "voice-dictation", pane: .voice, group: "Sua voz", title: "Você dita em", words: "ditado microfone idioma falar dictation",
                   state: .plain("Vale para o Chat e para as respostas do Radar."),
                   controls: [.segments(.init(options: [.init(id: "pt-BR", title: "Português"), .init(id: "en-US", title: "Inglês")], selected: language) { [defaults] in
                 defaults.set($0, forKey: MiniBoxVoiceDictationController.languageDefaultsKey)
-            })]),
-            elsewhere("chat-reading", "Modo de leitura: alívio, um por vez ou completo", "leitura alívio completo passo", "Fica na barra de ferramentas do Chat."),
-            elsewhere("chat-memory", "Memória, contexto e pastas", "memória contexto skills pasta biblioteca blocos projeto", "Fica ao lado do campo de pergunta.")
+            })])
         ]
+    }
+
+    /// Which voice will really read, and why. A problem has its fix beside it.
+    var voiceStatus: SettingState {
+        let voice = voice
+        let names = "\(voice.spokenVoiceName(for: "pt-BR")) em português e \(voice.spokenVoiceName(for: "en-US")) em inglês"
+        if let failure = chat?.speechEngine.lastError { return .problem("A última leitura falhou: \(failure)") }
+        switch voice.voiceProvider {
+        case .edgeNeural:
+            if !edgeVoiceInstalled { return .problem("A voz natural precisa do programa edge-tts, que não está neste Mac. Instale com brew install uv. Até lá, nada é lido.") }
+            return .good("Lê com \(names), porque é a voz escolhida aqui. Vale para o Radar, o Chat e o resumo em áudio.")
+        case .openAI:
+            guard jobs.vault.keySource(for: .openAI).isConfigured else {
+                return .problem("Falta a chave da OpenAI. Até você colar a chave ou escolher a voz natural, nada é lido.")
+            }
+            return .good("Lê com \(names), porque é a voz escolhida aqui. Vale para o Radar, o Chat e o resumo em áudio.")
+        case .macOSNative:
+            return .plain("Lê com a voz do Mac (robótica), porque você a escolheu aqui. Vale para o Radar, o Chat e o resumo em áudio.")
+        }
+    }
+
+    /// Edge neural runs through `edge-tts` (or `uv`). Tests and previews may say where it is.
+    var edgeVoiceInstalled: Bool { edgeVoiceProbe() }
+
+    private func voiceStatusEntry(_ group: String) -> SettingEntry {
+        let voice = voice, state = notes["key-openai"].flatMap { voiceStatus.kind == .problem ? $0 : nil } ?? voiceStatus
+        var controls: [SettingControl] = []
+        if state.kind == .problem {
+            // One way out per problem, beside it.
+            if voice.voiceProvider == .openAI, !jobs.vault.keySource(for: .openAI).isConfigured {
+                controls.append(pasteButton(.openAI, style: .fix))
+            } else if chat?.speechEngine.lastError != nil, voice.voiceProvider != .edgeNeural {
+                controls.append(.button("Usar a voz natural", style: .fix) {
+                    let old = voice.voiceProvider
+                    voice.voiceProvider = .edgeNeural
+                    return { voice.voiceProvider = old }
+                })
+            } else if chat?.speechEngine.lastError != nil {
+                controls.append(.button("Tentar de novo", symbol: "play.fill", style: .fix) { [self] in
+                    chat?.speechEngine.speak(text: Self.portuguese.sample, language: Self.portuguese.code, config: voice)
+                    return nil
+                })
+            } else {
+                controls.append(.button("Copiar o comando", symbol: "doc.on.doc", style: .fix, help: "Copia brew install uv para colar no Terminal") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString("brew install uv", forType: .string)
+                    return nil
+                })
+            }
+        }
+        return .init(id: "voice-status", pane: .voice, group: group, title: "Voz que vai falar",
+                     words: "voz status qual voz ouvir ler em voz alta radar chat resumo robótica natural thalita andrew erro falhou",
+                     state: state, controls: controls)
     }
 
     private func elsewhere(_ id: String, _ title: String, _ words: String, _ place: String) -> SettingEntry {
@@ -458,9 +676,9 @@ extension SettingsContext {
         let natural: [NeuralVoicePreset]
     }
     private static let portuguese = SpokenLanguage(
-        code: "pt-BR", sample: "Olá! Esta é a voz do Chat. Descanse os olhos enquanto eu conto o essencial.", natural: AudioBriefVoiceCatalog.edgePTBR)
+        code: "pt-BR", sample: "Olá! Esta é a voz do Veto. Eu leio o Radar e o Chat para você descansar os olhos.", natural: AudioBriefVoiceCatalog.edgePTBR)
     private static let english = SpokenLanguage(
-        code: "en-US", sample: "Hi, this is the Chat voice. Rest your eyes while I tell you the key points.", natural: AudioBriefVoiceCatalog.edgeENUS)
+        code: "en-US", sample: "Hi, this is the Veto voice. I read the Radar and the Chat so you can rest your eyes.", natural: AudioBriefVoiceCatalog.edgeENUS)
 
     private func voicePath(_ code: String) -> ReferenceWritableKeyPath<AudioBriefConfigStore, String> {
         let isPortuguese = code == "pt-BR"
@@ -476,13 +694,16 @@ extension SettingsContext {
         let presets: [(id: String, name: String)] = switch voice.voiceProvider {
         case .edgeNeural: language.natural.map { ($0.id, Self.firstName($0.name)) }
         case .openAI: AudioBriefVoiceCatalog.openAIVoices.map { ($0.id, $0.name) }
-        case .macOSNative: [("", "A melhor do Mac")] + macVoices(language.code)
+        case .macOSNative: [("", "A melhor do Mac (robótica)")] + macVoices(language.code)
         }
         let engine = chat?.speechEngine
         let isSpeaking = engine.map { $0.state == .speaking || $0.state == .synthesizing } ?? false
-        return .init(id: id, pane: .chat, group: group, title: title, words: "voz thalita antonio francisca andrew ava brian emma ouvir testar marin nova",
-                     state: .plain(Self.character[selected] ?? "Clique em Ouvir para conhecer."), controls: [
-            .button(isSpeaking ? "Parar" : "Ouvir", symbol: isSpeaking ? "stop.fill" : "play.fill") {
+        let character = Self.character[selected] ?? "Clique em Ouvir exemplo para conhecer."
+        return .init(id: id, pane: .voice, group: group, title: title,
+                     words: "voz thalita antonio francisca andrew ava brian emma ouvir exemplo testar marin nova",
+                     state: .plain("\(voice.spokenVoiceName(for: language.code)) · \(character)"), controls: [
+            .button(isSpeaking ? "Parar" : "Ouvir exemplo", symbol: isSpeaking ? "stop.fill" : "play.fill",
+                    help: "Lê uma frase curta com esta voz") {
                 isSpeaking ? engine?.stop() : engine?.speak(text: language.sample, language: language.code, config: voice)
                 return nil
             },
@@ -496,7 +717,7 @@ extension SettingsContext {
         "pt-BR-ThalitaMultilingualNeural": "Quente e natural", "pt-BR-AntonioNeural": "Clara e direta", "pt-BR-FranciscaNeural": "Clássica",
         "en-US-AndrewMultilingualNeural": "Natural e nítida", "en-US-AvaMultilingualNeural": "Quente e clara",
         "en-US-BrianMultilingualNeural": "De narrador", "en-US-EmmaMultilingualNeural": "Clara e animada",
-        "en-US-AriaNeural": "De noticiário", "en-US-GuyNeural": "De noticiário", "": "O Mac escolhe a melhor voz instalada."
+        "en-US-AriaNeural": "De noticiário", "en-US-GuyNeural": "De noticiário", "": "O Mac escolhe a voz instalada."
     ]
 }
 

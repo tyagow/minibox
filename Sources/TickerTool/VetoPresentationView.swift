@@ -8,8 +8,8 @@ struct VetoPresentationView: View {
     let presentation: VetoPresentation
     let palette: TickerHUDPalette
 
-    private let insetFill = Color(red: 26 / 255, green: 30 / 255, blue: 40 / 255)
-    private let winTint = Color(red: 14 / 255, green: 41 / 255, blue: 29 / 255)
+    private let insetFill = RadarGlass.row
+    private let winTint = RadarGlass.metric.opacity(0.12)
 
     var body: some View {
         VStack(alignment: .leading, spacing: metrics.space(12)) {
@@ -43,8 +43,8 @@ struct VetoPresentationView: View {
                 if let risk = presentation.risk, !risk.isEmpty {
                     HStack(spacing: metrics.space(6)) {
                         Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: metrics.icon(11), weight: .semibold))
-                            .foregroundStyle(MiniBoxTheme.signalAmber)
+                            .font(metrics.iconFont(11, weight: .semibold))
+                            .foregroundStyle(RadarGlass.amber)
                         Text(risk)
                             .font(metrics.font(12.5, weight: .medium))
                             .foregroundStyle(palette.primaryText)
@@ -55,7 +55,7 @@ struct VetoPresentationView: View {
                 if let rev = presentation.reversible, !rev.isEmpty {
                     let isEasy = rev == "sim" || rev == "yes"
                     let isHard = rev == "nao" || rev == "não" || rev == "no"
-                    let toneColor = isEasy ? MiniBoxTheme.signalGreen : (isHard ? TickerTheme.breaking : MiniBoxTheme.signalAmber)
+                    let toneColor = isEasy ? RadarGlass.metric : (isHard ? RadarGlass.orange : RadarGlass.amber)
                     Text(isEasy ? "Reversível" : (isHard ? "Irreversível" : "Reversão parcial"))
                         .font(metrics.font(11, weight: .semibold))
                         .foregroundStyle(toneColor)
@@ -66,9 +66,9 @@ struct VetoPresentationView: View {
             }
             .padding(.horizontal, metrics.space(12))
             .padding(.vertical, metrics.space(9))
-            .background(insetFill, in: RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous))
+            .background(insetFill, in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
+                RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
                     .strokeBorder(palette.divider, lineWidth: 0.75)
             )
         }
@@ -83,7 +83,7 @@ struct VetoPresentationView: View {
             spacing: metrics.space(10)
         ) {
             ForEach(Array(presentation.metrics.enumerated()), id: \.offset) { _, item in
-                let shape = RoundedRectangle(cornerRadius: metrics.corner(12), style: .continuous)
+                let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
                 VStack(alignment: .leading, spacing: metrics.space(4)) {
                     Text(item.label)
                         .font(metrics.font(11.5, weight: .medium))
@@ -92,10 +92,10 @@ struct VetoPresentationView: View {
                     if TickerMetricVerdict.isCleanZero(label: item.label, value: item.value) {
                         // A zero on a lower-is-better metric is good news: a checkmark, not an empty number.
                         HStack(spacing: metrics.space(6)) {
-                            Image(systemName: "checkmark.circle.fill").font(.system(size: metrics.icon(17), weight: .semibold))
+                            Image(systemName: "checkmark.circle.fill").font(metrics.iconFont(17, weight: .semibold))
                             Text(item.value).font(metrics.font(22, weight: .semibold, design: .rounded)).monospacedDigit().lineLimit(1)
                         }
-                        .foregroundStyle(MiniBoxTheme.signalGreen)
+                        .foregroundStyle(RadarGlass.metric)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("\(item.value) \(item.label), tudo certo")
                     } else {
@@ -135,7 +135,7 @@ struct VetoPresentationView: View {
 
     @ViewBuilder
     private var compareBody: some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
         VStack(spacing: 0) {
             HStack(spacing: metrics.space(8)) {
                 Text("")
@@ -163,18 +163,18 @@ struct VetoPresentationView: View {
                     Text(row.colA)
                         .font(metrics.font(12.5, weight: row.winner == "a" ? .semibold : .regular))
                         .monospacedDigit()
-                        .foregroundStyle(row.winner == "a" ? MiniBoxTheme.signalGreen : palette.primaryText)
+                        .foregroundStyle(row.winner == "a" ? RadarGlass.metric : palette.primaryText)
                         .padding(.horizontal, row.winner == "a" ? metrics.space(6) : 0)
                         .padding(.vertical, row.winner == "a" ? metrics.space(2) : 0)
-                        .background(row.winner == "a" ? winTint : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .background(row.winner == "a" ? winTint : Color.clear, in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.small), style: .continuous))
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Text(row.colB)
                         .font(metrics.font(12.5, weight: row.winner == "b" ? .semibold : .regular))
                         .monospacedDigit()
-                        .foregroundStyle(row.winner == "b" ? MiniBoxTheme.signalGreen : palette.primaryText)
+                        .foregroundStyle(row.winner == "b" ? RadarGlass.metric : palette.primaryText)
                         .padding(.horizontal, row.winner == "b" ? metrics.space(6) : 0)
                         .padding(.vertical, row.winner == "b" ? metrics.space(2) : 0)
-                        .background(row.winner == "b" ? winTint : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .background(row.winner == "b" ? winTint : Color.clear, in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.small), style: .continuous))
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.horizontal, metrics.space(12))
@@ -247,8 +247,8 @@ struct VetoPresentationView: View {
         VStack(alignment: .leading, spacing: metrics.space(7)) {
             ForEach(Array(points.enumerated()), id: \.offset) { _, point in
                 HStack(alignment: .top, spacing: metrics.space(9)) {
-                    RoundedRectangle(cornerRadius: 1.5)
-                        .fill(MiniBoxTheme.signalGreen.opacity(0.75))
+                    Capsule()
+                        .fill(RadarGlass.metric.opacity(0.75))
                         .frame(width: 2.5, height: metrics.space(14))
                         .padding(.top, metrics.space(2))
                     Text(point)
@@ -283,9 +283,9 @@ struct VetoPresentationView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, metrics.space(11))
                 .padding(.vertical, metrics.space(8))
-                .background(insetFill, in: RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous))
+                .background(insetFill, in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
+                    RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
                         .strokeBorder(palette.divider, lineWidth: 0.75)
                 )
             }
@@ -295,9 +295,9 @@ struct VetoPresentationView: View {
 
     private func toneColor(_ tone: VetoPresentation.Tone) -> Color {
         switch tone {
-        case .ok: MiniBoxTheme.signalGreen
-        case .warn: MiniBoxTheme.signalAmber
-        case .bad: TickerTheme.breaking
+        case .ok: RadarGlass.metric
+        case .warn: RadarGlass.amber
+        case .bad: RadarGlass.orange
         case .neutral: palette.primaryText
         }
     }

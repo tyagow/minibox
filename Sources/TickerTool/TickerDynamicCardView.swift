@@ -18,7 +18,7 @@ struct TickerDynamicCardView: View {
     var suppressDetachedLens: FluidLensKind? = nil
     /// Blocks found in the original text. They are read-only.
     var inferredBlocks: [TickerAILayerEngine.Block]?
-    private let accent = Color.mint
+    private let accent = RadarGlass.metric
     @Bindable private var draft: TickerDecisionSession.Draft
     @State private var copiedBlockIDs: Set<String> = []
     @FocusState private var focused: TickerDecisionSession.Draft.Field?
@@ -125,14 +125,14 @@ struct TickerDynamicCardView: View {
     }
 
     private func calloutBlock(tone: TickerCalloutTone, title: String?, body: String) -> some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
         return HStack(alignment: .top, spacing: metrics.space(10)) {
-            RoundedRectangle(cornerRadius: metrics.corner(2), style: .continuous)
+            Capsule(style: .continuous)
                 .fill(tone.color)
                 .frame(width: 3.5)
 
             Image(systemName: tone.symbolName)
-                .font(.system(size: metrics.icon(12.5), weight: .semibold))
+                .font(metrics.iconFont(12.5, weight: .semibold))
                 .foregroundStyle(tone.color)
                 .padding(.top, metrics.space(1.5))
 
@@ -167,6 +167,7 @@ struct TickerDynamicCardView: View {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(tsv, forType: .string)
                 } label: { Label("Copiar", systemImage: "doc.on.doc") }
+                .buttonStyle(.miniBoxSecondary).controlSize(.small)
             }
             ScrollView(.horizontal) {
                 Grid(alignment: .leading, horizontalSpacing: metrics.space(20), verticalSpacing: metrics.space(7)) {
@@ -182,11 +183,11 @@ struct TickerDynamicCardView: View {
             }
         }
         .font(metrics.font(.caption)).padding(metrics.space(10))
-        .background(style.surface, in: RoundedRectangle(cornerRadius: metrics.corner(9)))
+        .background(style.surface, in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card)))
     }
 
     private func keyValueBlock(title: String?, rows: [TickerKeyValueRow], accent: Color) -> some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
         return VStack(alignment: .leading, spacing: metrics.space(7)) {
             HStack {
                 Text(title ?? "Evidências")
@@ -202,8 +203,10 @@ struct TickerDynamicCardView: View {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(tsv, forType: .string)
                 } label: {
-                    Label("Copiar", systemImage: "doc.on.doc").font(metrics.font(.caption))
-                }.help("Copiar tabela para uma planilha")
+                    Label("Copiar", systemImage: "doc.on.doc")
+                }
+                .buttonStyle(.miniBoxSecondary).controlSize(.small)
+                .help("Copiar tabela para uma planilha")
             }
 
             VStack(alignment: .leading, spacing: 0) {
@@ -258,7 +261,7 @@ struct TickerDynamicCardView: View {
     }
 
     private func codeDiffBlock(id: String, title: String?, language: String?, snippet: String) -> some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
         let lines = snippet.components(separatedBy: "\n")
         let diffCounts = TickerAILayerEngine.diffLineCounts(in: snippet)
         let isCopied = copiedBlockIDs.contains(id)
@@ -266,18 +269,18 @@ struct TickerDynamicCardView: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: metrics.space(6)) {
                 Image(systemName: "chevron.left.forwardslash.chevron.right")
-                    .font(.system(size: metrics.icon(9.5), weight: .semibold))
-                    .foregroundStyle(Color(white: 0.62))
+                    .font(metrics.iconFont(9.5, weight: .semibold))
+                    .foregroundStyle(RadarGlass.tertiary)
 
                 Text(title ?? "Diff / Code")
                     .font(metrics.font(10.5, weight: .semibold))
-                    .foregroundStyle(Color(white: 0.90))
+                    .foregroundStyle(RadarGlass.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
                 if let language, !language.isEmpty {
                     Text(language)
                         .font(metrics.font(9, weight: .medium, design: .monospaced))
-                        .foregroundStyle(Color(white: 0.66))
+                        .foregroundStyle(RadarGlass.tertiary)
                         .padding(.horizontal, metrics.space(5.5))
                         .padding(.vertical, metrics.space(1.5))
                         .background(Capsule().fill(Color.white.opacity(0.08)))
@@ -287,11 +290,11 @@ struct TickerDynamicCardView: View {
                     HStack(spacing: metrics.space(4)) {
                         if diffCounts.added > 0 {
                             Text("+\(diffCounts.added)")
-                                .foregroundStyle(Color(red: 0.45, green: 0.92, blue: 0.65))
+                                .foregroundStyle(RadarGlass.metric)
                         }
                         if diffCounts.removed > 0 {
                             Text("-\(diffCounts.removed)")
-                                .foregroundStyle(Color(red: 0.98, green: 0.56, blue: 0.52))
+                                .foregroundStyle(RadarGlass.orange)
                         }
                     }
                     .font(metrics.font(9.5, weight: .bold, design: .monospaced))
@@ -311,7 +314,7 @@ struct TickerDynamicCardView: View {
                         title: "Snippet Copiado",
                         subtitle: title ?? "Code Diff",
                         symbolName: "doc.on.clipboard.fill",
-                        accent: MiniBoxTheme.signalGreen
+                        accent: RadarGlass.metric
                     )
                     Task { @MainActor in
                         try? await Task.sleep(for: .seconds(1.5))
@@ -320,11 +323,11 @@ struct TickerDynamicCardView: View {
                 } label: {
                     HStack(spacing: metrics.space(4)) {
                         Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: metrics.icon(9), weight: .semibold))
+                            .font(metrics.iconFont(9, weight: .semibold))
                         Text(isCopied ? "Copiado" : "Copiar")
                             .font(metrics.font(10, weight: .medium))
                     }
-                    .foregroundStyle(isCopied ? MiniBoxTheme.signalGreen : Color(white: 0.78))
+                    .foregroundStyle(isCopied ? RadarGlass.metric : RadarGlass.secondary)
                     .padding(.horizontal, metrics.space(7.5))
                     .padding(.vertical, metrics.space(2.5))
                     .background(Capsule().fill(Color.white.opacity(0.08)))
@@ -350,7 +353,7 @@ struct TickerDynamicCardView: View {
             }
             .defaultScrollAnchor(.topLeading)
         }
-        .background(shape.fill(Color(red: 0.065, green: 0.072, blue: 0.092)))
+        .background(shape.fill(RadarGlass.row))
         .clipShape(shape)
     }
 
@@ -359,25 +362,9 @@ struct TickerDynamicCardView: View {
         let isRemoved = line.hasPrefix("-") && !line.hasPrefix("---")
         let isHunk = line.hasPrefix("@@")
 
-        let fgColor: Color = {
-            if isAdded { return Color(red: 0.48, green: 0.94, blue: 0.68) }
-            if isRemoved { return Color(red: 0.99, green: 0.58, blue: 0.54) }
-            if isHunk { return Color(red: 0.58, green: 0.80, blue: 0.99) }
-            return Color(white: 0.85)
-        }()
-
-        let bgColor: Color = {
-            if isAdded { return Color(red: 0.16, green: 0.78, blue: 0.48).opacity(0.15) }
-            if isRemoved { return Color(red: 0.94, green: 0.30, blue: 0.25).opacity(0.16) }
-            if isHunk { return Color(red: 0.24, green: 0.62, blue: 0.88).opacity(0.13) }
-            return Color.clear
-        }()
-
-        let gutterColor: Color = {
-            if isAdded { return Color(red: 0.45, green: 0.92, blue: 0.65).opacity(0.65) }
-            if isRemoved { return Color(red: 0.98, green: 0.56, blue: 0.52).opacity(0.65) }
-            return Color.white.opacity(0.28)
-        }()
+        let fgColor = isAdded ? RadarGlass.metric : isRemoved ? RadarGlass.orange : RadarGlass.secondary
+        let bgColor = isAdded || isRemoved || isHunk ? fgColor.opacity(0.08) : Color.clear
+        let gutterColor = isAdded || isRemoved ? fgColor : RadarGlass.tertiary
 
         return HStack(spacing: metrics.space(8)) {
             Text("\(lineNumber)")
@@ -401,7 +388,7 @@ struct TickerDynamicCardView: View {
     private func progressBlock(label: String, value: Double, detail: String?) -> some View {
         let safeValue = value.isFinite ? min(1.0, max(0.0, value)) : 0.0
         let pct = Int((safeValue * 100.0).rounded())
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
 
         return VStack(alignment: .leading, spacing: metrics.space(6)) {
             HStack(alignment: .firstTextBaseline, spacing: metrics.space(8)) {
@@ -413,7 +400,7 @@ struct TickerDynamicCardView: View {
                 Text("\(pct)%")
                     .font(metrics.font(11.5, weight: .bold, design: .monospaced))
                     .monospacedDigit()
-                    .foregroundStyle(safeValue >= 1.0 ? MiniBoxTheme.signalGreen : TickerTheme.accent)
+                    .foregroundStyle(RadarGlass.metric)
             }
 
             GeometryReader { geo in
@@ -424,8 +411,8 @@ struct TickerDynamicCardView: View {
                         .fill(
                             LinearGradient(
                                 colors: safeValue >= 1.0
-                                    ? [MiniBoxTheme.signalGreen, MiniBoxTheme.signalGreen.opacity(0.8)]
-                                    : [TickerTheme.accent, TickerTheme.accentDeep],
+                                    ? [RadarGlass.metric, RadarGlass.metric.opacity(0.8)]
+                                    : [RadarGlass.metric, RadarGlass.secondary],
                                 startPoint: .leading,
                                 endPoint: .trailing
                             )
@@ -454,13 +441,13 @@ struct TickerDynamicCardView: View {
         items: [TickerChecklistItem],
         isInteractive: Bool
     ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
         let selectedSet = draft.checkedIDs[id] ?? Set(items.filter(\.checked).map(\.id))
         let allChecked = !items.isEmpty && selectedSet.count == items.count
         let headerTitle = (title?.isEmpty == false ? title! : "Checklist").uppercased()
         let completionLabel = "\(selectedSet.count)/\(items.count) marcados"
-        let pillForeground: Color = allChecked ? MiniBoxTheme.signalGreen : style.secondaryText
-        let pillFill: Color = allChecked ? MiniBoxTheme.signalGreen.opacity(0.14) : Color.white.opacity(0.06)
+        let pillForeground: Color = allChecked ? RadarGlass.metric : style.secondaryText
+        let pillFill: Color = allChecked ? RadarGlass.metric.opacity(0.14) : Color.white.opacity(0.06)
 
         return VStack(alignment: .leading, spacing: metrics.space(8)) {
             HStack(spacing: metrics.space(6)) {
@@ -481,7 +468,7 @@ struct TickerDynamicCardView: View {
             VStack(alignment: .leading, spacing: metrics.space(5)) {
                 ForEach(items) { chk in
                     let isChecked = selectedSet.contains(chk.id)
-                    let rowShape = RoundedRectangle(cornerRadius: metrics.corner(7.5), style: .continuous)
+                    let rowShape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                     Button {
                         guard isInteractive else { return }
                         var updated = draft.checkedIDs[id] ?? Set(items.filter(\.checked).map(\.id))
@@ -494,8 +481,8 @@ struct TickerDynamicCardView: View {
                     } label: {
                         HStack(alignment: .top, spacing: metrics.space(8.5)) {
                             Image(systemName: isChecked ? "checkmark.square.fill" : "square")
-                                .font(.system(size: metrics.icon(13.5), weight: .semibold))
-                                .foregroundStyle(isChecked ? MiniBoxTheme.signalGreen : style.secondaryText)
+                                .font(metrics.iconFont(13.5, weight: .semibold))
+                                .foregroundStyle(isChecked ? RadarGlass.metric : style.secondaryText)
                                 .padding(.top, metrics.space(0.5))
 
                             Text(chk.label)
@@ -507,7 +494,7 @@ struct TickerDynamicCardView: View {
                         }
                         .padding(.horizontal, metrics.space(8.5))
                         .padding(.vertical, metrics.space(6))
-                        .background(rowShape.fill(isChecked ? MiniBoxTheme.signalGreen.opacity(0.065) : .clear))
+                        .background(rowShape.fill(isChecked ? RadarGlass.metric.opacity(0.065) : .clear))
                         .contentShape(rowShape)
                     }
                     .buttonStyle(.plain)
@@ -528,7 +515,7 @@ struct TickerDynamicCardView: View {
         isInteractive: Bool,
         accent: Color
     ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
         let current = draft.selectedChoices[id] ?? []
 
         return VStack(alignment: .leading, spacing: metrics.space(8)) {
@@ -557,7 +544,7 @@ struct TickerDynamicCardView: View {
             VStack(alignment: .leading, spacing: metrics.space(6.5)) {
                 ForEach(options) { option in
                     let isSelected = current.contains(option.id)
-                    let pillShape = RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
+                    let pillShape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
 
                     Button {
                         guard isInteractive else { return }
@@ -575,7 +562,7 @@ struct TickerDynamicCardView: View {
                     } label: {
                         HStack(alignment: .top, spacing: metrics.space(9)) {
                             Image(systemName: choiceIconName(multiSelect: multiSelect, isSelected: isSelected))
-                                .font(.system(size: metrics.icon(13.5), weight: .semibold))
+                                .font(metrics.iconFont(13.5, weight: .semibold))
                                 .foregroundStyle(isSelected ? accent : style.tertiaryText)
                                 .padding(.top, metrics.space(1))
 
@@ -635,7 +622,7 @@ struct TickerDynamicCardView: View {
             get: { draft.formValues[id] ?? "" },
             set: { draft.formValues[id] = $0 }
         )
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
 
         return VStack(alignment: .leading, spacing: metrics.space(5)) {
             if let label, !label.isEmpty {

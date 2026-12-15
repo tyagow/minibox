@@ -10,11 +10,10 @@ import SwiftUI
 public enum TickerTheme {
     /// Refined Broadcast Slate-Sky accent for MiniBox sidebar & defaults.
     public static let accent = Color(red: 0.24, green: 0.62, blue: 0.88)
-    public static let accentDeep = Color(red: 0.14, green: 0.46, blue: 0.72)
     /// Radar is warm because AIs call the user. Chat is violet because the user calls the AI.
-    public static let radar = Color(red: 1, green: 0.54, blue: 0.39)
-    public static let breaking = Color(red: 0.88, green: 0.31, blue: 0.25)
-    public static let urgent = Color(red: 0.90, green: 0.60, blue: 0.18)
+    public static let radar = MiniBoxTheme.PlaceAccent.radar.color
+    public static let breaking = MiniBoxTheme.signalCritical
+    public static let urgent = MiniBoxTheme.signalAmber
 }
 
 public enum TickerDefaultsKey {
@@ -159,8 +158,8 @@ public enum TickerPriority: String, CaseIterable, Identifiable, Codable, Sendabl
     public var displayName: String {
         switch self {
         case .normal: return "Normal"
-        case .urgent: return "Urgent"
-        case .breaking: return "Breaking"
+        case .urgent: return "Urgente"
+        case .breaking: return "Alerta"
         }
     }
 
@@ -588,6 +587,7 @@ public enum TickerInstructionPackBuilder {
         var lines = [
             "Live rules: GET \(snapshot.instructionsEndpointURL)",
             "Updates: POST \(snapshot.restEndpointURL)",
+            TickerProtocolContract.originInstructions,
             "- Topics: \(ins.topicsOfInterest)",
             "- Urgency: \(ins.urgentCriteria)",
             "- Channels: \(ins.preferredChannels)",
@@ -702,17 +702,6 @@ public enum TickerIncidentStatus: String, CaseIterable, Identifiable, Codable, S
         }
     }
 
-    public var color: Color {
-        switch self {
-        case .detected: return Color(red: 0.98, green: 0.28, blue: 0.24)
-        case .investigating: return Color(red: 0.96, green: 0.62, blue: 0.14)
-        case .mitigating: return Color(red: 0.25, green: 0.62, blue: 0.98)
-        case .blocked: return Color(red: 0.16, green: 0.78, blue: 0.48)
-        case .resolved: return Color(red: 0.48, green: 0.54, blue: 0.62)
-        case .advisory: return Color(red: 0.56, green: 0.48, blue: 0.96)
-        }
-    }
-
     public static func normalized(from raw: String?) -> TickerIncidentStatus? {
         guard let raw else { return nil }
         switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
@@ -736,9 +725,9 @@ public enum TickerMetricTone: String, Codable, Equatable, Sendable {
     public var color: Color {
         switch self {
         case .normal: return .primary
-        case .good: return Color(red: 0.16, green: 0.78, blue: 0.48)
-        case .warning: return Color(red: 0.96, green: 0.62, blue: 0.14)
-        case .critical: return Color(red: 0.98, green: 0.28, blue: 0.24)
+        case .good: return MiniBoxTheme.signalGreen
+        case .warning: return MiniBoxTheme.signalAmber
+        case .critical: return MiniBoxTheme.signalCritical
         }
     }
 }
@@ -971,6 +960,7 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
     public var fullContent: String?
     public var source: String
     public var authenticatedPrincipalID: String?
+    public var origin: TickerReplyOrigin?
     public var authenticatedSource: String?
     public var channel: String
     public var category: String?
@@ -1051,7 +1041,7 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, text, details, fullContent, source, channel, category, messageType, priority
-        case authenticatedPrincipalID, authenticatedSource
+        case authenticatedPrincipalID, authenticatedSource, origin
         case incidentStatus, visual, interaction, streamID
         case urlString, dedupeKey, symbolName, createdAt, updatedAt, expiresAt, isPinned, isRead, lastRemoteIncomingDigest
     }
@@ -1063,6 +1053,7 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
         self.details = try c.decodeIfPresent(String.self, forKey: .details)
         self.fullContent = Self.sanitizeFullContent(try c.decodeIfPresent(String.self, forKey: .fullContent))
         self.source = try c.decodeIfPresent(String.self, forKey: .source) ?? "Board"
+        origin = try c.decodeIfPresent(TickerReplyOrigin.self, forKey: .origin)
         authenticatedPrincipalID = try c.decodeIfPresent(String.self, forKey: .authenticatedPrincipalID)
         authenticatedSource = try c.decodeIfPresent(String.self, forKey: .authenticatedSource)
         self.channel = Self.normalizeChannel(try c.decodeIfPresent(String.self, forKey: .channel))
@@ -1092,6 +1083,7 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
         try c.encodeIfPresent(details, forKey: .details)
         try c.encodeIfPresent(fullContent, forKey: .fullContent)
         try c.encode(source, forKey: .source)
+        try c.encodeIfPresent(origin, forKey: .origin)
         try c.encodeIfPresent(authenticatedPrincipalID, forKey: .authenticatedPrincipalID)
         try c.encodeIfPresent(authenticatedSource, forKey: .authenticatedSource)
         try c.encode(channel, forKey: .channel)
@@ -1196,6 +1188,7 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
             dict["has_full_content"] = true
         }
         if let category { dict["category"] = category }
+        if let messageType { dict["message_type"] = messageType }
         if let incidentStatus { dict["status"] = incidentStatus.rawValue }
         if let visual, !visual.isEmpty { dict["has_visual"] = true }
         if let interaction {
@@ -1648,16 +1641,34 @@ public final class TickerStore {
 
     public nonisolated static let maxStoredItems = 150
 
-    /// The size limit never drops an open decision. It removes the last ordinary items first.
-    nonisolated static func trimmed(_ items: [TickerItem]) -> [TickerItem] {
-        var excess = items.count - maxStoredItems
-        guard excess > 0 else { return items }
-        return items.reversed().filter { item in
-            guard excess > 0, !item.hasPendingInteraction else { return true }
+    @ObservationIgnored weak var activityLog: TickerConfigStore?
+
+    private func logRemoval(_ batch: [TickerItem], reason: String, principal: String) {
+        history.recordRemoval(batch, reason: reason, principal: principal)
+        for item in batch {
+            (activityLog ?? .shared).recordMCPActivity(toolName: "ticker_remove",
+                summary: "\(reason) principal=\(principal) item_id=\(item.id.uuidString)")
+        }
+    }
+
+    /// Excess ordinary items move to the archive in the same atomic board write.
+    private func trimCapacity() -> [TickerItem] {
+        var excess = items.count - Self.maxStoredItems
+        guard excess > 0 else { return [] }
+        var moved: [TickerItem] = []
+        items = items.reversed().filter { item in
+            guard excess > 0, !item.isPinned, !item.hasPendingInteraction,
+                  item.interaction?.response == nil || item.interaction?.hasReceipt == true else { return true }
+            moved.append(item)
             excess -= 1
             return false
         }.reversed()
+        let archived = Set(archivedItems.map(\.id))
+        moved = moved.reversed().filter { !archived.contains($0.id) }
+        archivedItems.insert(contentsOf: moved, at: 0)
+        return moved
     }
+
     public nonisolated static let maxTTLMinutes = 43_200 // 30 days cap to prevent TimeInterval/Int overflow
 
     public private(set) var items: [TickerItem] = []
@@ -1667,10 +1678,12 @@ public final class TickerStore {
     public nonisolated static let maxArchivedRemoteFingerprints = 1000
 
     // Keep both sides of a move and remote archive suppression in the same atomic write.
-    private struct Board: Codable {
+    struct Board: Codable {
         let items: [TickerItem]
         let archivedItems: [TickerItem]
         let archivedRemoteFingerprints: [String: TickerRemoteArchiveFingerprint]
+        /// Cards present in the file that this build could not decode. Never encoded.
+        var droppedCount = 0
 
         init(
             items: [TickerItem],
@@ -1686,7 +1699,7 @@ public final class TickerStore {
             case items, archivedItems, archivedRemoteFingerprints
         }
 
-        private struct LossyEntry<Value: Decodable>: Decodable {
+        struct LossyEntry<Value: Decodable>: Decodable {
             let value: Value?
             init(from decoder: Decoder) {
                 value = try? Value(from: decoder)
@@ -1695,8 +1708,12 @@ public final class TickerStore {
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
-            items = try c.decode([TickerItem].self, forKey: .items)
-            archivedItems = (try? c.decodeIfPresent([TickerItem].self, forKey: .archivedItems)) ?? []
+            // One card a newer or older build cannot read must never take the whole board with it.
+            let rawItems = try c.decode([LossyEntry<TickerItem>].self, forKey: .items)
+            items = rawItems.compactMap(\.value)
+            let rawArchived = (try? c.decodeIfPresent([LossyEntry<TickerItem>].self, forKey: .archivedItems)) ?? []
+            archivedItems = rawArchived.compactMap(\.value)
+            droppedCount = (rawItems.count - items.count) + (rawArchived.count - archivedItems.count)
             if let rawMap = try? c.decodeIfPresent([String: LossyEntry<TickerRemoteArchiveFingerprint>].self, forKey: .archivedRemoteFingerprints) {
                 archivedRemoteFingerprints = rawMap.compactMapValues(\.value)
             } else {
@@ -1708,6 +1725,8 @@ public final class TickerStore {
     private func reconcileBoard() { decisions.reconcile(items) }
     public private(set) var feeds: [TickerFeedSubscription] = []
     public private(set) var lastPersistenceError: String? = nil
+    let history: TickerConversationStore
+    var wake = TickerReplyWake()
     public let storageURL: URL
     public let feedsStorageURL: URL
     @ObservationIgnored
@@ -1911,6 +1930,11 @@ public final class TickerStore {
     }
 
     public static var defaultStorageURL: URL {
+        if TickerInteractionRuntime.isRunningTests {
+            return FileManager.default.temporaryDirectory
+                .appendingPathComponent("minibox-test-board-\(ProcessInfo.processInfo.processIdentifier)")
+                .appendingPathComponent("ticker-board.json")
+        }
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
         return appSupport
@@ -1923,12 +1947,14 @@ public final class TickerStore {
         feedsStorageURL: URL? = nil
     ) {
         self.storageURL = storageURL
+        history = TickerConversationStore(boardURL: storageURL)
         decisions = TickerDecisionSession()
         self.feedsStorageURL = feedsStorageURL ?? storageURL
             .deletingLastPathComponent()
             .appendingPathComponent("ticker-feeds.json", isDirectory: false)
         decisions.store = self
         load()
+        history.open(items: items + archivedItems, inboxURL: TickerResponseInboxStore(board: self).url)
         reconcileBoard()
         loadFeeds()
     }
@@ -1950,6 +1976,7 @@ public final class TickerStore {
     /// Items visible on the HUD after applying muted channels and the focus filter.
     public func visibleItems(mutedChannels: Set<String>, focusFilter: TickerFocusFilter) -> [TickerItem] {
         activeItems.filter { item in
+            if item.requestedByUser && !item.isRead { return true }
             if mutedChannels.contains(item.channel) { return false }
             switch focusFilter {
             case .all:
@@ -2025,6 +2052,7 @@ public final class TickerStore {
     @discardableResult
     public func updateInteraction(
         interactionID: String,
+        indexHistory: Bool = true,
         _ mutate: (inout TickerInteractionState) -> Void
     ) -> TickerItem? {
         let cleaned = interactionID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2037,7 +2065,7 @@ public final class TickerStore {
         mutate(&state)
         items[idx].interaction = state
         items[idx].updatedAt = Date()
-        if !save() {
+        if !save(indexHistory: indexHistory) {
             items[idx] = previous
             return nil
         }
@@ -2049,6 +2077,7 @@ public final class TickerStore {
     @discardableResult
     public func updateItemAndInteraction(
         interactionID: String,
+        indexHistory: Bool = true,
         mutate: (inout TickerItem, inout TickerInteractionState) -> Void
     ) -> TickerItem? {
         guard let idx = items.firstIndex(where: { $0.interaction?.interactionID == interactionID }),
@@ -2061,7 +2090,7 @@ public final class TickerStore {
         item.interaction = state
         item.updatedAt = Date()
         items[idx] = item
-        if !save() {
+        if !save(indexHistory: indexHistory) {
             items[idx] = previous
             return nil
         }
@@ -2083,6 +2112,8 @@ public final class TickerStore {
         state.agentReceipt = nil
         state.deliveredToAgentAt = nil
         state.deliveredVia = nil
+        state.wakeRequestedAt = nil
+        state.wakeResult = nil
         state.deliveryError = nil
         state.expiresAt = nil
         items[index].interaction = state
@@ -2117,7 +2148,8 @@ public final class TickerStore {
         ttlMinutes: Int? = nil,
         pinned: Bool = false,
         interaction: TickerInteractionState? = nil,
-        principal: TickerAuthenticatedPrincipal? = nil
+        principal: TickerAuthenticatedPrincipal? = nil,
+        origin: TickerReplyOrigin? = nil
     ) -> TickerPostOutcome? {
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return nil }
@@ -2165,6 +2197,8 @@ public final class TickerStore {
                 return nil
             }
             var candidate = existing
+            if let origin, let existing = candidate.origin, existing != origin { return nil }
+            candidate.origin = origin ?? candidate.origin
             candidate.authenticatedPrincipalID = principal?.id
             candidate.authenticatedSource = principal?.displayName
             candidate.text = cleaned
@@ -2211,6 +2245,7 @@ public final class TickerStore {
             let substantiveChanged = candidate.text != existing.text
                 || candidate.details != existing.details
                 || candidate.fullContent != existing.fullContent
+                || candidate.origin != existing.origin
                 || candidate.source != existing.source
                 || candidate.authenticatedPrincipalID != existing.authenticatedPrincipalID
                 || candidate.authenticatedSource != existing.authenticatedSource
@@ -2306,6 +2341,7 @@ public final class TickerStore {
             interaction: interaction
         )
 
+        item.origin = origin
         item.authenticatedPrincipalID = principal?.id
         item.authenticatedSource = principal?.displayName
         item.lastRemoteIncomingDigest = incomingRemoteDigest
@@ -2315,14 +2351,14 @@ public final class TickerStore {
             archivedRemoteFingerprints.removeValue(forKey: clearedArchiveKey)
         }
         items.insert(item, at: 0)
-        if items.count > Self.maxStoredItems {
-            items = Self.trimmed(items)
-        }
+        let moved = trimCapacity()
         guard save() else {
+            archivedItems.removeFirst(moved.count)
             items = previousItems
             archivedRemoteFingerprints = previousFingerprints
             return nil
         }
+        logRemoval(moved, reason: "capacity_archive", principal: principal?.id ?? "system")
         onItemPosted?(item, false)
         return TickerPostOutcome(item: item, wasUpdated: false)
     }
@@ -2382,6 +2418,7 @@ public final class TickerStore {
         pinned: Bool? = nil,
         isRead: Bool? = nil,
         receipt: TickerAgentReceipt? = nil,
+        indexHistory: Bool = true,
         principal: TickerAuthenticatedPrincipal? = nil
     ) -> TickerItem? {
         let index: Int?
@@ -2429,7 +2466,7 @@ public final class TickerStore {
         let previous = items[idx]
         item.updatedAt = Date()
         items[idx] = item
-        guard save() else {
+        guard save(indexHistory: indexHistory) else {
             items[idx] = previous
             return nil
         }
@@ -2466,10 +2503,10 @@ public final class TickerStore {
         let messageText = response.inputText?.trimmingCharacters(in: .whitespacesAndNewlines)
         interaction.threadMessages.append(
             TickerThreadMessage(
-                role: .human,
+                id: response.id, role: .human,
                 author: "Você",
                 text: (messageText?.isEmpty == false ? messageText! : response.actionLabel),
-                actionLabel: response.actionLabel
+                actionLabel: response.actionLabel, timestamp: response.respondedAt
             )
         )
         item.interaction = interaction
@@ -2485,53 +2522,59 @@ public final class TickerStore {
     }
 
     @discardableResult
-    public func dismiss(id: UUID) -> Bool {
-        let removedItems = items.filter { $0.id == id }
-        guard !removedItems.isEmpty else { return false }
-        items.removeAll(where: { $0.id == id })
-        save()
-        for item in removedItems where item.interaction?.status.isOpen == true {
-            TickerResponseBroker.shared.notifyDismissed(item: item)
-        }
-        return true
+    public func dismiss(id: UUID, principal: String = "human") -> Bool {
+        removeItems(reason: "dismiss", principal: principal) { $0.id == id } > 0
     }
 
     @discardableResult
-    public func dismiss(dedupeKey: String) -> Bool {
-        let removedItems = items.filter { $0.dedupeKey == dedupeKey }
-        guard !removedItems.isEmpty else { return false }
-        items.removeAll(where: { $0.dedupeKey == dedupeKey })
-        save()
-        for item in removedItems where item.interaction?.status.isOpen == true {
+    public func dismiss(dedupeKey: String, principal: String = "human") -> Bool {
+        removeItems(reason: "dismiss", principal: principal) { $0.dedupeKey == dedupeKey } > 0
+    }
+
+    @discardableResult
+    private func removeItems(reason: String, principal: String, matching: (TickerItem) -> Bool) -> Int {
+        let previous = items
+        let removed = items.filter(matching)
+        guard !removed.isEmpty else { return 0 }
+        let ids = Set(removed.map(\.id))
+        items.removeAll { ids.contains($0.id) }
+        guard save() else { items = previous; return 0 }
+        logRemoval(removed, reason: reason, principal: principal)
+        for item in removed where item.interaction?.status.isOpen == true {
             TickerResponseBroker.shared.notifyDismissed(item: item)
         }
-        return true
+        return removed.count
     }
 
     @discardableResult
     public func archive(id: UUID) -> TickerItem? {
         guard let item = items.first(where: { $0.id == id }) else { return nil }
-        return archiveItems([item]).first
+        return archiveItems([item], reason: "archive").first
+    }
+
+    /// Whether a batch archive may take this card. A pinned card leaves only on its own Arquivar,
+    /// the same rule the capacity trim keeps: a pin means "keep this here".
+    public static func isBatchArchivable(_ item: TickerItem) -> Bool {
+        !item.isPinned && !item.archiveQuestion().needsConfirmation
     }
 
     @discardableResult
     public func archiveCompletedAndRead() -> [TickerItem] {
-        archiveItems(activeItems.filter { !$0.hasPendingInteraction })
+        archiveItems(activeItems.filter(Self.isBatchArchivable), reason: "archive_all")
     }
 
     func archiveGroup(_ ids: Set<UUID>) -> [TickerItem] {
-        archiveItems(activeItems.filter { ids.contains($0.id) && !$0.hasPendingInteraction })
+        archiveItems(activeItems.filter { ids.contains($0.id) && Self.isBatchArchivable($0) }, reason: "archive_group")
     }
 
-    private func archiveItems(_ batch: [TickerItem]) -> [TickerItem] {
+    private func archiveItems(_ batch: [TickerItem], reason: String) -> [TickerItem] {
         guard !batch.isEmpty else { return [] }
         let previous = items
         let history = archivedItems
         let previousFingerprints = archivedRemoteFingerprints
         let ids = Set(batch.map(\.id))
         items.removeAll { ids.contains($0.id) }
-        // A full board must fit in one undo, even when the archive was already full.
-        archivedItems = Array((batch + history).prefix(Self.maxStoredItems))
+        archivedItems = batch + history
         for item in batch {
             if let fp = Self.archiveFingerprint(for: item) {
                 archivedRemoteFingerprints[fp.key] = fp
@@ -2549,6 +2592,7 @@ public final class TickerStore {
             archivedRemoteFingerprints = previousFingerprints
             return []
         }
+        logRemoval(batch, reason: reason, principal: "human")
         for item in batch where item.interaction?.status.isOpen == true {
             TickerResponseBroker.shared.notifyDismissed(item: item)
         }
@@ -2590,60 +2634,27 @@ public final class TickerStore {
     public func clear(
         keepPinned: Bool = false,
         channel: String? = nil,
+        principal: String = "human",
         excludingItemsWhere shouldPreserve: ((TickerItem) -> Bool)? = nil
     ) -> Int {
         let normalizedChannel = channel.map { TickerItem.normalizeChannel($0) }
-        var removedItems: [TickerItem] = []
-        items.removeAll { item in
+        return removeItems(reason: "clear", principal: principal) { item in
             if keepPinned && item.isPinned { return false }
             if let targetChannel = normalizedChannel, item.channel != targetChannel { return false }
-            if shouldPreserve?(item) == true { return false }
-            removedItems.append(item)
-            return true
+            return shouldPreserve?(item) != true
         }
-        if !removedItems.isEmpty {
-            save()
-            for item in removedItems where item.interaction?.status.isOpen == true {
-                TickerResponseBroker.shared.notifyDismissed(item: item)
-            }
-        }
-        return removedItems.count
     }
 
-    /// Removes read items in a single pass (optionally scoped to one channel), saving once.
-    /// Returns the exact number of items removed.
     @discardableResult
     public func clearRead(channel: String? = nil) -> Int {
         let normalizedChannel = channel.map { TickerItem.normalizeChannel($0) }
-        var removedItems: [TickerItem] = []
-        items.removeAll { item in
-            guard item.isRead else { return false }
-            if let targetChannel = normalizedChannel, item.channel != targetChannel { return false }
-            removedItems.append(item)
-            return true
+        return removeItems(reason: "clear_read", principal: "human") { item in
+            item.isRead && (normalizedChannel == nil || normalizedChannel == item.channel)
         }
-        if !removedItems.isEmpty {
-            save()
-            for item in removedItems where item.interaction?.status.isOpen == true {
-                TickerResponseBroker.shared.notifyDismissed(item: item)
-            }
-        }
-        return removedItems.count
     }
 
     public func pruneExpired(now: Date = Date()) {
-        var removedItems: [TickerItem] = []
-        items.removeAll { item in
-            guard item.isExpired(at: now) else { return false }
-            removedItems.append(item)
-            return true
-        }
-        if !removedItems.isEmpty {
-            save()
-            for item in removedItems where item.interaction?.status.isOpen == true {
-                TickerResponseBroker.shared.notifyDismissed(item: item)
-            }
-        }
+        removeItems(reason: "expired", principal: "system") { $0.isExpired(at: now) }
     }
 
     public func restoreItems(_ restored: [TickerItem]) {
@@ -2666,9 +2677,7 @@ public final class TickerStore {
             }
             return lhs.updatedAt > rhs.updatedAt
         }
-        if items.count > Self.maxStoredItems {
-            items = Self.trimmed(items)
-        }
+        let moved = trimCapacity()
         let retained = Set(items.map(\.id))
         let previousFingerprints = archivedRemoteFingerprints
         for item in restored where retained.contains(item.id) {
@@ -2681,6 +2690,8 @@ public final class TickerStore {
             items = previous
             archivedItems = history
             archivedRemoteFingerprints = previousFingerprints
+        } else {
+            logRemoval(moved, reason: "capacity_archive", principal: "system")
         }
     }
 
@@ -2723,6 +2734,7 @@ public final class TickerStore {
 
     public func reload() {
         load()
+        history.open(items: items + archivedItems, inboxURL: TickerResponseInboxStore(board: self).url)
         reconcileBoard()
         loadFeeds()
         MiniBoxCalmRadar.shared.notifyChanged()
@@ -2737,9 +2749,12 @@ public final class TickerStore {
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
+        var dropped = 0
+        defer { if dropped > 0 { preserveUnreadableBoard(data, dropped: dropped) } }
         if let board = try? decoder.decode(Board.self, from: data) {
+            dropped = board.droppedCount
             items = board.items
-            archivedItems = Array(board.archivedItems.prefix(Self.maxStoredItems))
+            archivedItems = board.archivedItems
             archivedRemoteFingerprints = board.archivedRemoteFingerprints
             // Backfill fingerprints for remote items archived on older app versions prior to fingerprint persistence.
             for archived in archivedItems {
@@ -2747,26 +2762,45 @@ public final class TickerStore {
                     archivedRemoteFingerprints[fp.key] = fp
                 }
             }
-        } else if let decoded = try? decoder.decode([TickerItem].self, from: data) {
-            items = decoded
+        } else if let decoded = try? decoder.decode([Board.LossyEntry<TickerItem>].self, from: data) {
+            items = decoded.compactMap(\.value)
+            dropped = decoded.count - items.count
         } else {
             items = []
+            dropped = 1
+        }
+    }
+
+    /// Keeps the original bytes before the next save rewrites the board, so no card is lost for good.
+    private func preserveUnreadableBoard(_ data: Data, dropped: Int) {
+        guard !data.isEmpty else { return }
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let copy = storageURL.deletingLastPathComponent()
+            .appendingPathComponent("ticker-board.unreadable-\(stamp).json", isDirectory: false)
+        do {
+            try data.write(to: copy, options: .withoutOverwriting)
+            lastPersistenceError = "\(dropped) card(s) could not be read. Original kept at \(copy.lastPathComponent)."
+        } catch {
+            lastPersistenceError = "\(dropped) card(s) could not be read and the original could not be copied: \(error.localizedDescription)"
         }
     }
 
     @discardableResult
-    private func save() -> Bool {
+    private func save(indexHistory: Bool = true) -> Bool {
         let fm = FileManager.default
         let dir = storageURL.deletingLastPathComponent()
         do {
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)
             let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            // Posts must still roll back synchronously on a failed atomic write.
+            // Avoid sorting and indenting every field of the full board on each arrival.
+            encoder.outputFormatting = [.withoutEscapingSlashes]
             encoder.dateEncodingStrategy = .iso8601
             let data = try (archivedItems.isEmpty && archivedRemoteFingerprints.isEmpty)
                 ? encoder.encode(items)
                 : encoder.encode(Board(items: items, archivedItems: archivedItems, archivedRemoteFingerprints: archivedRemoteFingerprints))
             try data.write(to: storageURL, options: .atomic)
+            if indexHistory { history.sync(items + archivedItems) }
             lastPersistenceError = nil
             reconcileBoard()
             MiniBoxCalmRadar.shared.notifyChanged()

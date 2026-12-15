@@ -40,18 +40,31 @@ public struct RadarActivityAttributes: ActivityAttributes {
 public extension RadarActivityAttributes.ContentState {
     static let freshnessWindow: TimeInterval = 120
 
-    /// "1 decisão aguarda" / "2 decisões aguardam" / "Nenhuma decisão".
+    func age(now: Date = .now) -> String {
+        let seconds = now.timeIntervalSince(updatedAt)
+        if seconds < 60 { return "agora" }
+        if seconds < 3_600 { return "\(Int(seconds / 60)) min" }
+        return "\(Int(seconds / 3_600)) h"
+    }
+
+    /// The headline, in the Radar's voice: "1 decisão precisa de você" / "Nada precisa de você".
     var decisionsLine: String {
         switch pendingDecisions {
-        case 0: "Nenhuma decisão"
-        case 1: "1 decisão aguarda"
-        default: "\(pendingDecisions) decisões aguardam"
+        case 0: "Nada precisa de você"
+        case 1: "1 decisão precisa de você"
+        default: "\(pendingDecisions) decisões precisam de você"
         }
     }
 
-    /// "6 ativos" / "1 ativo" / "sem sinal".
+    /// "6 agentes ativos" / "1 agente ativo" / "Agentes sem sinal".
     var agentsLine: String {
-        guard let activeAgents else { return "sem sinal" }
-        return activeAgents == 1 ? "1 ativo" : "\(activeAgents) ativos"
+        guard let activeAgents else { return "Agentes sem sinal" }
+        return activeAgents == 1 ? "1 agente ativo" : "\(activeAgents) agentes ativos"
+    }
+
+    /// "4 agentes ativos · há 2 min" (second line: source and age).
+    func detailLine(now: Date = .now) -> String {
+        let age = age(now: now)
+        return "\(agentsLine) · \(age == "agora" ? "agora" : "há \(age)")"
     }
 }

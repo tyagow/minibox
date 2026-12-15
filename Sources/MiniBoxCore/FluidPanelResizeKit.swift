@@ -258,7 +258,7 @@ public struct FluidResizeChromeModifier: ViewModifier {
                         }
                     }
                     .stroke(
-                        Color(red: 154 / 255, green: 163 / 255, blue: 178 / 255).opacity(gripHovered ? 0.92 : 0.48),
+                        MiniBoxTheme.Obsidian.faint.opacity(gripHovered ? 0.92 : 0.48),
                         style: StrokeStyle(lineWidth: 1.4, lineCap: .round)
                     )
                     .frame(width: 11, height: 11)

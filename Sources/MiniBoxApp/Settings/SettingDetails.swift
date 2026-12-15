@@ -45,9 +45,9 @@ struct AIJobPicker: View {
                 if isSelected { Image(systemName: "checkmark").font(scale.font(12, weight: .bold)).foregroundStyle(SettingsLook.ink) }
             }
             .padding(.horizontal, 11).padding(.vertical, 8)
-            .background(isSelected ? SettingsLook.selected : SettingsLook.canvas, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(isSelected ? SettingsLook.ink.opacity(0.4) : SettingsLook.line))
-            .contentShape(RoundedRectangle(cornerRadius: 8))
+            .background(isSelected ? SettingsLook.selected : SettingsLook.canvas, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control))
+            .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control).strokeBorder(isSelected ? SettingsLook.ink.opacity(0.4) : SettingsLook.line))
+            .contentShape(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -116,7 +116,6 @@ struct RemoteMacForm: View {
 struct PairingForm: View {
     let context: SettingsContext
     @State private var name = ""
-    @State private var seesEverything = false
     @State private var host = ""
     @State private var asksHost = false
     @State private var isWorking = false
@@ -127,14 +126,34 @@ struct PairingForm: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                TextField("Nome do computador", text: $name, prompt: Text("Nome, por exemplo: Mac da sala").foregroundStyle(SettingsLook.muted.opacity(0.75)))
-                    .modifier(FieldLook(isFocused: isFocused)).focused($isFocused).frame(maxWidth: 280 * scale.text).onSubmit(create)
-                Button("Criar e copiar o passo a passo", action: create).buttonStyle(SettingsButtonStyle(kind: .go)).disabled(!isReady)
-            }
-            HStack(spacing: 10) {
-                Toggle("Também pode ver o Chat e as capturas", isOn: $seesEverything).toggleStyle(SettingsSwitch()).labelsHidden()
-                Text("Também pode ver o Chat e as capturas").font(scale.font(12.5))
+            if let offer = context.computers.pairing {
+                TimelineView(.periodic(from: .now, by: 1)) { clock in
+                    if offer.expires > clock.date {
+                        VStack(alignment: .leading, spacing: scale.space(8)) {
+                            Text(offer.name + " · só Radar").font(scale.font(14, weight: .semibold))
+                            HStack {
+                                Text(offer.code).font(scale.font(24, weight: .semibold)).monospacedDigit().textSelection(.enabled)
+                                Text("Expira em ") + Text(offer.expires, style: .timer)
+                            }
+                            Text(offer.base + "/mcp").textSelection(.enabled)
+                            Text("Cole o comando no Terminal do outro Mac e digite o código. A chave fica no Chaves desse Mac.")
+                                .foregroundStyle(SettingsLook.muted).fixedSize(horizontal: false, vertical: true)
+                            HStack {
+                                Button("Copiar comando") { context.copy(offer.setup, "agents-pair", "Comando copiado sem a chave.") }
+                                    .buttonStyle(SettingsButtonStyle(kind: .go))
+                                Button("Cancelar") { context.computers.cancelPairing() }.buttonStyle(SettingsButtonStyle(kind: .quiet))
+                            }
+                        }
+                    } else {
+                        Button("Código expirado · recomeçar") { context.computers.cancelPairing() }
+                    }
+                }
+                .font(scale.font(13))
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { controls }
+                    VStack(alignment: .leading, spacing: 8) { controls }
+                }
             }
             if asksHost {
                 TextField("Endereço deste Mac", text: $host, prompt: Text("meu-mac.minha-rede.ts.net").foregroundStyle(SettingsLook.muted.opacity(0.75)))
@@ -145,6 +164,12 @@ struct PairingForm: View {
         }
     }
 
+    @ViewBuilder private var controls: some View {
+        TextField("Nome do Mac", text: $name, prompt: Text("Nome do outro Mac").foregroundStyle(SettingsLook.muted))
+            .modifier(FieldLook(isFocused: isFocused)).focused($isFocused).frame(maxWidth: 280 * scale.text).onSubmit(create)
+        Button("Gerar código", action: create).buttonStyle(SettingsButtonStyle(kind: .go)).disabled(!isReady)
+    }
+
     private func create() {
         guard isReady else { return }
         isWorking = true
@@ -153,7 +178,7 @@ struct PairingForm: View {
             var found = MiniBoxAgentSkillInstaller.tailscaleHostname(host)
             if found == nil { found = await context.agents.privateNetworkName() }
             guard let found else { return asksHost = true }
-            context.pair(name, seesEverything: seesEverything, host: found)
+            context.computers.beginPairing(name: name, host: found)
             (name, host, asksHost) = ("", "", false)
         }
     }
@@ -208,7 +233,7 @@ struct ContactList: View {
         case "ticker_update": "Atualizou"
         case "ticker_get_response", "ticker_inbox": "Buscou a resposta"
         case "ticker_reply": "Continuou a conversa"
-        default: "Falou com o MiniBox"
+        default: "Falou com o Veto"
         }
     }
 }
@@ -219,6 +244,8 @@ struct ReleaseNotes: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: scale.space(14)) {
+            BuildNotesList()
+            if !MiniBoxBuildNotes.bundled().isEmpty { DetailTitle(text: "Versões publicadas") }
             if updater.releaseHistory.isEmpty {
                 StateLine(state: updater.isLoadingChangelog ? .busy("Buscando as novidades…") : .off("Não achei as novidades agora. Veja a internet."))
             }
@@ -252,6 +279,40 @@ struct ReleaseNotes: View {
     }
 }
 
+/// The builds installed on this Mac, from the `BUILDS.md` inside the app: what changed and how to test it.
+struct BuildNotesList: View {
+    @Environment(\.miniboxScale) private var scale
+    private let notes = Array(MiniBoxBuildNotes.bundled().prefix(8))
+    private let installed = MiniBoxBuildNotes.installedBuild()
+
+    var body: some View {
+        if !notes.isEmpty {
+            VStack(alignment: .leading, spacing: scale.space(16)) {
+                DetailTitle(text: "Builds neste Mac")
+                ForEach(notes) { note in
+                    VStack(alignment: .leading, spacing: scale.space(6)) {
+                        HStack(spacing: 8) {
+                            Text("Build \(note.build)").font(scale.font(13, weight: .semibold))
+                            if note.build == installed { Text("instalado").font(scale.font(11.5)).foregroundStyle(SettingsLook.good) }
+                            if !note.date.isEmpty { Text(note.date).font(scale.font(11.5)).foregroundStyle(SettingsLook.muted) }
+                        }
+                        ForEach(Array(note.changes.enumerated()), id: \.offset) { _, line in
+                            Text("•  \(line)").font(scale.font(12.5)).foregroundStyle(SettingsLook.muted).fixedSize(horizontal: false, vertical: true)
+                        }
+                        if !note.steps.isEmpty {
+                            Text("Como testar").font(scale.font(12, weight: .medium)).padding(.top, scale.space(4))
+                            ForEach(Array(note.steps.enumerated()), id: \.offset) { index, step in
+                                Text("\(index + 1).  \(step)").font(scale.font(12.5)).foregroundStyle(SettingsLook.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct FilterRulesEditor: View {
     let context: SettingsContext
     @Environment(\.miniboxScale) private var scale
@@ -260,8 +321,12 @@ struct FilterRulesEditor: View {
     var body: some View {
         let rules = context.reader.rules
         VStack(alignment: .leading, spacing: scale.space(12)) {
+            if context.reader.sourceRuleCount > 0 {
+                DetailTitle(text: "Por fonte")
+                TickerSourceRuleList(reader: context.reader)
+            }
             addBar
-            if rules.isEmpty {
+            if rules.isEmpty && context.reader.sourceRuleCount == 0 {
                 StateLine(state: .off("Você também pode dizer no Radar: “filtrar resumos de rotina” ou “sempre mostrar avisos de publicação”."))
             } else {
                 VStack(alignment: .leading, spacing: scale.space(8)) {
@@ -278,8 +343,8 @@ struct FilterRulesEditor: View {
                 .font(scale.font(.body))
                 .padding(.horizontal, 10)
                 .frame(minHeight: max(28, 28 * scale.text))
-                .background(SettingsLook.card, in: RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(SettingsLook.edge))
+                .background(SettingsLook.card, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control))
+                .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control).strokeBorder(SettingsLook.edge))
                 .accessibilityLabel("Nova regra do filtro")
             Button("Filtrar") { add(.hide) }
                 .buttonStyle(SettingsButtonStyle(kind: .normal))

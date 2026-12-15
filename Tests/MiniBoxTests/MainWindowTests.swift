@@ -26,17 +26,45 @@ struct MainWindowTests {
         try makeRegistry { registry, defaults in
             let first = MainNavigation(registry: registry, defaults: defaults)
             #expect(first.place == .radar)
-            #expect(first.tools == [.radar, .chat, .snapshot])
+            #expect(first.tools == [.radar, .chat, .studio, .snapshot, .replay])
             first.open(.snapshot)
             let second = MainNavigation(registry: registry, defaults: defaults)
             #expect(second.place == .snapshot)
             registry.setEnabled(false, for: "snapshot")
             #expect(second.place == .radar)
-            #expect(second.tools == [.radar, .chat])
+            #expect(second.tools == [.radar, .chat, .studio])
             registry.setEnabled(true, for: "snapshot")
             #expect(second.place == .snapshot)
             for id in ["ticker", "prism", "snapshot"] { registry.setEnabled(false, for: id) }
             #expect(second.place == .settings)
+        }
+    }
+
+    @Test("Estúdio and Replay are first-class pills: Radar · Chat · Estúdio · SnapShot · Replay")
+    func studioAndReplayPlaces() throws {
+        #expect(MainPlace.allCases.filter { $0 != .settings }.map(\.name) == ["Radar", "Chat", "Estúdio", "SnapShot", "Replay"])
+        #expect(MainPlace.studio.appID == "prism")
+        #expect(MainPlace.replay.appID == "snapshot")
+        #expect(MainPlace.studio.symbol == "wand.and.stars")
+        #expect(MainPlace.replay.symbol == "clock.arrow.circlepath")
+        #expect(MainPlace.allCases.filter { $0 != .settings }.map(\.shortcutLabel) == ["⌃1", "⌃2", "⌃3", "⌃4", "⌃5"])
+        for place in MainPlace.allCases {
+            #expect(NSImage(systemSymbolName: place.symbol, accessibilityDescription: nil) != nil)
+        }
+        try makeRegistry { registry, defaults in
+            let navigation = MainNavigation(registry: registry, defaults: defaults)
+            navigation.open(.studio)
+            #expect(MainNavigation(registry: registry, defaults: defaults).place == .studio)
+            // Estúdio lives in the Chat app: with the Chat off it has no pill.
+            registry.setEnabled(false, for: "prism")
+            #expect(!navigation.tools.contains(.studio))
+            #expect(navigation.place == .radar)
+            // The real apps give both places a view.
+            let snapshot = try #require(registry.app(withID: "snapshot"))
+            let chat = try #require(registry.app(withID: "prism"))
+            #expect(MainPlaceViews.standard(.replay, snapshot) != nil)
+            #expect(MainPlaceViews.standard(.studio, chat) != nil)
+            #expect(MainPlaceViews.standard(.studio, snapshot) == nil)
         }
     }
 
@@ -45,26 +73,26 @@ struct MainWindowTests {
         try makeRegistry { registry, defaults in
             let navigation = MainNavigation(registry: registry, defaults: defaults, questions: { 3 }, problems: { 2 })
             let shown = MainPlace.allCases.map(navigation.count)
-            #expect(shown == [3, 0, 0, 2])
+            #expect(shown == [3, 0, 0, 0, 0, 2])
             registry.setEnabled(false, for: "ticker")
             #expect(navigation.count(.radar) == 0)
         }
     }
 
-    @Test("⌃1 ⌃2 ⌃3 and ⌘, go to the places from the main menu")
+    @Test("⌃1 to ⌃5 and ⌘, go to the places from the main menu")
     func menuShortcuts() throws {
         var opened: [MainPlace?] = []
         var commands = AppCommands()
         commands.open = { opened.append($0) }
         let menu = NSMenu.main(commands: commands)
         let items = menu.items.compactMap(\.submenu).flatMap(\.items)
-        let keys = [("1", NSEvent.ModifierFlags.control), ("2", .control), ("3", .control), (",", .command)]
+        let keys = [("1", NSEvent.ModifierFlags.control), ("2", .control), ("3", .control), ("4", .control), ("5", .control), (",", .command)]
         for (key, modifiers) in keys {
             let item = try #require(items.first { $0.keyEquivalent == key && $0.keyEquivalentModifierMask == modifiers })
             let action = try #require(item.action)
             _ = item.target?.perform(action)
         }
-        #expect(opened == [.radar, .chat, .snapshot, .settings])
+        #expect(opened == [.radar, .chat, .studio, .snapshot, .replay, .settings])
         let search = items.first { $0.keyEquivalent == "k" }
         #expect(search?.title == "Buscar em tudo…")
     }
@@ -116,6 +144,13 @@ struct MainWindowTests {
 
         let summonedBuiltIn = MainWindowController.recovered(benQSpill, screens: screens, preferredScreen: builtIn)
         #expect(builtIn.contains(summonedBuiltIn))
+
+        let minimums = [MainWindowController.minimum, CGSize(width: 560, height: 440)]
+        let frames = MiniBoxWindowLayout.arranged(minimums: minimums, in: ultrawide)
+        #expect(frames.count == 2 && !frames[0].intersects(frames[1]))
+        #expect(frames.allSatisfy { ultrawide.contains($0) })
+        let small = CGRect(x: -800, y: -400, width: 640, height: 480)
+        #expect(MiniBoxWindowLayout.recovered(frames[0], screens: [small], minimum: minimums[0]) == small)
     }
 
     // MARK: Menu
@@ -130,19 +165,21 @@ struct MainWindowTests {
             }
             let entries = MenuEntry.all(registry: registry, commands: commands, update: .idle, version: "v1.2.3", captures: captures)
             let titles = entries.filter { $0.kind == .action }.map(\.title)
-            #expect(titles.count <= 16)
+            #expect(titles.count <= 17)
+            #expect(entries.first { $0.title == "Organizar janelas" }?.symbol == "square.grid.2x2")
             #expect(titles.first == "Chat vazio")
             #expect(titles.contains("Capturar a tela"))
             #expect(titles.contains("Conectar uma IA (copia a instrução)"))
-            #expect(titles.last == "Sair do MiniBox")
+            #expect(titles.last == "Sair do Veto")
             let recent = try #require(entries.first { !$0.children.isEmpty })
             #expect(recent.children.count == 8)
             for id in MenuEntry.directIDs {
                 let isKnown = registry.apps.contains { $0.menuActions.contains { $0.id == id } }
                 #expect(isKnown, "\(id) left the app, so the menu lost it")
             }
-            let chat = entries.first { $0.title == "Chat vazio" }?.hotkey?.displayString
-            #expect(chat == "⇧⌘E")
+            let chatEntry = try #require(entries.first { $0.title == "Chat vazio" })
+            let chat = try #require(chatEntry.hotkey)
+            #expect(chat.displayString == "⇧⌘E")
 
             registry.setEnabled(false, for: "ticker")
             registry.setEnabled(false, for: "snapshot")
@@ -173,6 +210,37 @@ struct MainWindowTests {
 
     // MARK: Search
 
+    @Test("Sending a question from Radar starts a visible turn instead of opening a draft")
+    func radarCommandSends() async throws {
+        _ = NSApplication.shared
+        let suite = "minibox.test.command.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let registry = MiniAppRegistry(defaults: defaults, registerSystemHotkeys: false)
+        let radar = TickerMiniApp(startServerAutomatically: false)
+        let prism = PrismMiniApp()
+        registry.register(radar)
+        registry.register(prism)
+        AppRegistration.connectRadarAndChat(in: registry)
+        let command = await MiniBoxCapsuleIntentRouter.route(utterance: "Organizar janelas", activePendingItem: nil)
+        #expect(command == .arrangeWindows)
+        let question = "Como se forma um arco-íris?"
+        await radar.mainRadar.routeCommand?(question, nil, 0)
+        let window = try #require(prism.chat.floating)
+        let session = window.session
+        defer {
+            session.cancel()
+            window.host?.close()
+            PrismSessionStore.shared.deleteSession(id: session.sessionID)
+        }
+        #expect(window.isOnScreen)
+        #expect(session.commandText.isEmpty)
+        #expect(!session.isTickerDraft)
+        #expect(session.workspacePath == nil)
+        #expect(session.turns.map(\.prompt) == [question])
+        #expect(session.turns.first?.isRunning == true)
+    }
+
     @Test("The search finds actions without accents, with old words and in English")
     func searchWords() throws {
         try makeRegistry { registry, defaults in
@@ -189,6 +257,10 @@ struct MainWindowTests {
                 #expect(top.contains(id), "\(words) → \(top)")
                 #expect(model.selectedID == model.results.first?.id)
             }
+            model.query = "Organizar janelas"
+            #expect(model.selectedID == "action.arrange")
+            model.query = "🦋"
+            #expect(model.selectedID == "prism.quickchat.ask")
             model.reset()
             let first = model.sections.first
             #expect(first?.title == "Comece por aqui")

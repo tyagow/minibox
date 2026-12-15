@@ -1,0 +1,1651 @@
+{
+  "summary": {
+    "model": "OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF:Q4_K_M",
+    "total_reports": 30,
+    "valid_json_count": 29,
+    "valid_json_pct": 96.7,
+    "type_accuracy_count": 29,
+    "type_accuracy_pct": 96.7,
+    "cards_with_invented_numbers": 2,
+    "invented_card_rate_pct": 6.9,
+    "total_spec_numbers": 127,
+    "total_invented_numbers": 3,
+    "invented_number_rate_pct": 2.36,
+    "latency_min_s": 1.81,
+    "latency_p50_s": 3.55,
+    "latency_p95_s": 8.27,
+    "latency_max_s": 17.16,
+    "latency_mean_s": 4.3
+  },
+  "results": [
+    {
+      "id": "status_01",
+      "expected": "status",
+      "predicted": "status",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 17.16,
+      "spec_num_count": 8,
+      "invented_numbers": [],
+      "spec": {
+        "kind": "status",
+        "title": "Deploy build 412",
+        "big": "38 de 40",
+        "items": [
+          {
+            "label": "Testes aprovados",
+            "value": "38 de 40",
+            "tone": "good"
+          },
+          {
+            "label": "Falhas sync",
+            "value": "2",
+            "tone": "warn"
+          },
+          {
+            "label": "Timeout de rede",
+            "value": "8 s",
+            "tone": "warn"
+          },
+          {
+            "label": "Rollback",
+            "value": "Não necessário",
+            "tone": "good"
+          }
+        ],
+        "steps": [],
+        "next": "subir timeout para 15 s e rodar amanhã"
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1054,
+        "completion_tokens": 380,
+        "total_tokens": 1434,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "prefix_tokens": 0,
+          "state_source": null,
+          "lost_state": false,
+          "reuse_end": "nothing_matched",
+          "reuse_end_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 271
+        }
+      }
+    },
+    {
+      "id": "status_02",
+      "expected": "status",
+      "predicted": "status",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 2.36,
+      "spec_num_count": 6,
+      "invented_numbers": [],
+      "spec": {
+        "kind": "status",
+        "title": "Backup noturno concluído",
+        "big": "12.480 arquivos",
+        "items": [
+          {
+            "label": "Arquivos verificados",
+            "value": "12.480",
+            "tone": "good"
+          },
+          {
+            "label": "Enviados ao disco",
+            "value": "184 GB",
+            "tone": "good"
+          },
+          {
+            "label": "Erros de leitura",
+            "value": "0",
+            "tone": "good"
+          },
+          {
+            "label": "Espaço livre",
+            "value": "310 GB",
+            "tone": "neutral"
+          }
+        ],
+        "steps": [],
+        "next": "Próxima execução automática no domingo às 02:00"
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1052,
+        "completion_tokens": 191,
+        "total_tokens": 1243,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 69
+        }
+      }
+    },
+    {
+      "id": "status_03",
+      "expected": "status",
+      "predicted": "status",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 1.97,
+      "spec_num_count": 6,
+      "invented_numbers": [],
+      "spec": {
+        "kind": "status",
+        "title": "Indexação de PDFs concluída",
+        "big": "100%",
+        "items": [
+          {
+            "label": "Documentos processados",
+            "value": "642",
+            "tone": "good"
+          },
+          {
+            "label": "Tempo total",
+            "value": "11 min",
+            "tone": "neutral"
+          },
+          {
+            "label": "Sem texto embutido",
+            "value": "14 p/ OCR",
+            "tone": "warn"
+          },
+          {
+            "label": "Uso de disco",
+            "value": "1,8 GB",
+            "tone": "neutral"
+          }
+        ],
+        "steps": [],
+        "next": "rodar OCR nos 14 pendentes"
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1052,
+        "completion_tokens": 159,
+        "total_tokens": 1211,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 45
+        }
+      }
+    },
+    {
+      "id": "compare_01",
+      "expected": "compare",
+      "predicted": "compare",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 2.23,
+      "spec_num_count": 4,
+      "invented_numbers": [],
+      "spec": {
+        "kind": "compare",
+        "title": "Cache local: SQLite ou Postgres",
+        "big": "SQLite",
+        "items": [
+          {
+            "label": "SQLite",
+            "value": "3 ms, 1 arquivo",
+            "tone": "good"
+          },
+          {
+            "label": "Postgres",
+            "value": "2 Macs, 120 MB",
+            "tone": "neutral"
+          }
+        ],
+        "steps": [],
+        "next": "migrar só se entrar segundo Mac"
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1056,
+        "completion_tokens": 174,
+        "total_tokens": 1230,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 98
+        }
+      }
+    },
+    {
+      "id": "compare_02",
+      "expected": "compare",
+      "predicted": "compare",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 4.5,
+      "spec_num_count": 4,
+      "invented_numbers": [],
+      "spec": {
+        "kind": "compare",
+        "title": "Escolha de pneu de trilha",
+        "big": "Modelo B",
+        "items": [
+          {
+            "label": "Modelo A",
+            "value": "620 g · R$ 280",
+            "tone": "neutral"
+          },
+          {
+            "label": "Modelo B",
+            "value": "740 g · R$ 210",
+            "tone": "good"
+          }
+        ],
+        "steps": [],
+        "next": "Modelo B pelo custo menor e proteção contra furo"
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1079,
+        "completion_tokens": 377,
+        "total_tokens": 1456,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 284
+        }
+      }
+    },
+    {
+      "id": "compare_03",
+      "expected": "compare",
+      "predicted": "compare",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 7.51,
+      "spec_num_count": 3,
+      "invented_numbers": [],
+      "spec": {
+        "kind": "compare",
+        "title": "Hospedar blog estático",
+        "big": "Cloudflare",
+        "items": [
+          {
+            "label": "Cloudflare Pages",
+            "value": "Grátis, 25s",
+            "tone": "good"
+          },
+          {
+            "label": "Servidor Caddy",
+            "value": "R$ 0, 24h",
+            "tone": "warn"
+          }
+        ],
+        "steps": [],
+        "next": "Cloudflare Pages pela estabilidade sem manutenção"
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1059,
+        "completion_tokens": 564,
+        "total_tokens": 1623,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 484
+        }
+      }
+    },
+    {
+      "id": "flow_01",
+      "expected": "flow",
+      "predicted": "flow",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 3.63,
+      "spec_num_count": 1,
+      "invented_numbers": [],
+      "spec": {
+        "kind": "flow",
+        "title": "Fluxo de resumo automático",
+        "big": "Novo fluxo",
+        "items": [],
+        "steps": [
+          "Agente envia relatório completo",
+          "IA local limpa repetições",
+          "Painel mostra 1 linha curta",
+          "Clicar abre cartão com números",
+          "Resposta volta para o agente"
+        ],
+        "next": ""
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1036,
+        "completion_tokens": 288,
+        "total_tokens": 1324,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 219
+        }
+      }
+    },
+    {
+      "id": "flow_02",
+      "expected": "flow",
+      "predicted": "flow",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 4.33,
+      "spec_num_count": 0,
+      "invented_numbers": [],
+      "spec": {
+        "kind": "flow",
+        "title": "Pipeline de notas de voz",
+        "big": "Pipeline",
+        "items": [],
+        "steps": [
+          "Gravação no celular",
+          "Entra na pasta sincronizada",
+          "Transcritor local converte áudio",
+          "Classificador extrai tags e tarefas",
+          "Resumo vai para caderno Markdown",
+          "Áudio original arquivado"
+        ],
+        "next": ""
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1041,
+        "completion_tokens": 329,
+        "total_tokens": 1370,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 258
+        }
+      }
+    },
+    {
+      "id": "flow_03",
+      "expected": "flow",
+      "predicted": "flow",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 3.95,
+      "spec_num_count": 0,
+      "invented_numbers": [],
+      "spec": {
+        "kind": "flow",
+        "title": "Importação de extratos",
+        "big": "Importação",
+        "items": [],
+        "steps": [
+          "CSV entra na pasta de entrada",
+          "Script normaliza datas e moedas",
+          "Detecta lançamentos duplicados",
+          "Aplica regras de categoria",
+          "Grava o consolidado mensal"
+        ],
+        "next": ""
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1029,
+        "completion_tokens": 303,
+        "total_tokens": 1332,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 240
+        }
+      }
+    },
+    {
+      "id": "timeline_01",
+      "expected": "timeline",
+      "predicted": "timeline",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 1.88,
+      "spec_num_count": 7,
+      "invented_numbers": [],
+      "spec": {
+        "kind": "timeline",
+        "title": "Cronograma reforma da oficina",
+        "big": "28/04",
+        "items": [
+          {
+            "label": "05/04",
+            "value": "Madeira e bancada",
+            "tone": "neutral"
+          },
+          {
+            "label": "12/04",
+            "value": "Elétrica, 6 tomadas",
+            "tone": "neutral"
+          },
+          {
+            "label": "19/04",
+            "value": "Pintura das paredes",
+            "tone": "neutral"
+          },
+          {
+            "label": "26/04",
+            "value": "Prateleiras e ferramentas",
+            "tone": "neutral"
+          },
+          {
+            "label": "28/04",
+            "value": "Entrega final",
+            "tone": "good"
+          }
+        ],
+        "steps": [],
+        "next": ""
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1054,
+        "completion_tokens": 137,
+        "total_tokens": 1191,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 5
+        }
+      }
+    },
+    {
+      "id": "timeline_02",
+      "expected": "timeline",
+      "predicted": "timeline",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 1.81,
+      "spec_num_count": 7,
+      "invented_numbers": [],
+      "spec": {
+        "kind": "timeline",
+        "title": "Roteiro sábado pedal serra",
+        "big": "15:30",
+        "items": [
+          {
+            "label": "06:30",
+            "value": "Saída de casa",
+            "tone": "neutral"
+          },
+          {
+            "label": "07:45",
+            "value": "Base da trilha",
+            "tone": "neutral"
+          },
+          {
+            "label": "08:15",
+            "value": "Subida 14 km",
+            "tone": "good"
+          },
+          {
+            "label": "11:30",
+            "value": "Almoço na vila",
+            "tone": "neutral"
+          },
+          {
+            "label": "14:00",
+            "value": "Retorno de carro",
+            "tone": "neutral"
+          }
+        ],
+        "steps": [],
+        "next": ""
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1067,
+        "completion_tokens": 137,
+        "total_tokens": 1204,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 5
+        }
+      }
+    },
+    {
+      "id": "timeline_03",
+      "expected": "timeline",
+      "predicted": null,
+      "valid_json": false,
+      "kind_ok": false,
+      "seconds": 8.57,
+      "spec_num_count": 0,
+      "invented_numbers": [],
+      "spec": null,
+      "raw": "",
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1057,
+        "completion_tokens": 700,
+        "total_tokens": 1757,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 700
+        }
+      }
+    },
+    {
+      "id": "trend_01",
+      "expected": "trend",
+      "predicted": "trend",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 3.97,
+      "spec_num_count": 6,
+      "invented_numbers": [],
+      "spec": {
+        "kind": "trend",
+        "title": "Consumo elétrico da casa",
+        "big": "27% queda",
+        "items": [
+          {
+            "label": "jan",
+            "value": "410 kWh",
+            "tone": "bad"
+          },
+          {
+            "label": "fev",
+            "value": "395 kWh",
+            "tone": "warn"
+          },
+          {
+            "label": "mar",
+            "value": "360 kWh",
+            "tone": "warn"
+          },
+          {
+            "label": "abr",
+            "value": "330 kWh",
+            "tone": "good"
+          },
+          {
+            "label": "mai",
+            "value": "298 kWh",
+            "tone": "good"
+          }
+        ],
+        "steps": [],
+        "next": ""
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1064,
+        "completion_tokens": 308,
+        "total_tokens": 1372,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 200
+        }
+      }
+    },
+    {
+      "id": "trend_02",
+      "expected": "trend",
+      "predicted": "trend",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 2.04,
+      "spec_num_count": 9,
+      "invented_numbers": [],
+      "spec": {
+        "kind": "trend",
+        "title": "Arranque do app caindo",
+        "big": "52%",
+        "items": [
+          {
+            "label": "v1.1",
+            "value": "920 ms",
+            "tone": "bad"
+          },
+          {
+            "label": "v1.2",
+            "value": "780 ms",
+            "tone": "warn"
+          },
+          {
+            "label": "v1.3",
+            "value": "610 ms",
+            "tone": "good"
+          },
+          {
+            "label": "v1.4",
+            "value": "440 ms",
+            "tone": "good"
+          }
+        ],
+        "steps": [],
+        "next": ""
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1054,
+        "completion_tokens": 175,
+        "total_tokens": 1229,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 70
+        }
+      }
+    },
+    {
+      "id": "trend_03",
+      "expected": "trend",
+      "predicted": "trend",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 2.54,
+      "spec_num_count": 9,
+      "invented_numbers": [],
+      "spec": {
+        "kind": "trend",
+        "title": "Horas de leitura por semana",
+        "big": "74%",
+        "items": [
+          {
+            "label": "Semana 1",
+            "value": "3,5 h",
+            "tone": "neutral"
+          },
+          {
+            "label": "Semana 2",
+            "value": "4,2 h",
+            "tone": "good"
+          },
+          {
+            "label": "Semana 3",
+            "value": "5,0 h",
+            "tone": "good"
+          },
+          {
+            "label": "Semana 4",
+            "value": "6,1 h",
+            "tone": "good"
+          }
+        ],
+        "steps": [],
+        "next": ""
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1052,
+        "completion_tokens": 211,
+        "total_tokens": 1263,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 108
+        }
+      }
+    },
+    {
+      "id": "risk_01",
+      "expected": "risk",
+      "predicted": "risk",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 2.39,
+      "spec_num_count": 4,
+      "invented_numbers": [],
+      "spec": {
+        "kind": "risk",
+        "title": "Auditoria servidor doméstico",
+        "big": "3 riscos",
+        "items": [
+          {
+            "label": "Disco principal",
+            "value": "94% cheio",
+            "tone": "bad"
+          },
+          {
+            "label": "Certificado SSL",
+            "value": "vence em 6 dias",
+            "tone": "warn"
+          },
+          {
+            "label": "Backup na nuvem",
+            "value": "ok, sem falhas",
+            "tone": "good"
+          }
+        ],
+        "steps": [],
+        "next": "liberar 40 GB e renovar o certificado hoje"
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1048,
+        "completion_tokens": 208,
+        "total_tokens": 1256,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 113
+        }
+      }
+    },
+    {
+      "id": "risk_02",
+      "expected": "risk",
+      "predicted": "risk",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 2.47,
+      "spec_num_count": 4,
+      "invented_numbers": [],
+      "spec": {
+        "kind": "risk",
+        "title": "Segurança pré-viagem 10 dias",
+        "big": "18%",
+        "items": [
+          {
+            "label": "Fechadura eletrônica",
+            "value": "18% bateria",
+            "tone": "warn"
+          },
+          {
+            "label": "Rega automática",
+            "value": "sem teste 3 meses",
+            "tone": "warn"
+          },
+          {
+            "label": "Câmeras externas",
+            "value": "gravando normal",
+            "tone": "good"
+          }
+        ],
+        "steps": [],
+        "next": "trocar pilhas da fechadura"
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1046,
+        "completion_tokens": 178,
+        "total_tokens": 1224,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 82
+        }
+      }
+    },
+    {
+      "id": "risk_03",
+      "expected": "risk",
+      "predicted": "risk",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 2.23,
+      "spec_num_count": 6,
+      "invented_numbers": [],
+      "spec": {
+        "kind": "risk",
+        "title": "Riscos migração de notas",
+        "big": "12 crítico",
+        "items": [
+          {
+            "label": "Links internos quebrados",
+            "value": "12 (crítico)",
+            "tone": "bad"
+          },
+          {
+            "label": "Anexos acima de 50 MB",
+            "value": "3 (atenção)",
+            "tone": "warn"
+          },
+          {
+            "label": "Metadados de data",
+            "value": "100% (ok)",
+            "tone": "good"
+          }
+        ],
+        "steps": [],
+        "next": "Corrigir os 12 links antes de virar a chave"
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1054,
+        "completion_tokens": 184,
+        "total_tokens": 1238,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 76
+        }
+      }
+    },
+    {
+      "id": "checklist_01",
+      "expected": "checklist",
+      "predicted": "checklist",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 2.37,
+      "spec_num_count": 2,
+      "invented_numbers": [],
+      "spec": {
+        "kind": "checklist",
+        "title": "Checklist site pousada",
+        "big": "3 de 5",
+        "items": [
+          {
+            "label": "Domínio apontado",
+            "value": "Feito",
+            "tone": "good"
+          },
+          {
+            "label": "Fotos em WebP",
+            "value": "Feito",
+            "tone": "good"
+          },
+          {
+            "label": "Formulário de reserva",
+            "value": "Feito",
+            "tone": "good"
+          },
+          {
+            "label": "Política de cancelamento",
+            "value": "Pendente",
+            "tone": "warn"
+          },
+          {
+            "label": "Mapa de acesso",
+            "value": "Pendente",
+            "tone": "warn"
+          }
+        ],
+        "steps": [],
+        "next": ""
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1049,
+        "completion_tokens": 187,
+        "total_tokens": 1236,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 71
+        }
+      }
+    },
+    {
+      "id": "checklist_02",
+      "expected": "checklist",
+      "predicted": "checklist",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 4.85,
+      "spec_num_count": 2,
+      "invented_numbers": [],
+      "spec": {
+        "kind": "checklist",
+        "title": "Revisão da bicicleta antes do feriado",
+        "big": "2 tarefas",
+        "items": [
+          {
+            "label": "Trocar corrente",
+            "value": "Feito",
+            "tone": "good"
+          },
+          {
+            "label": "Sangrar freio traseiro",
+            "value": "Feito",
+            "tone": "good"
+          },
+          {
+            "label": "Calibrar suspensão 95 psi",
+            "value": "Pendente",
+            "tone": "warn"
+          },
+          {
+            "label": "Apertar raios roda traseira",
+            "value": "Pendente",
+            "tone": "warn"
+          },
+          {
+            "label": "Conferir kit de remendo",
+            "value": "Feito",
+            "tone": "good"
+          }
+        ],
+        "steps": [],
+        "next": ""
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1052,
+        "completion_tokens": 379,
+        "total_tokens": 1431,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 250
+        }
+      }
+    },
+    {
+      "id": "checklist_03",
+      "expected": "checklist",
+      "predicted": "checklist",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 6.36,
+      "spec_num_count": 2,
+      "invented_numbers": [],
+      "spec": {
+        "kind": "checklist",
+        "title": "Preparo da oficina de áudio",
+        "big": "Pendente",
+        "items": [
+          {
+            "label": "Espuma acústica",
+            "value": "Feito",
+            "tone": "good"
+          },
+          {
+            "label": "Microfone condensador",
+            "value": "Feito",
+            "tone": "good"
+          },
+          {
+            "label": "Preset de voz",
+            "value": "Bloqueado",
+            "tone": "bad"
+          },
+          {
+            "label": "Vinheta de 15 s",
+            "value": "Pendente",
+            "tone": "warn"
+          }
+        ],
+        "steps": [],
+        "next": "Comprar cabo XLR de 3 m amanhã"
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1043,
+        "completion_tokens": 443,
+        "total_tokens": 1486,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 333
+        }
+      }
+    },
+    {
+      "id": "incident_01",
+      "expected": "incident",
+      "predicted": "incident",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 4.61,
+      "spec_num_count": 4,
+      "invented_numbers": [],
+      "spec": {
+        "kind": "incident",
+        "title": "Incidente servidor de mídia",
+        "big": "24 min",
+        "items": [
+          {
+            "label": "Sintoma",
+            "value": "Tela travada",
+            "tone": "bad"
+          },
+          {
+            "label": "Causa raiz",
+            "value": "Log 18 GB",
+            "tone": "bad"
+          },
+          {
+            "label": "Impacto",
+            "value": "24 min offline",
+            "tone": "warn"
+          },
+          {
+            "label": "Correção",
+            "value": "Limite 500 MB",
+            "tone": "good"
+          }
+        ],
+        "steps": [],
+        "next": ""
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1062,
+        "completion_tokens": 357,
+        "total_tokens": 1419,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 254
+        }
+      }
+    },
+    {
+      "id": "incident_02",
+      "expected": "incident",
+      "predicted": "incident",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 3.41,
+      "spec_num_count": 3,
+      "invented_numbers": [],
+      "spec": {
+        "kind": "incident",
+        "title": "Falha na irrigação da horta",
+        "big": "2 dias",
+        "items": [
+          {
+            "label": "Sintoma",
+            "value": "válvulas não abriram",
+            "tone": "bad"
+          },
+          {
+            "label": "Causa raiz",
+            "value": "sensor travou 99%",
+            "tone": "warn"
+          },
+          {
+            "label": "Impacto",
+            "value": "3 canteiros secos",
+            "tone": "warn"
+          },
+          {
+            "label": "Correção",
+            "value": "sensor trocado, caixa vedada",
+            "tone": "good"
+          }
+        ],
+        "steps": [],
+        "next": ""
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1060,
+        "completion_tokens": 255,
+        "total_tokens": 1315,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 144
+        }
+      }
+    },
+    {
+      "id": "incident_03",
+      "expected": "incident",
+      "predicted": "incident",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 4.84,
+      "spec_num_count": 5,
+      "invented_numbers": [],
+      "spec": {
+        "kind": "incident",
+        "title": "Falha sincronização de fotos",
+        "big": "310 falhas",
+        "items": [
+          {
+            "label": "Sintoma",
+            "value": "310 falhas",
+            "tone": "bad"
+          },
+          {
+            "label": "Causa raiz",
+            "value": "Token expirou",
+            "tone": "warn"
+          },
+          {
+            "label": "Impacto",
+            "value": "22:00–23:15",
+            "tone": "warn"
+          },
+          {
+            "label": "Correção",
+            "value": "Renovação+alerta",
+            "tone": "good"
+          }
+        ],
+        "steps": [],
+        "next": "Alerta para avisar 24 h antes de vencer"
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1062,
+        "completion_tokens": 349,
+        "total_tokens": 1411,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 225
+        }
+      }
+    },
+    {
+      "id": "before_after_01",
+      "expected": "before_after",
+      "predicted": "before_after",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 3.47,
+      "spec_num_count": 7,
+      "invented_numbers": [],
+      "spec": {
+        "kind": "before_after",
+        "title": "Otimização de imagens portfólio",
+        "big": "-81%",
+        "items": [
+          {
+            "label": "Tamanho total",
+            "value": "480 MB → 92 MB",
+            "tone": "good"
+          },
+          {
+            "label": "Carregamento da capa",
+            "value": "4,2 s → 0,9 s",
+            "tone": "good"
+          },
+          {
+            "label": "Nota de desempenho",
+            "value": "68 → 97",
+            "tone": "good"
+          },
+          {
+            "label": "Perda visual",
+            "value": "nenhuma notada",
+            "tone": "good"
+          }
+        ],
+        "steps": [],
+        "next": ""
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1051,
+        "completion_tokens": 261,
+        "total_tokens": 1312,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 142
+        }
+      }
+    },
+    {
+      "id": "before_after_02",
+      "expected": "before_after",
+      "predicted": "before_after",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 2.85,
+      "spec_num_count": 9,
+      "invented_numbers": [],
+      "spec": {
+        "kind": "before_after",
+        "title": "Alívio de peso da bike",
+        "big": "13,4→11,8kg",
+        "items": [
+          {
+            "label": "Peso total",
+            "value": "13,4 → 11,8 kg",
+            "tone": "good"
+          },
+          {
+            "label": "Garfo",
+            "value": "2,4 → 1,5 kg",
+            "tone": "good"
+          },
+          {
+            "label": "Par de pneus",
+            "value": "1,7 → 1,2 kg",
+            "tone": "good"
+          },
+          {
+            "label": "Investimento total",
+            "value": "R$ 1.450",
+            "tone": "neutral"
+          }
+        ],
+        "steps": [],
+        "next": ""
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1064,
+        "completion_tokens": 180,
+        "total_tokens": 1244,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 53
+        }
+      }
+    },
+    {
+      "id": "dependencies_01",
+      "expected": "dependencies",
+      "predicted": "dependencies",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 5.15,
+      "spec_num_count": 0,
+      "invented_numbers": [],
+      "spec": {
+        "kind": "dependencies",
+        "title": "Dependências da reforma",
+        "big": "Porcelanato",
+        "items": [
+          {
+            "label": "Piso pronto",
+            "value": "→ marcenaria",
+            "tone": "neutral"
+          },
+          {
+            "label": "Marcenaria instalada",
+            "value": "→ bancada pedra",
+            "tone": "neutral"
+          },
+          {
+            "label": "Pedra instalada",
+            "value": "→ cooktop e cuba",
+            "tone": "neutral"
+          },
+          {
+            "label": "Gargalo atual",
+            "value": "Porcelanato",
+            "tone": "warn"
+          }
+        ],
+        "steps": [],
+        "next": ""
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1044,
+        "completion_tokens": 339,
+        "total_tokens": 1383,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 234
+        }
+      }
+    },
+    {
+      "id": "dependencies_02",
+      "expected": "dependencies",
+      "predicted": "dependencies",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 7.9,
+      "spec_num_count": 1,
+      "invented_numbers": [
+        {
+          "field": "big",
+          "token": "1",
+          "normalized": "1"
+        }
+      ],
+      "spec": {
+        "kind": "dependencies",
+        "title": "Ordem dos módulos do app",
+        "big": "Parser 1º",
+        "items": [
+          {
+            "label": "Parser Markdown",
+            "value": "Bloqueador",
+            "tone": "bad"
+          },
+          {
+            "label": "Banco de busca",
+            "value": "Dep. do parser",
+            "tone": "warn"
+          },
+          {
+            "label": "Painel de tags",
+            "value": "Dep. do banco",
+            "tone": "warn"
+          },
+          {
+            "label": "Exportação PDF",
+            "value": "Parser + temas",
+            "tone": "warn"
+          }
+        ],
+        "steps": [
+          "Parser Markdown -> Banco de busca",
+          "Banco de busca -> Painel de tags",
+          "Parser + temas -> Exportação PDF"
+        ],
+        "next": ""
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1035,
+        "completion_tokens": 475,
+        "total_tokens": 1510,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 351
+        }
+      }
+    },
+    {
+      "id": "poster_01",
+      "expected": "poster",
+      "predicted": "poster",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 3.26,
+      "spec_num_count": 3,
+      "invented_numbers": [],
+      "spec": {
+        "kind": "poster",
+        "title": "Síntese pesquisa visuais locais",
+        "big": "100%",
+        "items": [
+          {
+            "label": "JSON curto 6 campos",
+            "value": "100% acerto",
+            "tone": "good"
+          },
+          {
+            "label": "Imagem inteira",
+            "value": "erra letras",
+            "tone": "bad"
+          },
+          {
+            "label": "Melhor saída",
+            "value": "texto nativo + imagem sob demanda",
+            "tone": "neutral"
+          }
+        ],
+        "steps": [],
+        "next": ""
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1047,
+        "completion_tokens": 186,
+        "total_tokens": 1233,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 97
+        }
+      }
+    },
+    {
+      "id": "poster_02",
+      "expected": "poster",
+      "predicted": "poster",
+      "valid_json": true,
+      "kind_ok": true,
+      "seconds": 4.26,
+      "spec_num_count": 5,
+      "invented_numbers": [
+        {
+          "field": "title",
+          "token": "3",
+          "normalized": "3"
+        },
+        {
+          "field": "big",
+          "token": "3",
+          "normalized": "3"
+        }
+      ],
+      "spec": {
+        "kind": "poster",
+        "title": "Sono e foco: 3 hábitos",
+        "big": "3 hábitos",
+        "items": [
+          {
+            "label": "Dormir antes das 23h",
+            "value": "clareza matinal",
+            "tone": "good"
+          },
+          {
+            "label": "Cortar café após 14h",
+            "value": "zero despertares",
+            "tone": "good"
+          },
+          {
+            "label": "Caminhar 20 min sol",
+            "value": "ritmo firme",
+            "tone": "good"
+          }
+        ],
+        "steps": [],
+        "next": ""
+      },
+      "raw": null,
+      "error": null,
+      "usage": {
+        "prompt_tokens": 1055,
+        "completion_tokens": 312,
+        "total_tokens": 1367,
+        "prompt_tokens_details": {
+          "cached_tokens": 960,
+          "prefix_tokens": 960,
+          "state_source": "disk",
+          "lost_state": false,
+          "reuse_end": "prefix_end",
+          "reuse_end_tokens": 960
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 216
+        }
+      }
+    }
+  ]
+}

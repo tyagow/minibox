@@ -2,17 +2,17 @@ import MiniBoxCore
 import SwiftUI
 
 enum SettingsLook {
-    static let canvas = Color(red: 0.043, green: 0.051, blue: 0.071)
+    static let canvas = MiniBoxTheme.Obsidian.canvas
     static let card = Color(red: 0.086, green: 0.102, blue: 0.137)
     static let raised = Color(red: 0.15, green: 0.17, blue: 0.22)
     static let selected = Color(red: 0.176, green: 0.204, blue: 0.263)
-    static let ink = Color(red: 0.929, green: 0.945, blue: 0.969)
+    static let ink = MiniBoxTheme.Obsidian.ink
     static let muted = Color(red: 0.64, green: 0.675, blue: 0.735)
     static let line = Color.white.opacity(0.09)
     static let edge = Color.white.opacity(0.13)
-    static let good = Color(red: 0.204, green: 0.827, blue: 0.6)
+    static let good = MiniBoxTheme.actionToken(for: .primaryMint).backgroundColor
     static let amber = Color(red: 0.961, green: 0.753, blue: 0.306)
-    static let dark = Color(red: 0.027, green: 0.063, blue: 0.075)
+    static let dark = MiniBoxTheme.Obsidian.darkInk
     @MainActor static let warning = MiniBoxTheme.actionToken(for: .warning).foregroundColor
 }
 
@@ -36,11 +36,12 @@ struct SettingsButtonStyle: ButtonStyle {
                 .foregroundStyle(ink)
                 .padding(.horizontal, 11)
                 .frame(minWidth: 28 * scale.text, minHeight: max(28, 27 * scale.text))
-                .background(fill, in: RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(style.kind == .normal ? SettingsLook.edge : .clear))
+                .background(fill, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control))
+                .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control).strokeBorder(style.kind == .normal ? SettingsLook.edge : .clear))
                 .brightness(configuration.isPressed ? -0.08 : isHovering && isEnabled ? 0.06 : 0)
                 .opacity(isEnabled ? 1 : 0.5)
-                .contentShape(RoundedRectangle(cornerRadius: 7))
+                .miniBoxFocusRing(cornerRadius: MiniBoxTheme.Radius.control)
+                .contentShape(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control))
                 .onHover { isHovering = $0 }
         }
 
@@ -221,14 +222,14 @@ private struct SettingControlView: View {
         }
         .buttonStyle(SettingsButtonStyle(kind: button.style))
         .disabled(!button.isEnabled)
-        .help(button.help ?? button.title)
-        .accessibilityLabel(button.title.isEmpty ? button.help ?? entry.title : "\(button.title), \(entry.title)")
+        .miniBoxIconLabel(name: button.help ?? (button.title.isEmpty ? entry.title : button.title))
+        .accessibilityValue(entry.title)
     }
 
     private func disclose(_ open: String, _ close: String) -> some View {
         let isOpen = navigation.opened == entry.id
         return Button {
-            withAnimation(reduceMotion ? nil : .spring(duration: 0.28)) { navigation.opened = isOpen ? nil : entry.id }
+            withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.settle) { navigation.opened = isOpen ? nil : entry.id }
         } label: {
             // Both words keep their place, so the row does not move when the word changes.
             ZStack {
@@ -278,7 +279,7 @@ struct SettingSegments: View {
                         .frame(minHeight: max(28, 25 * scale.text))
                         .background {
                             if isSelected {
-                                RoundedRectangle(cornerRadius: 6).fill(Color(red: 0.24, green: 0.275, blue: 0.35))
+                                RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.small).fill(Color(red: 0.24, green: 0.275, blue: 0.35))
                                     .matchedGeometryEffect(id: "selected", in: selection)
                             }
                         }
@@ -289,9 +290,9 @@ struct SettingSegments: View {
             }
         }
         .padding(2)
-        .background(SettingsLook.canvas, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(SettingsLook.line))
-        .animation(reduceMotion ? nil : .spring(duration: 0.25), value: choice.selected)
+        .background(SettingsLook.canvas, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control))
+        .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control).strokeBorder(SettingsLook.line))
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.pop, value: choice.selected)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
     }
@@ -312,7 +313,7 @@ struct SettingsSwitch: ToggleStyle {
                 }
                 .frame(minWidth: 40, minHeight: max(28, height))
                 .contentShape(Rectangle())
-                .animation(reduceMotion ? nil : .spring(duration: 0.22), value: configuration.isOn)
+                .animation(reduceMotion ? nil : MiniBoxTheme.Motion.pop, value: configuration.isOn)
         }
         .buttonStyle(.plain)
         .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
@@ -383,8 +384,8 @@ struct FieldLook: ViewModifier {
     func body(content: Content) -> some View {
         content.textFieldStyle(.plain).labelsHidden().font(scale.font(12.5))
             .padding(.horizontal, 9).frame(minHeight: max(28, 27 * scale.text))
-            .background(SettingsLook.canvas, in: RoundedRectangle(cornerRadius: 7))
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(isFocused ? SettingsLook.ink.opacity(0.5) : SettingsLook.edge))
+            .background(SettingsLook.canvas, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control))
+            .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control).strokeBorder(isFocused ? SettingsLook.ink.opacity(0.5) : SettingsLook.edge))
     }
 }
 
@@ -407,8 +408,8 @@ private struct NoteField: View {
             .lineLimit(3...8)
             .textFieldStyle(.plain).font(scale.font(12.5)).focused($isFocused)
             .padding(10)
-            .background(SettingsLook.canvas, in: RoundedRectangle(cornerRadius: 7))
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(isFocused ? SettingsLook.ink.opacity(0.5) : SettingsLook.edge))
+            .background(SettingsLook.canvas, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control))
+            .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control).strokeBorder(isFocused ? SettingsLook.ink.opacity(0.5) : SettingsLook.edge))
             .onChange(of: text) { save(text) }
             .accessibilityLabel(label)
     }

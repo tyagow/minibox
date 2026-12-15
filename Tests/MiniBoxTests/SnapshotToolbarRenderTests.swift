@@ -1,12 +1,13 @@
 import AppKit
 import CoreGraphics
 import Foundation
+@testable import MiniBoxCore
 @testable import SnapShotTool
 import SwiftUI
 import Testing
 
 @MainActor
-@Suite("Snapshot Toolbar, Instant Tooltips & Inline IA Deck")
+@Suite("Snapshot Toolbar, Tooltips & Inline IA Deck")
 struct SnapshotToolbarRenderTests {
 
     private func makeDummyImage() -> CGImage {
@@ -21,20 +22,24 @@ struct SnapshotToolbarRenderTests {
         return ctx.makeImage()!
     }
 
-    @Test("Toolbar renders instant Obsidian hover tooltip above the bar with Vision count")
+    @Test("Toolbar renders the shared Obsidian hover tooltip above the bar with Vision count")
     func toolbarWithHoverTooltipRenders() async throws {
         let state = CaptureToolbarState()
         state.activeTool = .pen
         state.smartGeometryEnabled = true
         state.visionElementCount = 12
-        state.hoveredTooltip = CaptureHoverTooltip(
+        let tip = CaptureHoverTooltip(
             "Caneta",
             keycap: "P",
             detail: "Traço smooth + converte formas automaticamente (segure Ctrl p/ livre)"
         )
 
+        let pill = MiniBoxTooltipPill(text: tip.text, maxWidth: 360)
+        let size = NSHostingView(rootView: pill.environment(\.miniboxScale, MiniBoxScaleMetrics(text: 1.44, density: .xl))).fittingSize
+        #expect(size.width == 360)
+        #expect(size.height > 44)
         let img = try await SnapshotStudioChatViewTests.renderPNG(VStack(spacing: 10) {
-            if let tip = state.hoveredTooltip { CaptureTooltipPill(tip: tip) }
+            pill
             FloatingToolbarView(state: state, compact: false)
         }, name: "snapshot-toolbar-hover-tooltip")
         #expect(img.width >= 600)
@@ -51,17 +56,10 @@ struct SnapshotToolbarRenderTests {
         state.stepBadgeCount = 3
         state.stitchedCount = 1
         state.relocationCount = 1
-        state.hoveredTooltip = CaptureHoverTooltip(
-            "Estúdio IA ao vivo",
-            keycap: "K",
-            detail: "Chat com voz + seletor de provider para editar, anotar, criar imagens e usar superpoderes"
-        )
-
         let barImg = try await SnapshotStudioChatViewTests.renderPNG(FloatingToolbarView(state: state, compact: false), name: "snapshot-toolbar-studio-active")
         #expect(barImg.width >= 600)
         #expect(barImg.height < 300)
         #expect(state.metadata == "9 elementos · 1 costura · 1 movido")
-        state.hoveredTooltip = nil
         let resting = NSHostingView(rootView: FloatingToolbarView(state: state, compact: false))
         #expect(resting.fittingSize.height < 85)
 

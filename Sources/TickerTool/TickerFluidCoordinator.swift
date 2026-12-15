@@ -5,15 +5,9 @@ import SwiftUI
 /// Bridges `TickerHUDController` to `FluidSceneCoordinator` for Modo Livre (`Faixa` + `Leitura` + `Lente`).
 @MainActor
 final class TickerFluidCoordinator {
-    private static let stripOriginKey = "minibox.ticker.fluidStripOrigin"
-    private static let stripWidthKey = "minibox.ticker.fluidStripWidth"
-
     private weak var controller: TickerHUDController?
-    private let defaults: UserDefaults
     let scene: FluidSceneCoordinator
 
-    private var savedStripOrigin: CGPoint?
-    private var savedStripWidth: CGFloat?
     private var readingItemID: UUID?
     private var activeLensKind: FluidLensKind?
     private var lensDockedInlineIDs: Set<UUID> = []
@@ -31,15 +25,9 @@ final class TickerFluidCoordinator {
         scene.frame(for: .reading) ?? scene.frame(for: .strip)
     }
 
-    init(controller: TickerHUDController, defaults: UserDefaults, scene: FluidSceneCoordinator) {
+    init(controller: TickerHUDController, scene: FluidSceneCoordinator) {
         self.controller = controller
-        self.defaults = defaults
         self.scene = scene
-        if let raw = defaults.string(forKey: Self.stripOriginKey) {
-            savedStripOrigin = NSPointFromString(raw)
-        }
-        let w = defaults.double(forKey: Self.stripWidthKey)
-        if w >= 340 { savedStripWidth = CGFloat(w) }
     }
 
     var isVisible: Bool {
@@ -61,8 +49,8 @@ final class TickerFluidCoordinator {
     func showStrip(userInitiated: Bool) {
         guard let controller, controller.place == .floating, NSApp != nil else { return }
         let pointerVisible = activeVisibleFrame()
-        let existingOrSavedAnchor: CGRect? = scene.frame(for: .strip)
-            ?? savedStripOrigin.map { CGRect(origin: $0, size: CGSize(width: savedStripWidth ?? 532, height: 50)) }
+        let saved = scene.savedFrame(for: .strip)
+        let existingOrSavedAnchor = scene.frame(for: .strip) ?? saved
         let anchorOnPointerScreen = existingOrSavedAnchor.map {
             pointerVisible.contains(CGPoint(x: $0.midX, y: $0.midY))
         } ?? false
@@ -70,15 +58,15 @@ final class TickerFluidCoordinator {
             ? pointerVisible
             : visibleFrame(anchoredTo: existingOrSavedAnchor)
         var size = FluidSpatialLayout.preferredSize(for: .strip, scale: controller.config.displayScale.metrics)
-        if let savedStripWidth {
+        if let savedStripWidth = saved?.width {
+            size.height = max(size.height, min(64, saved?.height ?? 0))
             size.width = min(FluidSpatialLayout.maxSize(for: .strip, in: visible).width, max(340, savedStripWidth))
         }
         let origin: CGPoint
         if userInitiated && !anchorOnPointerScreen {
             origin = CGPoint(x: (visible.midX - size.width / 2).rounded(), y: (visible.maxY - size.height - 14).rounded())
-            saveStripOrigin(origin)
-        } else if let saved = savedStripOrigin,
-                  NSScreen.screens.contains(where: { $0.frame.contains(CGPoint(x: saved.x + size.width * 0.5, y: saved.y + size.height * 0.5)) }) {
+        } else if let saved = existingOrSavedAnchor?.origin,
+                  MiniBoxWindowPlacement.owner(of: CGRect(origin: saved, size: size), screens: MiniBoxWindowPlacement.screens) != nil {
             origin = saved
         } else {
             origin = CGPoint(x: (visible.midX - size.width / 2).rounded(), y: (visible.maxY - size.height - 14).rounded())
@@ -91,16 +79,9 @@ final class TickerFluidCoordinator {
             focusPolicy: .passive,
             accessibilityTitle: "Radar — Faixa",
             isProtected: false,
-            isManuallyPositioned: savedStripOrigin != nil,
-            isManuallyResized: savedStripWidth != nil,
+            isManuallyPositioned: saved != nil,
+            isManuallyResized: saved != nil,
             profile: userInitiated ? .reposition : .bloom,
-            onManualMove: { [weak self] moved in
-                self?.saveStripOrigin(moved.origin)
-            },
-            onManualResize: { [weak self] resized in
-                self?.saveStripWidth(resized.width)
-                self?.saveStripOrigin(resized.origin)
-            },
             content: TickerFluidStripView(
                 controller: controller,
                 onResizeBegin: { [weak self] in self?.scene.beginResize(role: .strip) },
@@ -170,7 +151,7 @@ final class TickerFluidCoordinator {
         let perspective = controller.handsFree.effectivePerspective(for: item)
         if isNewItem {
             controller.handsFree.cancelWhisper()
-            drawerOpen = false
+            drawerOpen = true
             originalExpanded = Self.opensOriginalExpanded(perspective, item: item)
             readingFrameBeforeMaximize = nil
         }
@@ -282,8 +263,7 @@ final class TickerFluidCoordinator {
                 controller: controller,
                 itemID: item.id,
                 onOpenTheater: { [weak controller] in
-                    guard let controller else { return }
-                    TickerTheaterWindowController.shared.open(item: item, controller: controller)
+                    controller?.openTheater(item)
                 },
                 onResizeBegin: { [weak self] in self?.scene.beginResize(role: .lens) },
                 onResize: { [weak self] frame in self?.scene.continueResize(role: .lens, frame: frame) },
@@ -365,9 +345,9 @@ final class TickerFluidCoordinator {
     }
 
     func resetPosition() {
-        defaults.removeObject(forKey: Self.stripOriginKey)
-        savedStripOrigin = nil
+        scene.resetFrame(for: .strip)
         if scene.isVisible(.strip) {
+            scene.dismiss(role: .strip, immediate: true)
             showStrip(userInitiated: true)
             if let id = readingItemID, let item = controller?.store.items.first(where: { $0.id == id }) {
                 openReading(for: item)
@@ -432,11 +412,7 @@ final class TickerFluidCoordinator {
             toggleMaximizeReading()
             return true
         }
-        if mods == [.command, .shift], key == "t",
-           let item = controller.store.items.first(where: { $0.id == controller.state.selectedItemID }) {
-            TickerTheaterWindowController.shared.open(item: item, controller: controller)
-            return true
-        }
+        // ⌘⇧T is the window-level `tickerTheaterShortcut` of the reading view, the same as every Radar window.
         return false
     }
 
@@ -464,29 +440,11 @@ final class TickerFluidCoordinator {
 
     // MARK: - Helpers
 
-    private func saveStripOrigin(_ origin: CGPoint) {
-        savedStripOrigin = origin
-        defaults.set(NSStringFromPoint(origin), forKey: Self.stripOriginKey)
-    }
-
-    private func saveStripWidth(_ width: CGFloat) {
-        savedStripWidth = width
-        defaults.set(Double(width), forKey: Self.stripWidthKey)
-    }
-
     private func visibleFrame(anchoredTo rect: CGRect?) -> CGRect {
         guard NSApp != nil else { return CGRect(x: 0, y: 0, width: 1440, height: 900) }
-        if let rect {
-            let center = CGPoint(x: rect.midX, y: rect.midY)
-            if let match = NSScreen.screens.first(where: { $0.frame.contains(center) }) {
-                return match.visibleFrame
-            }
-            if let bestOverlap = NSScreen.screens
-                .map({ ($0, $0.frame.intersection(rect)) })
-                .filter({ !$0.1.isNull && !$0.1.isEmpty })
-                .max(by: { ($0.1.width * $0.1.height) < ($1.1.width * $1.1.height) })?.0 {
-                return bestOverlap.visibleFrame
-            }
+        // MiniBoxWindowPlacement: the monitor showing at least 40 % of it, else the pointer's monitor.
+        if let rect, let owner = MiniBoxWindowPlacement.owner(of: rect, screens: MiniBoxWindowPlacement.screens) {
+            return owner
         }
         return activeVisibleFrame()
     }

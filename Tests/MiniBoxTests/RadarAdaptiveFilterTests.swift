@@ -36,7 +36,8 @@ struct RadarAdaptiveFilterTests {
         let reader = TickerReader(cacheURL: file) { _, _ in
             #"{"veredito":"ruido","frase":"Deploy de rotina","motivo":"rotina","falta":[],"fatos":[],"trecho":"Deploy finalizado em staging"}"#
         }
-        _ = await reader.waitForReading(item, seconds: 8)
+        reader.read(item)
+        await reader.worker?.value
         #expect(reader.placement(item) == .filtered)
 
         reader.setRescued(true, item)
@@ -47,10 +48,14 @@ struct RadarAdaptiveFilterTests {
         #expect(reader.filterStats.rescuedCount == 1)
 
         // Persists across restart and remains removable
+        await reader.cacheWrite?.value
         let reloaded = TickerReader(cacheURL: file)
-        #expect(reloaded.rules.count == 1)
+        let cacheBytes = (try? Data(contentsOf: file))?.count ?? -1
+        #expect(reloaded.rules.count == 1, "cache file bytes: \(cacheBytes)")
         #expect(reloaded.isRescued(item))
-        let removed = reloaded.removeRule(id: reloaded.rules[0].id)
+        // A missing rule must fail this test, not crash the whole run.
+        let learned = try #require(reloaded.rules.first)
+        let removed = reloaded.removeRule(id: learned.id)
         #expect(removed != nil)
         #expect(reloaded.rules.isEmpty)
     }

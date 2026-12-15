@@ -1,0 +1,216 @@
+# Builds do Veto
+
+Uma entrada por build instalado neste Mac, o mais novo em cima. O Veto mostra esta lista em
+**Ajustes → Versão → O que mudou** (também no menu **Novidades…**).
+
+Regra para quem instala (pessoa ou IA):
+
+1. Antes de `./scripts/build-app.sh --install`, escreva em **Próximo build** o que muda para o Tiago
+   e como testar. Frases curtas, em português, sem nome de arquivo nem código.
+2. O `--install` troca "Próximo build" por "Build N · data", põe um "Próximo build" vazio em cima e
+   coloca o arquivo dentro do app. Faça commit do `docs/BUILDS.md` junto com o resto.
+3. Depois de instalar, mande a entrada no Radar (`ticker_post`, `message_type: "report"`).
+
+Formato de cada entrada: `### O que mudou` com itens `- `, e `### Como testar` com passos `1. `.
+
+## Próximo build
+
+### O que mudou
+
+### Como testar
+
+## Build 520 · 15/12/2026 14:13
+
+### O que mudou
+
+- Radar, modo Foco: o topo agora é uma linha só, como no desenho escolhido. À esquerda fica o nome da seção ("Precisa de você", ou "Vale saber" quando só há novidades), depois "1 de 3" com as setas, e os modos do Radar na mesma altura. Saiu a frase "Um item por vez · ← → para passar, Return para abrir"; as teclas aparecem ao passar o mouse sobre o nome e sobre "1 de 3".
+- Radar, modo Foco: em janela pequena ou com letra grande, os botões de modo não ficam mais em cima do canto do cartão da frente.
+- Radar, modo Foco: os cartões dos lados somem suavemente por baixo do cartão da frente. Antes, a borda deles aparecia através do vidro do cartão da frente, como um segundo quadro.
+- Radar, modo Foco: uma resposta que está esperando os 4 segundos para ser enviada aparece num cartão do lado como uma linha só, "Enviando “Apagar”…". Antes, a barra inteira com "Desfazer" ficava espremida em três linhas num cartão onde não dá para clicar. "Desfazer" continua no cartão da frente.
+
+### Como testar
+
+1. Abra o Radar com pelo menos três perguntas e aperte 3 (Foco). O topo é uma linha: "Precisa de você", "1 de 3" com setas e os modos do Radar, todos na mesma altura. Passe o mouse sobre "Precisa de você": aparecem as teclas.
+2. Deixe a janela com uns 1000 × 700 pontos e a letra em 144%: os modos do Radar ficam na linha do título, longe do cartão da frente.
+3. Olhe o lado direito do cartão da frente: não aparece mais nenhum quadro por trás do vidro.
+4. Clique numa resposta de uma pergunta e, antes de 4 segundos, aperte ← ou → para ela ir para o lado: o cartão do lado mostra só "Enviando …" numa linha. Volte com a outra seta e o "Desfazer" está no cartão da frente.
+
+## Build 515 · 15/12/2026 13:47
+
+### O que mudou
+
+- Estúdio: os dois botões de comparar, ao lado das versões, agora têm desenhos diferentes. "Antes e depois" é um quadro só, com metade preenchida e uma divisória com uma bolinha no meio. "Lado a lado" são dois quadros separados, cada um com uma montanha pequena. Os nomes ao passar o mouse continuam os mesmos.
+- Estúdio: o modo de comparar que está na tela fica aceso, com fundo e borda violeta, e o outro fica apagado.
+- Estúdio: com "Lado a lado" ligado, um clique em "Antes e depois" agora troca de modo. Antes, o clique não mudava nada na tela.
+- Estúdio: uma miniatura nunca aparece mais como um quadrado vazio. Enquanto a imagem carrega, ela mostra um quadro claro com um brilho suave que passa de um lado para o outro; quando a imagem chega, ela aparece com um esmaecer. Vale para as versões embaixo da imagem, para a Biblioteca, para a faixa fina da Biblioteca e para a Biblioteca que abre por cima da imagem em janela estreita.
+- Com "Reduzir movimento" ligado (Ajustes do Mac → Acessibilidade → Tela), o brilho fica parado no meio do quadro.
+- Uma imagem que não pode ser lida mostra o quadro claro com um desenho de foto, em vez de um quadrado escuro para sempre.
+
+### Como testar
+
+1. Abra o Estúdio com uma imagem que já tenha uma edição (v1). Ao lado das versões, compare os dois botões sem passar o mouse: um é um quadro com divisória e bolinha, o outro são dois quadros.
+2. Clique em "Antes e depois": ele fica aceso em violeta e a imagem mostra a divisória. Clique em "Lado a lado": ele acende, o outro apaga e a imagem mostra os dois quadros. Clique de novo em "Antes e depois": volta a divisória. Clique nele outra vez: a comparação fecha e os dois ficam apagados.
+3. Feche e abra o MiniBox e abra o Estúdio. Nas versões e na Biblioteca, cada miniatura aparece primeiro como um quadro claro com brilho e logo vira a imagem. Nenhuma fica como um quadrado escuro vazio.
+4. Deixe a janela estreita (menos de 900 pontos de largura), abra a Biblioteca pela faixa fina e veja o mesmo nas miniaturas que aparecem por cima da imagem.
+5. Ligue "Reduzir movimento" e abra o Estúdio de novo: o brilho das miniaturas que carregam fica parado.
+
+## Build 512 · 15/12/2026 13:24
+
+### O que mudou
+
+- Chat, visualizador em tela cheia: todo visual (imagem, gráfico, diagrama, página, SVG) tem na barra de cima o botão "Perguntar sobre isto". Ele manda uma pergunta sobre aquele visual para a mesma conversa, fecha o visualizador e deixa o cursor no campo do Chat, pronto para você escrever mais. Antes, num diagrama aberto em tela cheia, perguntar não funcionava.
+- No diagrama em tela cheia, "Explicar este ponto" (ao percorrer os passos) também pergunta na conversa, como já fazia dentro do Chat. Ele agora é um botão só com palavras.
+- Diagrama em tela cheia: botão "Ver código" ao lado de "Copiar o código". Ele troca o desenho pelo texto do diagrama, em letra de código, que dá para selecionar. Clique de novo para voltar ao desenho. Passar para outro visual com ← → volta sempre ao desenho.
+- Página e SVG em tela cheia: o zoom mostrado é sempre o zoom da página. Pinça, ⌘+, ⌘−, ⌘0 e os botões − % + mexem no mesmo número, em qualquer ordem. Antes os dois podiam se afastar: depois de uma pinça até 149,5%, o ⌘+ ia para 199% em vez de 150%.
+
+### Como testar
+
+1. No Chat, peça "desenhe um fluxograma da minha manhã". Passe o mouse no diagrama e clique no botão de expandir. Na barra de cima, passe o mouse nos ícones novos e leia "Ver código" e "Perguntar sobre isto".
+2. Clique "Ver código": aparece o texto do diagrama. Selecione uma linha com o mouse e copie. Clique de novo: o desenho volta.
+3. Clique "Perguntar sobre isto": o visualizador fecha, a pergunta aparece na conversa, a resposta chega e o cursor já está no campo do Chat.
+4. Peça "monte um SVG de um mapa simples" e abra em tela cheia. Faça pinça para aumentar um pouco, aperte ⌘+, faça pinça para diminuir, aperte ⌘−, clique no + da barra. Depois de cada passo, o número da barra bate com o tamanho que você vê. ⌘0 volta a 100%.
+
+## Build 508 · 15/12/2026 12:54
+
+### O que mudou
+
+- Teatro: em janela baixa ou com texto grande (1,44×), nada fica mais escondido embaixo do palco. Quando a pergunta e os dois cartões de baixo não cabem, os cartões "Sua IA cortou" e "A seguir" viram uma linha só, presa embaixo do palco: "Sua IA cortou 2 de 5 trechos · Ver tudo" e o botão "A seguir: O que aconteceu?". A pergunta rola acima dela, com uma borda suave que mostra que tem mais. A sugestão "Perguntar ao agente" continua no palco, logo abaixo da pergunta.
+- Teatro: em janela baixa, as cinco perguntas no alto ficam numa linha só (número e nome lado a lado). O nome inteiro aparece ao passar o mouse.
+- Teatro: em tela grande (1440 × 900) com texto normal, o palco fica igual a antes.
+- Teatro: enquanto o "Precisa de você" tem decisões sem resposta, o canto de baixo mostra só "Arquivar". O "OK, li" volta quando as decisões forem respondidas. Return só vale OK quando o botão aparece.
+- Teatro: "OK, li" agora passa ao próximo item, como o Arquivar, mas sem arquivar: o item fica no Radar, marcado como lido. No último item da lista o Teatro fica nele e mostra "OK · marcado como lido".
+- Teatro: ⌘Z depois do OK desfaz: o item volta a não lido (se estava assim) e volta ao palco. ⌘Z depois do Arquivar continua trazendo o item de volta.
+
+### Como testar
+
+1. Abra no Teatro (⌘⇧T) um relatório e deixe a janela em 1024 × 700, com texto em 1,44× (Ajustes). Os cartões de baixo viram uma linha só embaixo do palco. Clique "Ver tudo": abre o "Tudo". Volte e clique "A seguir": vai para a pergunta 2. Role a pergunta com o trackpad: tudo aparece.
+2. Na mesma janela, veja as cinco perguntas no alto numa linha; passe o mouse num nome cortado e leia o nome inteiro.
+3. Abra um relatório cuja IA encontrou decisões ("Precisa de você · 2" embaixo): no canto só há "Arquivar". Aperte Return: nada acontece. Responda e envie: o "OK, li" volta.
+4. Abra um relatório sem decisões que não seja o último da lista e clique "OK, li" (ou Return): o Teatro passa ao próximo item. Volte com ↑: o relatório está lá, lido.
+5. Logo depois de um OK, aperte ⌘Z: o relatório volta ao palco e fica não lido de novo.
+6. Vá ao último item da lista e clique "OK, li": o Teatro fica nele e mostra "OK · marcado como lido".
+
+## Build 502 · 15/12/2026 12:27
+
+### O que mudou
+
+- Teatro: responder agora mostra o que aconteceu. O clique numa resposta vira "Enviando … · envia em 4 s · Desfazer" no lugar do botão, igual ao Radar; Esc ou Desfazer cancela sem enviar nada. Depois aparece o recibo (enviado, entregue, a resposta do agente).
+- Teatro: num card que pede decisão, os botões do próprio card (por exemplo "Publicar" e "Adiar") ficam visíveis embaixo. Antes eles sumiam atrás da linha "Escreva para sua IA…".
+- Teatro: um relatório tem "OK, li" e "Arquivar" no canto de baixo. Return é OK; E ou ⌫ arquiva e passa para o próximo item; ⌘Z traz de volta.
+- Teatro: "Itens do Radar". Na barra de cima, uma bolinha por item do Radar, com a cor do estado (precisa de resposta, enviando, respondido, relatório) e "3 de 6". O ícone de lista ao lado de "10 s" troca a coluna da esquerda: em vez do ROTEIRO, a lista completa, "Precisa de você" primeiro e "Vale saber" depois. Clique num item ou use ↑ ↓ para trocar de item sem fechar o Teatro. O Teatro lembra a escolha.
+- Teatro: acabou o botão "Instalar" (ou outro nome inventado pela IA) no cartão "Sua IA cortou". Num relatório que não pede nada, o cartão sugere uma linha só: Perguntar ao agente: "Como eu testo isso?", escrita como você perguntaria ao agente. Um clique manda só essa pergunta, sem nome de botão na frente, com os 4 segundos para desfazer, e a sugestão some depois de enviada. O ✕ ao lado ("Esconder sugestão") tira a linha. Quando o card pede uma resposta, a sugestão não aparece.
+- Teatro: um relatório sem decisão não diz mais "Os botões ficam fixos embaixo até você responder.".
+
+### Como testar
+
+1. Abra no Teatro (⌘⇧T) um relatório que tem perguntas, escolha uma opção no "Precisa de você" e clique "Enviar": aparece "Enviando … Desfazer" por 4 s. Aperte Esc: nada vai. Repita e espere: aparece "Enviado".
+2. Abra no Teatro um card com botões (ex.: Publicar / Adiar): os botões estão embaixo; clique num e veja o Desfazer.
+3. Abra um relatório sem pergunta no Teatro: aperte Return e veja "OK · marcado como lido". Aperte E: o Teatro passa ao próximo item; ⌘Z traz o relatório de volta.
+4. No Teatro, aperte ↓ e ↑: o item troca sem fechar a janela. Clique no ícone de lista ao lado de "10 s": a coluna mostra "Itens do Radar". Feche e abra o Teatro de novo: a lista continua aberta.
+5. Abra no Teatro um relatório que não pede nada: no cartão "Sua IA cortou" há uma linha "Perguntar ao agente: …" e um ✕, sem "Instalar" e sem "Não precisa". Clique na linha: aparece o Desfazer de 4 s; espere e veja que o agente recebeu só a pergunta. Clique no ✕ num outro relatório: a linha some.
+
+## Build 496 · 15/12/2026 11:55
+
+### O que mudou
+
+- Chat em janela estreita com texto grande: nada mais fica cortado na direita. A sua pergunta, a imagem com o botão de expandir e a caixa de mensagem cabem na coluna.
+- A caixa de mensagem passa os ícones que não cabem para uma segunda linha, em vez de empurrar a janela.
+- A barra da página (Preview, Código, zoom) também quebra em duas linhas, e o botão de expandir fica sempre à vista, no canto.
+- O nome do modelo ganha a própria linha em vez de virar "R…o".
+
+### Como testar
+
+1. Em Ajustes, deixe o texto maior. Abra o Chat e estreite a janela até perto do mínimo.
+2. Mande uma imagem e pergunte algo sobre ela: a pergunta, a imagem e o botão de expandir cabem, sem nada cortado na direita.
+3. Peça "monte uma página com um gráfico": a barra da página quebra em duas linhas e o botão de expandir continua no canto.
+4. Olhe a caixa de mensagem: todos os ícones aparecem, em uma ou duas linhas.
+
+## Build 491 · 15/12/2026 11:48
+
+### O que mudou
+
+- Decisão de verdade: quando um card pede resposta, cada opção do card Decisão ganha um botão "Escolher". Clicar envia a resposta com os 4 segundos para desfazer, igual aos outros botões.
+- Se as opções do texto não batem com as respostas do card, os botões do card aparecem logo embaixo, em "O card pede uma resposta".
+- Relatório que só compara opções agora diz "Opções no relatório · só leitura · não pede resposta", e nada nele parece botão.
+- Os botões de vista do card (Placar, Decisão, Passos, Frases) ficaram só com texto e cantos retos, sem a pílula redonda com ícone.
+- "Arquivar tudo que não espera resposta" não leva mais os cards fixados. Antes ele arquivava cards fixados e ainda não lidos, e eles pareciam sumir.
+- Cada card arquivado agora registra quem arquivou e por qual botão, na linha do tempo do card.
+
+### Como testar
+
+1. Abra "Exemplo Decisão: Hostinger ou Vercel" no Radar: o card diz "Opções no relatório" e "só leitura", sem botão.
+2. Abra um card que pede uma decisão entre opções e clique em "Decisão": cada opção tem "Escolher"; clique numa e veja o Desfazer de 4 segundos.
+3. Aperte Desfazer: o card fica e nada é enviado.
+4. Fixe um card, depois use "Arquivar tudo que não espera resposta": o card fixado continua no Radar.
+
+## Build 483 · 15/12/2026 11:08
+
+### O que mudou
+
+- Radar no modo Foco: um relatório novo só aparece depois que a IA privada termina de ler. Antes ele aparecia e sumia um segundo depois, quando a IA o julgava ruído. Perguntas com botões continuam aparecendo na hora.
+- Chat: cada visual (gráfico, diagrama, página, SVG, imagem) tem um único botão "Expandir", no canto. Ele abre o mesmo visualizador em tela cheia do Radar, com zoom.
+- No visualizador do Chat: zoom com − % +, ⌘+ / ⌘− / ⌘0, arrastar a imagem, e as setas ← → passam para o próximo visual da conversa. Esc fecha o visualizador antes de qualquer outra coisa.
+- No Chat estreito, o botão de expandir da página não some mais da barra. Um clique duplo no visual também abre em tela cheia.
+- Respostas longas: o botão que antes também se chamava "Expandir" agora se chama "Ler em página grande".
+- Ajustes → Agentes: nova opção "Acordar só em algumas pastas". Você escolhe uma pasta e só as conversas do Claude Code abertas nela acordam com a sua resposta. Vem desligada; nada foi ligado neste Mac.
+
+### Como testar
+
+1. Deixe o Radar no Foco e peça a um agente um relatório. Ele aparece uma vez e fica, ou não aparece se a IA achar que é ruído. Não pisca mais.
+2. No Chat, peça "monte uma página com um gráfico". Passe o mouse no canto do visual e clique no botão de expandir.
+3. No visualizador, use ⌘+ e ⌘−, depois aperte Esc: ele fecha e o Chat volta como estava.
+4. Com dois visuais na mesma conversa, abra um e use as setas ← → para trocar.
+5. Estreite a janela do Chat: o botão de expandir continua visível.
+6. Abra Ajustes → Agentes. Em "Neste Mac" aparece "Acordar só em algumas pastas", com "Nenhuma pasta". Só confira; não precisa ligar.
+
+## Build 473 · 15/12/2026 10:56
+
+### O que mudou
+
+- Novidades agora mostra cada build instalado neste Mac: o que mudou e como testar, o mais novo em cima.
+- A partir deste build, toda instalação registra a sua entrada sozinha e manda o resumo no Radar.
+- Os cards animados (Placar, Decisão, Passos) agora aparecem logo ao abrir um relatório, em cima do Resumo. Antes só apareciam no fim do Original.
+- "Nenhum erro" e "sem falhas" aparecem como notícia boa, não como alerta vermelho.
+
+### Como testar
+
+1. Abra o menu do Veto e clique em Novidades.
+2. Em "Builds neste Mac", o build de cima tem a marca "instalado".
+3. Leia "Como testar" desse build e siga os passos.
+4. No Radar, abra "Teste dos cards: Placar, Decisão e Passos": o anel 38 de 40 aparece em cima, sem clicar em nada.
+5. Clique em Decisão e em Passos, nos botões logo acima do card.
+
+## Build 469 · 15/12/2026 09:46
+
+### O que mudou
+
+- Radar: as teclas 1 a 5 trocam a vista (Lista, Colunas, Foco, Novidades, Caminhos) também na janela principal.
+- Esc fecha uma coisa por vez: primeiro o visual ampliado, depois cancela a escolha que você acabou de clicar, depois volta.
+- Depois de clicar numa resposta, você tem 4 segundos para desfazer. Nada é enviado nesse tempo.
+- Visual de um card abre grande, com zoom, e ocupa a largura toda do card.
+- Estúdio: o painel da direita perdeu os botões redondos com ícone e texto. Abas só com texto, botões em 2 colunas.
+- iPhone: botões só com texto, folha "Comentar", e cards vencidos ou sem opções podem ser arquivados.
+
+### Como testar
+
+1. Abra o Radar na janela principal e aperte 1, 2, 3, 4 e 5: a vista muda a cada tecla.
+2. Abra um card com visual e clique no visual: ele abre grande. Aperte Esc: só o visual fecha.
+3. Clique numa resposta de um card e logo em seguida aperte Esc ou clique em Desfazer: o card fica e nada é enviado.
+4. Abra o Estúdio e veja o painel da direita: nenhum botão redondo com ícone e texto juntos.
+
+## Build 452 · 15/12/2026 08:23
+
+### O que mudou
+
+- Cards animados no Radar, sem custo: Placar (anel com a nota, como "38 de 40"), Decisão (opções lado a lado com a recomendada marcada) e Passos (linha ligando as etapas).
+- Cada item desses cards vem de uma frase do relatório. Clicar no item mostra a frase.
+- Ajustes → Agentes: um interruptor para o Veto acordar a IA quando você responde. Vem desligado.
+- Cada sessão de IA ganhou um botão de reiniciar, que pede confirmação antes.
+- Radar: as vistas foram para um seletor no canto de cima à direita. A vista Filtro saiu; os filtrados ficam no fim da Lista.
+
+### Como testar
+
+1. No Radar, abra o relatório "Teste dos cards: Placar, Decisão e Passos".
+2. Veja o anel encher até 38 de 40. Clique em Decisão e depois em Passos.
+3. Clique num item de qualquer card: a frase de onde ele saiu aparece.
+4. Abra Ajustes → Agentes e procure o interruptor de acordar a IA e o botão de reiniciar sessão.

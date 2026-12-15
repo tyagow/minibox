@@ -27,13 +27,21 @@ final class ChatWindowState {
     var filter = PrismSessionFilter.all
     /// The row that the arrow keys chose.
     var highlighted: UUID?
-    var isArtifactWide = false
+    /// True while "buscar nas conversas" hangs over the window.
+    var isSearchOpen = false
+    /// The turn that a search result opened. The conversation scrolls to it and marks it for a moment.
+    var focusTurn: ChatTurnFocus?
+    @ObservationIgnored private var searchStorage: ChatSearchModel?
+    /// One search per window, so a second open keeps the files it already read.
+    var search: ChatSearchModel {
+        if let searchStorage { return searchStorage }
+        let model = ChatSearchModel()
+        searchStorage = model
+        return model
+    }
 
     var isPinned = UserDefaults.standard.bool(forKey: PrismCardSession.windowPinDefaultsKey) {
         didSet { UserDefaults.standard.set(isPinned, forKey: PrismCardSession.windowPinDefaultsKey) }
-    }
-    var isTranslucent = UserDefaults.standard.object(forKey: PrismCardSession.glassModeDefaultsKey) as? Bool ?? true {
-        didSet { UserDefaults.standard.set(isTranslucent, forKey: PrismCardSession.glassModeDefaultsKey) }
     }
 
     var showModelSwitcherPopover = false
@@ -50,6 +58,12 @@ final class ChatWindowState {
         self.session = session
         showsList = place == .main && UserDefaults.standard.object(forKey: Self.listKey) as? Bool ?? true
     }
+}
+
+/// A turn to bring into view. The token changes on every jump, also to the same turn.
+struct ChatTurnFocus: Equatable {
+    let turn: UUID
+    let token = UUID()
 }
 
 /// Owns every live conversation. The main window and the floating window show the same object, so one conversation
@@ -83,10 +97,14 @@ final class ChatCoordinator {
     @ObservationIgnored var onAnswerOutOfSight: ((PrismCardSession, ChatPlace) -> Void)?
 
     private var store: PrismSessionStore { .shared }
+    /// Recent folders and the default folder of new chats.
+    let folders: PrismWorkspaceStore
     private var windows: [ChatWindowState] { [main, floating].compactMap { $0 } }
 
-    init() {
+    init(folders: PrismWorkspaceStore = .shared) {
+        self.folders = folders
         main = ChatWindowState(place: .main, session: Self.blank())
+        main.session.startInDefaultFolder(folders)
         bind(main.session)
     }
 
@@ -142,6 +160,7 @@ final class ChatCoordinator {
         leader = window.place
         window.isDrawerOpen = false
         window.highlighted = nil
+        window.focusTurn = nil
         if window.session !== session { window.session = session }
         sweep()
     }
@@ -192,16 +211,21 @@ final class ChatCoordinator {
     // MARK: - New conversations
 
     /// Reuses an untouched empty conversation. An unsent draft stays in its own.
+    /// A new chat starts in the default folder; a folder asked for here wins over it.
     @discardableResult
     func newChat(in window: ChatWindowState, workspace: String? = nil) -> PrismCardSession {
         if workspace == nil, window.session.isUntouched {
-            window.session.setChatMode(.fast)
-            if window.session.profileOverride?.backend == .piCLI { window.session.setProfileOverride(nil) }
-            if window.session.workspacePath != nil { window.session.setWorkspacePath(nil) }
-            show(window.session, in: window)
+            let session = window.session
+            session.setChatMode(.fast)
+            if !folders.isDefaultFolder(session.workspacePath) {
+                if session.profileOverride?.backend == .piCLI { session.setProfileOverride(nil) }
+                if session.workspacePath != nil { session.setWorkspacePath(nil) }
+                session.startInDefaultFolder(folders)
+            }
+            show(session, in: window)
         } else {
             let session = Self.blank()
-            if let workspace { session.setWorkspacePath(workspace) }
+            if let workspace { session.setWorkspacePath(workspace) } else { session.startInDefaultFolder(folders) }
             show(session, in: window)
         }
         window.commandFocusTrigger += 1
@@ -236,6 +260,7 @@ final class ChatCoordinator {
     }
 
     private func end(_ session: PrismCardSession) {
+        for turn in session.turns { MiniBoxDesktopCard.close(id: turn.id) }
         session.onTurnCompleted = nil
         session.cancel()
     }

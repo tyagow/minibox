@@ -16,7 +16,7 @@ extension EpistemicTag {
         }
     }
 
-    var role: MobileObsidian.ActionRole {
+    var role: Veto.ActionRole {
         switch self {
         case .observed: .positive
         case .derived: .secondary
@@ -35,7 +35,7 @@ struct MobileVisualSceneView: View {
     let onProof: ([SpanRef]) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.md) {
+        VStack(alignment: .leading, spacing: Veto.Spacing.md) {
             MobileSceneWarnings(spec: spec, onProof: onProof)
             // Single ordered column on the phone: all warnings + up to three verified blocks.
             ForEach(Array(spec.blocks.prefix(3).enumerated()), id: \.offset) { _, block in
@@ -44,7 +44,7 @@ struct MobileVisualSceneView: View {
             if spec.collapsedAgreementCount > 0 {
                 Text("\(spec.collapsedAgreementCount) em acordo, recolhidos")
                     .font(.footnote)
-                    .foregroundStyle(MobileObsidian.muted)
+                    .foregroundStyle(Veto.mist)
             }
         }
     }
@@ -56,17 +56,17 @@ struct MobileSceneWarnings: View {
     let onProof: ([SpanRef]) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.xs) {
+        VStack(alignment: .leading, spacing: Veto.Spacing.xs) {
             ForEach(Array(spec.contradictions.enumerated()), id: \.offset) { _, contradiction in
                 Button { onProof([contradiction.span]) } label: {
                     Label {
-                        Text("Informado \(contradiction.claimed) · calculado \(contradiction.computed)  \(Text(contradiction.expression).foregroundStyle(MobileObsidian.muted))")
+                        Text("Informado \(contradiction.claimed) · calculado \(contradiction.computed)  \(Text(contradiction.expression).foregroundStyle(Veto.mist))")
                     } icon: {
                         Image(systemName: "exclamationmark.triangle.fill")
                     }
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(MobileObsidian.amber)
-                    .frame(maxWidth: .infinity, minHeight: MobileObsidian.minTouch, alignment: .leading)
+                    .foregroundStyle(Veto.amber)
+                    .frame(maxWidth: .infinity, minHeight: Veto.minTouch, alignment: .leading)
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("Abre a linha e o cálculo")
@@ -76,15 +76,15 @@ struct MobileSceneWarnings: View {
                     Label("\(warning.label): \(warning.statedTotal) declarados / \(warning.listedCount) listados · +\(warning.unknownCount) não listados",
                           systemImage: "list.bullet.indent")
                         .font(.subheadline)
-                        .foregroundStyle(MobileObsidian.amber)
-                        .frame(maxWidth: .infinity, minHeight: MobileObsidian.minTouch, alignment: .leading)
+                        .foregroundStyle(Veto.amber)
+                        .frame(maxWidth: .infinity, minHeight: Veto.minTouch, alignment: .leading)
                 }
                 .buttonStyle(.plain)
             }
             if let cue = spec.whisperCue, !cue.isEmpty {
                 Text(cue)
                     .font(.footnote)
-                    .foregroundStyle(MobileObsidian.muted)
+                    .foregroundStyle(Veto.mist)
             }
         }
     }
@@ -104,9 +104,11 @@ struct MobileVisualBlockView: View {
             case .stageSpine(let spec): MobileStageSpineView(spec: spec, onProof: onProof)
             case .flowGraph(let spec): MobileFlowEdgesView(spec: spec, onProof: onProof)
             case .evidenceClaims(let spec): MobileSentencePlayheadView(spec: spec, onProof: onProof)
+            case .scoreRing, .choiceCards, .stepTrack:
+                MobileSentencePlayheadView(spec: block.kind.storyClaims ?? .init(claims: []), onProof: onProof)
             }
         }
-        .padding(MobileObsidian.Spacing.md)
+        .padding(Veto.Spacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)
         .mobileInsetSurface()
     }
@@ -119,32 +121,32 @@ struct MobileDeltaStripView: View {
     let onProof: ([SpanRef]) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.sm) {
+        VStack(alignment: .leading, spacing: Veto.Spacing.sm) {
             ForEach(Array(spec.tiles.enumerated()), id: \.offset) { _, tile in
                 Button { onProof([tile.baseline.span, tile.now.span]) } label: {
-                    VStack(alignment: .leading, spacing: MobileObsidian.Spacing.xxs) {
+                    VStack(alignment: .leading, spacing: Veto.Spacing.xxs) {
                         Text(tile.now.label)
                             .font(.subheadline)
-                            .foregroundStyle(MobileObsidian.muted)
-                        HStack(alignment: .firstTextBaseline, spacing: MobileObsidian.Spacing.sm) {
+                            .foregroundStyle(Veto.mist)
+                        HStack(alignment: .firstTextBaseline, spacing: Veto.Spacing.sm) {
                             Text(tile.baseline.token)
-                                .foregroundStyle(MobileObsidian.muted)
+                                .foregroundStyle(Veto.mist)
                             Image(systemName: "arrow.right")
-                                .foregroundStyle(MobileObsidian.muted)
+                                .foregroundStyle(Veto.mist)
                                 .accessibilityLabel("para")
                             Text(tile.now.token)
-                                .foregroundStyle(MobileObsidian.ink)
+                                .foregroundStyle(Veto.ink)
                         }
                         .font(.title3.weight(.semibold).monospacedDigit())
-                        HStack(spacing: MobileObsidian.Spacing.xs) {
+                        HStack(spacing: Veto.Spacing.xs) {
                             Text(Self.signed(tile.delta, unit: tile.now.unit))
                                 .font(.subheadline.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(tile.delta == 0 ? MobileObsidian.muted : MobileObsidian.amber)
+                                .foregroundStyle(tile.delta == 0 ? Veto.mist : Veto.amber)
                             MobilePill(tile.deltaTag.label, role: tile.deltaTag.role)
                             MobilePill(tile.tag.label, role: tile.tag.role)
                         }
                     }
-                    .frame(maxWidth: .infinity, minHeight: MobileObsidian.minTouch, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: Veto.minTouch, alignment: .leading)
                 }
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .combine)
@@ -171,34 +173,34 @@ struct MobileExceptionMatrixView: View {
 
     var body: some View {
         let exceptions = spec.exceptions
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.sm) {
+        VStack(alignment: .leading, spacing: Veto.Spacing.sm) {
             if exceptions.isEmpty {
                 Text("Nenhuma exceção nos \(spec.rows.count) registros.")
-                    .foregroundStyle(MobileObsidian.emerald)
+                    .foregroundStyle(Veto.mint)
             } else {
                 let row = exceptions[min(index, exceptions.count - 1)]
                 HStack {
                     Text("Exceção \(min(index, exceptions.count - 1) + 1) de \(exceptions.count)")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(MobileObsidian.muted)
+                        .foregroundStyle(Veto.mist)
                     Spacer()
                     stepper(count: exceptions.count)
                 }
                 Button { onProof([row.span]) } label: {
                     HStack {
-                        Text(row.label).foregroundStyle(MobileObsidian.ink)
+                        Text(row.label).foregroundStyle(Veto.ink)
                         Spacer()
-                        Text(row.status).foregroundStyle(MobileObsidian.coral)
+                        Text(row.status).foregroundStyle(Veto.danger)
                     }
                     .font(.body.weight(.semibold))
-                    .frame(minHeight: MobileObsidian.minTouch)
+                    .frame(minHeight: Veto.minTouch)
                 }
                 .buttonStyle(.plain)
             }
             if spec.unknownCount > 0 {
                 Text("+\(spec.unknownCount) não listados")
                     .font(.subheadline)
-                    .foregroundStyle(MobileObsidian.amber)
+                    .foregroundStyle(Veto.amber)
             }
             if spec.collapsedAgreementCount > 0 {
                 DisclosureGroup(isExpanded: $showAgreement) {
@@ -207,20 +209,20 @@ struct MobileExceptionMatrixView: View {
                             HStack {
                                 Text(row.label)
                                 Spacer()
-                                Text(row.status).foregroundStyle(MobileObsidian.muted)
+                                Text(row.status).foregroundStyle(Veto.mist)
                             }
                             .font(.subheadline)
-                            .foregroundStyle(MobileObsidian.ink)
-                            .frame(minHeight: MobileObsidian.minTouch)
+                            .foregroundStyle(Veto.ink)
+                            .frame(minHeight: Veto.minTouch)
                         }
                         .buttonStyle(.plain)
                     }
                 } label: {
                     Text("\(spec.collapsedAgreementCount) em acordo")
                         .font(.subheadline)
-                        .foregroundStyle(MobileObsidian.muted)
+                        .foregroundStyle(Veto.mist)
                 }
-                .tint(MobileObsidian.muted)
+                .tint(Veto.mist)
             }
         }
         .accessibilityAdjustableAction { direction in
@@ -236,17 +238,17 @@ struct MobileExceptionMatrixView: View {
     private func stepper(count: Int) -> some View {
         HStack(spacing: 0) {
             Button { index = max(index - 1, 0) } label: {
-                Image(systemName: "chevron.left").frame(width: MobileObsidian.minTouch, height: MobileObsidian.minTouch)
+                Image(systemName: "chevron.left").frame(width: Veto.minTouch, height: Veto.minTouch)
             }
             .disabled(index == 0)
             .accessibilityLabel("Exceção anterior")
             Button { index = min(index + 1, count - 1) } label: {
-                Image(systemName: "chevron.right").frame(width: MobileObsidian.minTouch, height: MobileObsidian.minTouch)
+                Image(systemName: "chevron.right").frame(width: Veto.minTouch, height: Veto.minTouch)
             }
             .disabled(index >= count - 1)
             .accessibilityLabel("Próxima exceção")
         }
-        .foregroundStyle(MobileObsidian.ink)
+        .foregroundStyle(Veto.ink)
     }
 }
 
@@ -259,23 +261,23 @@ struct MobileMagnitudeBarsView: View {
     var body: some View {
         // One common aligned scale across every known bar.
         let maxValue = spec.bars.compactMap { $0.quantity.map { abs($0.value) } }.max() ?? 0
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.sm) {
+        VStack(alignment: .leading, spacing: Veto.Spacing.sm) {
             ForEach(Array(spec.bars.enumerated()), id: \.offset) { _, bar in
                 Button { onProof([bar.span]) } label: {
-                    VStack(alignment: .leading, spacing: MobileObsidian.Spacing.xxs) {
+                    VStack(alignment: .leading, spacing: Veto.Spacing.xxs) {
                         HStack {
-                            Text(bar.label).foregroundStyle(MobileObsidian.ink)
+                            Text(bar.label).foregroundStyle(Veto.ink)
                             Spacer()
                             Text(bar.quantity?.token ?? "desconhecido")
                                 .monospacedDigit()
-                                .foregroundStyle(bar.isUnknown ? MobileObsidian.amber : MobileObsidian.ink)
+                                .foregroundStyle(bar.isUnknown ? Veto.amber : Veto.ink)
                         }
                         .font(.subheadline)
                         GeometryReader { proxy in
                             if let quantity = bar.quantity {
                                 let fraction = maxValue > 0 ? abs(quantity.value) / maxValue : 0
                                 RoundedRectangle(cornerRadius: 3)
-                                    .fill(MobileObsidian.emerald)
+                                    .fill(Veto.mint)
                                     .frame(width: max(fraction > 0 ? 2 : 0, proxy.size.width * fraction))
                             } else {
                                 MobileHatchedSlot()
@@ -284,7 +286,7 @@ struct MobileMagnitudeBarsView: View {
                         }
                         .frame(height: 10)
                     }
-                    .frame(minHeight: MobileObsidian.minTouch)
+                    .frame(minHeight: Veto.minTouch)
                 }
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .ignore)
@@ -306,9 +308,9 @@ struct MobileHatchedSlot: View {
                     x += 6
                 }
             }
-            context.stroke(path, with: .color(MobileObsidian.amber.opacity(0.55)), lineWidth: 1)
+            context.stroke(path, with: .color(Veto.amber.opacity(0.55)), lineWidth: 1)
         }
-        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(MobileObsidian.amber.opacity(0.6), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Veto.amber.opacity(0.6), lineWidth: 1))
         .accessibilityHidden(true)
     }
 }
@@ -322,7 +324,7 @@ struct MobileQuadrantView: View {
     @State private var showList = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.sm) {
+        VStack(alignment: .leading, spacing: Veto.Spacing.sm) {
             GeometryReader { proxy in
                 let xs = spec.points.map(\.x.value)
                 let ys = spec.points.map(\.y.value)
@@ -335,7 +337,7 @@ struct MobileQuadrantView: View {
                         path.move(to: .zero)
                         path.addLine(to: CGPoint(x: 0, y: proxy.size.height))
                     }
-                    .stroke(MobileObsidian.divider, lineWidth: 1)
+                    .stroke(Veto.divider, lineWidth: 1)
                     ForEach(Array(spec.points.enumerated()), id: \.offset) { index, point in
                         let x = Self.position(point.x.value, in: xRange) * proxy.size.width
                         let y = (1 - Self.position(point.y.value, in: yRange)) * proxy.size.height
@@ -344,9 +346,9 @@ struct MobileQuadrantView: View {
                             onProof([point.x.span, point.y.span])
                         } label: {
                             Circle()
-                                .fill(point.isPareto ? MobileObsidian.emerald : MobileObsidian.muted)
+                                .fill(point.isPareto ? Veto.mint : Veto.mist)
                                 .frame(width: selected == index ? 16 : 11, height: selected == index ? 16 : 11)
-                                .frame(width: MobileObsidian.minTouch, height: MobileObsidian.minTouch)
+                                .frame(width: Veto.minTouch, height: Veto.minTouch)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -356,19 +358,19 @@ struct MobileQuadrantView: View {
                 }
             }
             .frame(height: 200)
-            .padding(.leading, MobileObsidian.Spacing.xs)
+            .padding(.leading, Veto.Spacing.xs)
             HStack {
                 Text("↑ \(spec.yAxis)")
                 Spacer()
                 Text("\(spec.xAxis) →")
             }
             .font(.caption)
-            .foregroundStyle(MobileObsidian.muted)
+            .foregroundStyle(Veto.mist)
             if let selected, spec.points.indices.contains(selected) {
                 let point = spec.points[selected]
                 Text("\(point.x.label): \(point.x.token) · \(point.y.token)")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(MobileObsidian.ink)
+                    .foregroundStyle(Veto.ink)
             }
             // Overlapping points stay reachable as a list.
             DisclosureGroup("Lista de pontos", isExpanded: $showList) {
@@ -383,14 +385,14 @@ struct MobileQuadrantView: View {
                             Text("\(point.x.token) · \(point.y.token)").monospacedDigit()
                         }
                         .font(.subheadline)
-                        .foregroundStyle(MobileObsidian.ink)
-                        .frame(minHeight: MobileObsidian.minTouch)
+                        .foregroundStyle(Veto.ink)
+                        .frame(minHeight: Veto.minTouch)
                     }
                     .buttonStyle(.plain)
                 }
             }
             .font(.subheadline)
-            .tint(MobileObsidian.muted)
+            .tint(Veto.mist)
         }
     }
 
@@ -412,25 +414,25 @@ struct MobileStageSpineView: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(spec.stages.enumerated()), id: \.offset) { index, stage in
                 Button { onProof([stage.span]) } label: {
-                    HStack(alignment: .center, spacing: MobileObsidian.Spacing.sm) {
+                    HStack(alignment: .center, spacing: Veto.Spacing.sm) {
                         VStack(spacing: 0) {
-                            Rectangle().fill(index == 0 ? .clear : MobileObsidian.divider).frame(width: 2)
+                            Rectangle().fill(index == 0 ? .clear : Veto.divider).frame(width: 2)
                             Circle()
-                                .fill(stage.name == saturated ? MobileObsidian.amber : MobileObsidian.emerald)
+                                .fill(stage.name == saturated ? Veto.amber : Veto.mint)
                                 .frame(width: 12, height: 12)
-                            Rectangle().fill(index == spec.stages.count - 1 ? .clear : MobileObsidian.divider).frame(width: 2)
+                            Rectangle().fill(index == spec.stages.count - 1 ? .clear : Veto.divider).frame(width: 2)
                         }
                         .frame(width: 14)
                         Text(stage.name)
-                            .foregroundStyle(MobileObsidian.ink)
+                            .foregroundStyle(Veto.ink)
                         Spacer()
                         Text(stage.load?.token ?? "desconhecido")
                             .monospacedDigit()
-                            .foregroundStyle(stage.load == nil ? MobileObsidian.amber
-                                             : stage.name == saturated ? MobileObsidian.amber : MobileObsidian.muted)
+                            .foregroundStyle(stage.load == nil ? Veto.amber
+                                             : stage.name == saturated ? Veto.amber : Veto.mist)
                     }
                     .font(.subheadline)
-                    .frame(minHeight: MobileObsidian.minTouch)
+                    .frame(minHeight: Veto.minTouch)
                 }
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .ignore)
@@ -449,16 +451,16 @@ struct MobileFlowEdgesView: View {
     let onProof: ([SpanRef]) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.xs) {
+        VStack(alignment: .leading, spacing: Veto.Spacing.xs) {
             ForEach(Array(spec.edges.enumerated()), id: \.offset) { _, edge in
                 Button { onProof([edge.span]) } label: {
-                    HStack(spacing: MobileObsidian.Spacing.xs) {
-                        Text(edge.from).foregroundStyle(MobileObsidian.ink)
-                        Text("— \(edge.verb) →").foregroundStyle(MobileObsidian.emerald)
-                        Text(edge.to).foregroundStyle(MobileObsidian.ink)
+                    HStack(spacing: Veto.Spacing.xs) {
+                        Text(edge.from).foregroundStyle(Veto.ink)
+                        Text("— \(edge.verb) →").foregroundStyle(Veto.mint)
+                        Text(edge.to).foregroundStyle(Veto.ink)
                     }
                     .font(.subheadline)
-                    .frame(maxWidth: .infinity, minHeight: MobileObsidian.minTouch, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: Veto.minTouch, alignment: .leading)
                 }
                 .buttonStyle(.plain)
             }
@@ -476,13 +478,13 @@ struct MobileSentencePlayheadView: View {
 
     var body: some View {
         let count = spec.claims.count
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.sm) {
+        VStack(alignment: .leading, spacing: Veto.Spacing.sm) {
             if count > 0 {
                 let claim = spec.claims[min(index, count - 1)]
                 Button { onProof([claim.span]) } label: {
                     Text("“\(claim.quote)”")
                         .font(.body)
-                        .foregroundStyle(claim.isUnsupported ? MobileObsidian.amber : MobileObsidian.ink)
+                        .foregroundStyle(claim.isUnsupported ? Veto.amber : Veto.ink)
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -490,21 +492,21 @@ struct MobileSentencePlayheadView: View {
                 HStack {
                     Text("\(min(index, count - 1) + 1)/\(count) · \(claim.span.lineLabel)")
                         .font(.caption.monospacedDigit())
-                        .foregroundStyle(MobileObsidian.muted)
+                        .foregroundStyle(Veto.mist)
                     if claim.isUnsupported { MobilePill("Sem suporte", role: .warning) }
                     Spacer()
                     Button { index = max(index - 1, 0) } label: {
-                        Image(systemName: "backward.end.fill").frame(width: MobileObsidian.minTouch, height: MobileObsidian.minTouch)
+                        Image(systemName: "backward.end.fill").frame(width: Veto.minTouch, height: Veto.minTouch)
                     }
                     .disabled(index == 0)
                     .accessibilityLabel("Frase anterior")
                     Button { index = min(index + 1, count - 1) } label: {
-                        Image(systemName: "forward.end.fill").frame(width: MobileObsidian.minTouch, height: MobileObsidian.minTouch)
+                        Image(systemName: "forward.end.fill").frame(width: Veto.minTouch, height: Veto.minTouch)
                     }
                     .disabled(index >= count - 1)
                     .accessibilityLabel("Próxima frase")
                 }
-                .foregroundStyle(MobileObsidian.ink)
+                .foregroundStyle(Veto.ink)
             }
         }
         .accessibilityElement(children: .contain)

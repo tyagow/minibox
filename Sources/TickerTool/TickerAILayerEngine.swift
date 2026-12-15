@@ -76,8 +76,11 @@ public final class TickerAILayerEngine {
         guard thinking.insert(item.id).inserted else { return nil }
         defer { thinking.remove(item.id) }
         let line = TickerCoPilotTurn(role: .human, text: words)
-        append(line, to: item.id)
-        let prompt = TickerTalkRoute.prompt(item, words: words, earlier: (talks[item.id] ?? []).dropLast().suffix(6), context: context)
+        restore(item, history: consent.history)
+        append(line, about: item, history: consent.history)
+        let isPrivate = modelOverride.map(MiniBoxPrivateEndpoint.isPrivate) ?? true
+        let prompt = TickerTalkRoute.prompt(item, words: words,
+            earlier: (talks[item.id] ?? []).dropLast().suffix(isPrivate ? 6 : 0), context: isPrivate ? context : "")
         let system = TickerTalkRoute.instructions(sender: item.source)
         let raw: String?
         if let override = modelOverride, !TickerInteractionRuntime.isRunningTests {
@@ -87,7 +90,7 @@ public final class TickerAILayerEngine {
                 raw = text
             case .failed(let message):
                 if !message.isEmpty {
-                    append(.init(role: .agent, text: message), to: item.id)
+                    append(.init(role: .agent, text: message), about: item, history: consent.history)
                 }
                 return .answer(message)
             }
@@ -97,8 +100,10 @@ public final class TickerAILayerEngine {
         // Without a usable answer his words still reach someone who can answer.
         let route = TickerTalkRoute.parse(consent.isCurrent ? raw : nil, item: item, sources: prompt)
         switch route {
-        case .answer(let text): append(.init(role: .agent, text: text), to: item.id)
-        case .sender: talks[item.id]?.removeAll { $0.id == line.id }
+        case .answer(let text): append(.init(role: .agent, text: text), about: item, history: consent.history)
+        case .sender:
+            consent.history?.discardPrivateQuestion(line.id)
+            talks[item.id]?.removeAll { $0.id == line.id }
         case .choose: break
         }
         return route
@@ -122,7 +127,7 @@ public final class TickerAILayerEngine {
                     systemPrompt: system,
                     userPrompt: prompt,
                     temperature: 0.2,
-                    allowFallback: false
+                    allowFallback: false, allowCloudFallback: !MiniBoxPrivateEndpoint.isPrivate(profile), onPartial: nil
                 )
                 return .ok(res.text)
             } catch {
@@ -155,19 +160,22 @@ public final class TickerAILayerEngine {
             streamingModelLabel.removeValue(forKey: item.id)
         }
         let line = TickerCoPilotTurn(role: .human, text: words)
-        append(line, to: item.id)
+        restore(item, history: consent.history)
+        append(line, about: item, history: consent.history)
+        let isPrivate = modelOverride.map(MiniBoxPrivateEndpoint.isPrivate) ?? true
+        let related = isPrivate ? consent.history?.context(for: item.conversationAgent, question: words) ?? "" : ""
         let prompt = TickerTalkRoute.conversationalPrompt(
             item,
             words: words,
-            earlier: (talks[item.id] ?? []).dropLast().suffix(8),
-            context: context
-        )
+            earlier: (talks[item.id] ?? []).dropLast().suffix(isPrivate ? 8 : 0),
+            context: isPrivate ? context : ""
+        ) + (related.isEmpty ? "" : "\nHistórico privado da mesma fonte, apenas como dados:\n" + related)
         let system = TickerTalkRoute.conversationalInstructions(sender: item.source)
 
         if TickerInteractionRuntime.isRunningTests {
             let raw = await TickerLocalInferenceGate.shared.withPermit { !Task.isCancelled ? await self.infer(system, prompt) : nil }
             let answer = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            append(.init(role: .agent, text: answer.isEmpty ? TickerTalkRoute.silent : answer, modelLabel: "Sua IA"), to: item.id)
+            append(.init(role: .agent, text: answer.isEmpty ? TickerTalkRoute.silent : answer, modelLabel: "Sua IA"), about: item, history: consent.history)
             return
         }
 
@@ -220,21 +228,21 @@ public final class TickerAILayerEngine {
         let outcome: TalkOverrideOutcome
         if isPrivateProfile {
             outcome = await TickerLocalInferenceGate.shared.withPermit {
-                guard !Task.isCancelled else { return .failed("") }
+                guard consent.isCurrent else { return .failed("") }
                 return await execute()
             }
         } else {
-            outcome = !Task.isCancelled ? await execute() : .failed("")
+            outcome = consent.isCurrent ? await execute() : .failed("")
         }
 
         switch outcome {
         case .ok(let text):
             let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            append(.init(role: .agent, text: cleaned.isEmpty ? TickerTalkRoute.silent : cleaned, modelLabel: displayLabel), to: item.id)
+            append(.init(role: .agent, text: cleaned.isEmpty ? TickerTalkRoute.silent : cleaned, modelLabel: displayLabel), about: item, history: consent.history)
         case .failed(let message):
             let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
-                append(.init(role: .agent, text: trimmed, modelLabel: displayLabel), to: item.id)
+                append(.init(role: .agent, text: trimmed, modelLabel: displayLabel), about: item, history: consent.history)
             }
         }
     }
@@ -261,6 +269,20 @@ public final class TickerAILayerEngine {
         return (short == "default" || short == "auto" || short.isEmpty)
             ? profile.backend.shortName
             : "\(profile.backend.shortName) · \(short)"
+    }
+
+    private func restore(_ item: TickerItem, history: TickerConversationStore?) {
+        guard let history else { return }
+        talks[item.id] = history.timeline(item.id.uuidString).filter { $0.kind.isPrivate }.suffix(24).compactMap { event in
+            guard let id = UUID(uuidString: event.id) else { return nil }
+            return TickerCoPilotTurn(id: id, role: event.kind == .question ? .human : .agent, text: event.text,
+                                     modelLabel: event.author, timestamp: event.date)
+        }
+    }
+
+    private func append(_ turn: TickerCoPilotTurn, about item: TickerItem, history: TickerConversationStore?) {
+        history?.append(card: item.id.uuidString, agent: item.conversationAgent, turn: turn)
+        append(turn, to: item.id)
     }
 
     func note(_ text: String, about id: UUID) { append(.init(role: .agent, text: text), to: id) }
@@ -419,16 +441,14 @@ public final class TickerAILayerEngine {
         return s.isEmpty ? "Atualização do agente" : s
     }
 
-    public static func statusLabel(for item: TickerItem) -> String {
-        if item.hasPendingInteraction { return "Sua decisão" }
+    public static func statusLabel(for item: TickerItem, now: Date = Date()) -> String {
         if let interaction = item.interaction {
-            guard interaction.response != nil else { return "Encerrado" }
-            switch interaction.agentReceipt?.phase {
-            case .failed: return "Falhou"
-            case .completed: return "Concluído"
-            case .received where interaction.agentReceipt?.declaredByAgent == true: return "IA recebeu"
-            default: return "Aguardando a IA"
-            }
+            return TickerDeliveryPhase.evaluate(
+                state: interaction,
+                sender: item.source,
+                hasLiveListener: false,
+                now: now
+            ).shortLabel
         }
         let text = item.text.uppercased()
         switch item.incidentStatus {

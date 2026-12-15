@@ -851,9 +851,8 @@ public actor PrismHarnessRunner {
             guard reason == nil || (localFailed && failure.shouldTriggerFallback) else { throw failure }
             let canFallback = allowFallback && failure.shouldTriggerFallback && MiniBoxSplashTier.from(profile: profile) == nil
                 && (profile.backend != .splashLocal || MiniBoxAIFallbackStore.activeFallbackProfile() != nil)
-            let fallback = !canFallback ? nil : localFailed
-                ? MiniBoxPrivateEndpoint.cloudFallback(replacing: profile.backend)
-                : MiniBoxAIFallbackStore.resolveUsableFallback(excluding: profile.backend)
+            let fallback = canFallback ? await MiniBoxAIFallbackStore.connectedFallback(
+                excluding: profile.backend, localFailed: localFailed) : nil
             if profile.backend == .splashLocal, case .serverUnreachable = failure {
                 await onSplashUnavailable?(fallback?.badgeLabel)
                 try Task.checkCancellation()
@@ -893,6 +892,7 @@ public actor PrismHarnessRunner {
         onTokensPerSecond: (@MainActor @Sendable (Double) -> Void)? = nil,
         onPartial: (@Sendable (String) -> Void)?
     ) async throws -> PrismExecutionResult {
+        let profile = imagePNGData == nil && workspacePath == nil ? await MiniBoxCLI.preferred(profile) : profile
         var effectiveProfile = profile
         if profile.backend.usesHTTP && profile.backend != .splashLocal {
             effectiveProfile = try await resolveHTTPProfile(profile, onStatus: onStatus)
@@ -983,6 +983,16 @@ public actor PrismHarnessRunner {
 
         let (raw, ttftMs): (String, Int)
         switch effectiveProfile.backend {
+        case .geminiCLI, .cursorCLI,
+             .codexCLI where workspaceURL == nil && !hasImage && tier != .agentAction,
+             .claudeCLI where workspaceURL == nil && !hasImage && tier != .agentAction,
+             .piCLI where workspaceURL == nil && !hasImage && tier != .agentAction,
+             .antigravityCLI where workspaceURL == nil && !hasImage && tier != .agentAction:
+            let response = try await MiniBoxAIRunner.shared.complete(
+                profile: effectiveProfile, systemPrompt: system, userPrompt: user, allowFallback: false,
+                onStatus: onStatus, onPartial: onPartial
+            )
+            (raw, ttftMs) = (response.text, response.ttftMs)
         case .splashLocal, .ollama, .lmStudio, .openAI, .gemini, .grok, .openRouter, .openAICompatible:
             let messages = PrismMultimodalPayloadBuilder.openAIMultiTurnMessages(
                 system: system,
@@ -1144,10 +1154,11 @@ public actor PrismHarnessRunner {
     ) async throws -> (text: String, modelUsed: String) {
         try await withRecovery(profile: profile, allowFallback: allowFallback, onStatus: onStatus) { profile, reason in
             let suffix = reason == nil ? "" : " (fallback)"
+            let profile = await MiniBoxCLI.preferred(profile)
             guard profile.backend.usesHTTP else {
                 let result = try await MiniBoxAIRunner.shared.complete(
                     profile: profile, systemPrompt: systemPrompt, userPrompt: userPrompt,
-                    temperature: temperature, disableThinking: disableThinking, allowFallback: false, onStatus: onStatus
+                    temperature: temperature, disableThinking: disableThinking, allowFallback: false, onStatus: onStatus, onPartial: nil
                 )
                 return (result.text, result.modelUsed + suffix)
             }
@@ -1213,7 +1224,7 @@ public actor PrismHarnessRunner {
                     profile: profile,
                     systemPrompt: mapSystem,
                     userPrompt: prompt,
-                    allowFallback: false
+                    allowFallback: false, onPartial: nil
                 ), !resp.text.isEmpty {
                     sectionDigests.append("### Section \(chunk.index)/\(chunk.total)\n\(resp.text)")
                 } else {
@@ -1234,7 +1245,7 @@ public actor PrismHarnessRunner {
                             profile: profile,
                             systemPrompt: mapSystem,
                             userPrompt: prompt,
-                            allowFallback: false
+                            allowFallback: false, onPartial: nil
                         ), !resp.text.isEmpty {
                             return (chunk.index - 1, "### Section \(chunk.index)/\(chunk.total)\n\(resp.text)")
                         }
@@ -1890,16 +1901,7 @@ public actor PrismHarnessRunner {
     // MARK: - Process Runner Helpers
 
     private func resolveExecutable(_ name: String) throws -> String {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let candidates = [
-            "\(home)/.local/bin/\(name)",
-            "/opt/homebrew/bin/\(name)",
-            "/usr/local/bin/\(name)",
-            "/usr/bin/\(name)"
-        ]
-        for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
-            return path
-        }
+        if let path = MiniBoxCLI.resolve(name) { return path }
         throw PrismRunnerError.executableNotFound(name)
     }
 

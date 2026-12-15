@@ -13,8 +13,15 @@ public struct MiniBoxContextBar: View {
         self.showsPicker = showsPicker
     }
 
+    /// True when the bar has something to show: the picker, a block in use or the size of the blocks in use. Otherwise it
+    /// takes no height, so the field under it sits where it would without the bar.
+    public static func showsRow(showsPicker: Bool, hasEntries: Bool, hasText: Bool) -> Bool {
+        showsPicker || hasEntries || hasText
+    }
+
     public var body: some View {
         let active = vault.injection
+        let visible = Self.showsRow(showsPicker: showsPicker, hasEntries: !active.entries.isEmpty, hasText: !active.text.isEmpty)
         HStack(spacing: metrics.space(7)) {
             Button { picking.toggle() } label: {
                 Text(showsPicker ? "@skill  + Contexto" : active.entries.isEmpty ? "" : "Contexto").fontWeight(.semibold)
@@ -47,6 +54,12 @@ public struct MiniBoxContextBar: View {
         }
         .font(metrics.font(.caption))
         .buttonStyle(.plain)
+        // Empty, the row keeps the popover's anchor and the "@skill" watcher but takes no height and no clicks. It is not
+        // disabled: the library popover it anchors must stay usable.
+        .frame(height: visible ? nil : 0)
+        .opacity(visible ? 1 : 0)
+        .allowsHitTesting(visible)
+        .accessibilityHidden(!visible)
         .onChange(of: draft) { _, text in
             guard text == "@skill" || text.hasSuffix(" @skill") else { return }
             draft = String(text.dropLast(6))
@@ -64,7 +77,7 @@ public struct MiniBoxContextButton: View {
             Image(systemName: "square.stack.3d.up").frame(width: metrics.controlHeight(24), height: metrics.controlHeight(26))
         }
         .buttonStyle(.plain)
-        .help("Skills & Contexto")
+        .miniBoxIconLabel(name: "Abrir contexto")
         .popover(isPresented: $presenting) {
             MiniBoxContextPanel(inPopover: true)
         }
@@ -112,10 +125,11 @@ public struct MiniBoxContextPanel: View {
             } else {
                 MiniBoxPopoverSection(title: "Biblioteca", trailing: {
                     if vault.scanning { ProgressView().controlSize(.small) }
-                    Button { vault.refresh() } label: { Image(systemName: "arrow.clockwise") }.help("Atualizar arquivos")
+                    Button { vault.refresh() } label: { Image(systemName: "arrow.clockwise") }.miniBoxIconLabel(name: "Atualizar arquivos", side: .bottom)
                     Button("Novo bloco") { editing = .init(title: "", body: "") }
                 }) {
                     TextField("Buscar @skill, contexto ou persona", text: $search)
+                        .textFieldStyle(.miniBoxField)
                 }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: metrics.space(8)) {
@@ -131,7 +145,7 @@ public struct MiniBoxContextPanel: View {
                                     Spacer()
                                     Button { vault.setDirectories(vault.directories.filter { $0 != path }) } label: {
                                         Image(systemName: "minus.circle")
-                                    }.buttonStyle(.plain)
+                                    }.buttonStyle(.plain).miniBoxIconLabel(name: "Remover pasta da busca")
                                 }
                             }
                             Button("Adicionar pasta…") {
@@ -181,12 +195,12 @@ public struct MiniBoxContextPanel: View {
             }
             Button { vault.toggle(entry, pin: true) } label: {
                 Image(systemName: entry.pinned ? "pin.fill" : "pin")
-            }.help(entry.pinned ? "Desafixar" : "Fixar")
+            }.miniBoxIconLabel(name: entry.pinned ? "Desafixar" : "Fixar")
             Button { editing = entry } label: {
                 Image(systemName: entry.path == nil ? "pencil" : "eye")
-            }.help("Ver conteúdo")
+            }.miniBoxIconLabel(name: entry.path == nil ? "Editar" : "Ver conteúdo")
             if entry.path == nil {
-                Button { deleting = entry } label: { Image(systemName: "trash") }.help("Excluir")
+                Button { deleting = entry } label: { Image(systemName: "trash") }.miniBoxIconLabel(name: "Excluir")
             }
         }.buttonStyle(.plain)
     }
@@ -198,9 +212,9 @@ public struct MiniBoxContextPanel: View {
             Button("Voltar") { editing = nil }
         } else if let value = Binding($editing) {
             TextField("Nome do bloco", text: value.title)
-            Picker("Tipo", selection: value.kind) {
-                ForEach(MiniBoxContextVault.Entry.Kind.allCases.filter { $0 != .skill }, id: \.self) { Text($0.rawValue) }
-            }.pickerStyle(.segmented)
+                .textFieldStyle(.miniBoxField)
+            MiniBoxSegmentedPicker("Tipo", selection: value.kind,
+                                   options: MiniBoxContextVault.Entry.Kind.allCases.filter { $0 != .skill }) { $0.rawValue }
             TextEditor(text: value.body).font(metrics.font(.body))
                 .frame(height: inPopover ? metrics.controlHeight(compact ? 188 : 308) : nil)
             HStack {
@@ -208,6 +222,7 @@ public struct MiniBoxContextPanel: View {
                 Spacer()
                 Text("\(entry.body.utf8.count) / 65536 bytes").font(metrics.font(.caption))
                 Button("Salvar") { vault.upsert(entry); editing = nil }
+                    .buttonStyle(.miniBoxPrimary)
                     .disabled(entry.title.isEmpty || entry.title.count > 80 || entry.body.isEmpty || entry.body.utf8.count > MiniBoxContextVault.byteLimit)
             }
         }

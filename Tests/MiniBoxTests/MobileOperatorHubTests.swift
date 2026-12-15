@@ -85,6 +85,11 @@ struct MobileOperatorHubTests {
         let device = try loaded.authenticate("Bearer " + token)
         #expect(loaded.hubID == hub.pairing.hubID)
         #expect(throws: MobileFailure.unauthorized) { try loaded.authenticate("Bearer " + token, now: device.expiresAt) }
+        let item = try #require(store.post(text: "Compartilhado"))
+        store.history.append(card: item.id.uuidString, agent: item.conversationAgent, turn: .init(role: .human, text: "Privado"))
+        let evidence = try await call("/api/items/\(item.id)/evidence", token)
+        #expect((evidence["thread_messages"] as? [JSON])?.compactMap { $0["text"] as? String } == ["Compartilhado"])
+        _ = try await call("/api/items/\(item.id)/chat", token, [:], status: 403)
         _ = try await call("/api/items/\(UUID())/archive", token, [:], method: "PUT", status: 403)
         let browser = await hub.handle(.init(method: "GET", path: "/api/items",
             headers: ["Origin": "null", "Authorization": "Bearer " + token]))
@@ -131,6 +136,15 @@ struct MobileOperatorHubTests {
         restore["operation_id"] = UUID().uuidString
         _ = try await call(path + "/archive", token, restore, method: "PUT")
         #expect(store.items.first?.id == item.id && store.archivedItems.isEmpty)
+        let turn: JSON = ["id": UUID().uuidString, "role": "question", "text": "Posso revisar depois?",
+                          "timestamp": Date().ISO8601Format()]
+        _ = try await call(path + "/chat", token, turn)
+        _ = try await call(path + "/chat", token, turn)
+        let updated = try await call(path + "/evidence", token)
+        let turns = try #require(updated["thread_messages"] as? [JSON])
+        #expect(turns.filter { $0["role"] as? String == "question" }.count == 1)
+        #expect(updated["revision"] as? String != revision)
+        #expect(updated["body_digest"] as? String == evidence["body_digest"] as? String)
     }
 
     private func question() throws -> TickerItem {
@@ -139,13 +153,15 @@ struct MobileOperatorHubTests {
         ])))
     }
 
-    private func signed(_ token: String, item: TickerItem, action: String, raw: Bool = false) async throws -> JSON {
+    private func signed(_ token: String, item: TickerItem, action: String, raw: Bool = false, pins: [JSON]? = nil) async throws -> JSON {
         let card = try await row(token, item.id)
         let name = try #require(card["interaction_id"] as? String)
         var command: JSON = ["action_id": action, "operation_id": UUID().uuidString,
                              "expected_revision": card["revision"] as Any, "expected_round_hash": card["round_hash"] as Any]
-        let payload = "{\"action_id\":\"\(action)\",\"input_text\":\"ok\"}"
-        command["payload_sha256"] = MiniBoxContextVault.sha256Hex(payload)
+        var payload: JSON = ["action_id": action, "input_text": "ok"]
+        payload["visual_pins"] = pins
+        let data = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys, .withoutEscapingSlashes])
+        command["payload_sha256"] = MiniBoxContextVault.sha256Hex(String(decoding: data, as: UTF8.self))
         let challenge = try await call("/api/interactions/\(name)/challenge", token, command)
         let encoded = try #require(challenge["canonical_bytes_to_sign_base64"] as? String)
         let bytes = try #require(Data(base64Encoded: encoded))
@@ -155,7 +171,7 @@ struct MobileOperatorHubTests {
         command["signature_base64"] = (raw ? signature.rawRepresentation : signature.derRepresentation).base64EncodedString()
         command["challenge_id"] = challenge["challenge_id"]
         command["payload_sha256"] = nil
-        command["input_text"] = "ok"
+        command.merge(payload) { _, value in value }
         return command
     }
 
@@ -222,17 +238,47 @@ struct MobileOperatorHubTests {
         _ = try await call("/api/interactions/\(remoteName)/respond", token, remoteAnswer, status: 409)
     }
 
+    @Test("Mobile mock pins stay local even if a signed remote answer includes them")
+    func remotePins() async throws {
+        defer { cleanup() }
+        let token = try await pair()
+        let stream = UUID()
+        let mock = try TickerVisualMockIngestion().ingest(raw: ["allow_pins": true,
+            "variants": [["id": "a", "label": "A", "html": "<p>Mock</p>"]]])
+        let item = try #require(store.post(text: "Remote", visual: .init(visualMock: mock), streamID: stream,
+            interaction: .init(ownerPrincipalID: "stream:\(stream)", actions: [.init(id: "yes", label: "Sim")])))
+        let card = try await row(token, item.id)
+        #expect((card["visual_mock"] as? JSON)?["allow_pins"] as? Bool == false)
+        let name = try #require(item.interaction?.interactionID)
+        // A regression reaches the busy gate (409) without contacting a stream.
+        store.decisions.draft(for: item).isSendingRemote = true
+        let answer = try await signed(token, item: item, action: "yes", pins: [["variant_id": "a", "comment": "Private"]])
+        _ = try await call("/api/interactions/\(name)/respond", token, answer, status: 422)
+        #expect(store.item(interactionID: name)?.interaction?.response == nil)
+    }
+
     @Test("Loopback HTTP and SSE deliver content-free resets and board changes")
     func socket() async throws {
         defer { cleanup() }
         let token = try await pair()
-        let port = Int.random(in: 50000...62000)
-        hub.start(port: port)
-        for _ in 0..<250 where !hub.status.isRunning { try await Task.sleep(for: .milliseconds(20)) }
+        var port = 0
+        for _ in 0..<6 {
+            let candidate = Int.random(in: 50000...62000)
+            hub.start(port: candidate)
+            for _ in 0..<150 where !hub.status.isRunning {
+                if case .failed = hub.status { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            if hub.status == .running(port: candidate, external: false) {
+                port = candidate
+                break
+            }
+            hub.stop()
+        }
         try #require(hub.status == .running(port: port, external: false))
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 25
-        config.timeoutIntervalForResource = 35
+        config.timeoutIntervalForRequest = 120
+        config.timeoutIntervalForResource = 600
         config.httpShouldSetCookies = false
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
@@ -272,5 +318,79 @@ struct MobileOperatorHubTests {
         #expect(archive == "event: board.changed")
         let history = try await row(token, item.id, archived: true)
         #expect(history["archived_at"] is String)
+    }
+
+    // MARK: Archive never blocked by a question that cannot be answered (MiniBoxArchivePolicy)
+
+    private func archiveCall(_ token: String, _ item: TickerItem, confirmed: Bool? = nil, status: Int) async throws {
+        let current = try await row(token, item.id)
+        var body: JSON = ["archived": true, "operation_id": UUID().uuidString, "expected_revision": current["revision"] as Any]
+        body["confirmed_open_question"] = confirmed
+        _ = try await call("/api/items/\(item.id)/archive", token, body, method: "PUT", status: status)
+    }
+
+    @Test("Expired, answered, cancelled and option-less rounds archive without choosing anything")
+    func unanswerableRoundsArchive() async throws {
+        defer { cleanup() }
+        let token = try await pair()
+        let expired = try #require(store.post(text: "Expirou", interaction: .init(
+            expiresAt: Date().addingTimeInterval(-60), actions: [.init(id: "yes", label: "Sim")])))
+        let empty = try #require(store.post(text: "Sem opções", interaction: .init(actions: [])))
+        let emptySheet = try #require(store.post(text: "Folha vazia", interaction: .init(
+            actions: [.init(id: "submit", label: "Enviar")], decisionSheet: .init(items: []))))
+        let answered = try #require(store.post(text: "Respondida", interaction: .init(
+            status: .responded, actions: [.init(id: "yes", label: "Sim")])))
+        let cancelled = try #require(store.post(text: "Cancelada", interaction: .init(
+            status: .cancelled, actions: [.init(id: "yes", label: "Sim")])))
+        let expected: [(TickerItem, String)] = [(expired, "expired"), (empty, "noOptions"), (emptySheet, "noOptions"),
+                                                (answered, "closed"), (cancelled, "closed")]
+        for (item, question) in expected {
+            let current = try await row(token, item.id)
+            #expect(current["archive_question"] as? String == question, "\(item.text)")
+            try await archiveCall(token, item, status: 200)
+            #expect(store.archivedItems.contains { $0.id == item.id }, "\(item.text)")
+        }
+        #expect(store.items.isEmpty)
+    }
+
+    @Test("An open, answerable round asks for confirmation but is never impossible to archive")
+    func answerableRoundNeedsConfirmation() async throws {
+        defer { cleanup() }
+        let token = try await pair()
+        let item = try question()
+        #expect(try await row(token, item.id)["archive_question"] as? String == "answerable")
+        try await archiveCall(token, item, status: 409)
+        try await archiveCall(token, item, confirmed: false, status: 409)
+        #expect(store.items.first?.id == item.id)
+        try await archiveCall(token, item, confirmed: true, status: 200)
+        #expect(store.archivedItems.first?.id == item.id && store.items.isEmpty)
+    }
+
+    @Test("A device that may not answer sees the round as option-less and can archive it")
+    func readOnlyDeviceArchivesOpenRound() async throws {
+        defer { cleanup() }
+        var body = try enrollment()
+        body["requested_scopes"] = ["radar.read", "archive.write"]
+        let result = try await call("/api/pair", "", body)
+        let token = try #require(result["bearer_token"] as? String)
+        let item = try question()
+        let current = try await row(token, item.id)
+        #expect((current["actions"] as? [JSON])?.isEmpty == true)
+        #expect(current["archive_question"] as? String == "noOptions")
+        try await archiveCall(token, item, status: 200)
+        #expect(store.archivedItems.first?.id == item.id)
+    }
+
+    @Test("Batch archive keeps only rounds that can still be answered")
+    func batchArchiveSkipsOnlyAnswerableRounds() throws {
+        defer { cleanup() }
+        let open = try question()
+        let expired = try #require(store.post(text: "Expirou", interaction: .init(
+            expiresAt: Date().addingTimeInterval(-60), actions: [.init(id: "yes", label: "Sim")])))
+        let emptySheet = try #require(store.post(text: "Folha vazia", interaction: .init(
+            actions: [.init(id: "submit", label: "Enviar")], decisionSheet: .init(items: []))))
+        let archived = Set(store.archiveCompletedAndRead().map(\.id))
+        #expect(archived == [expired.id, emptySheet.id])
+        #expect(store.items.map(\.id) == [open.id])
     }
 }

@@ -2,6 +2,7 @@ import BackgroundTasks
 import os
 import SwiftUI
 import UIKit
+import UserNotifications
 
 /// One store for every scene (iPhone has one; iPad may open several windows on the same Hub).
 @MainActor
@@ -19,7 +20,7 @@ struct MiniBoxMobileApp: App {
             MobileSceneRoot()
                 .environment(store)
                 .preferredColorScheme(.dark)
-                .tint(MobileObsidian.emerald)
+                .tint(Veto.mint)
         }
     }
 }
@@ -32,7 +33,7 @@ struct MobileSceneRoot: View {
 
     var body: some View {
         ZStack {
-            MobileObsidian.canvas.ignoresSafeArea()
+            VetoStage()
             if store.isPaired {
                 MobileRadarRootView()
             } else {
@@ -43,20 +44,26 @@ struct MobileSceneRoot: View {
                     .transition(.opacity)
             }
         }
-        .onChange(of: scenePhase) { _, phase in
+        .onChange(of: scenePhase, initial: true) { _, phase in
             switch phase {
             case .active:
-                Task { await store.sceneBecameActive(sceneID) }
+                store.sceneBecameActive(sceneID)
             case .background:
-                Task { await store.sceneLeftForeground(sceneID) }
+                store.sceneLeftForeground(sceneID)
                 MobileBackgroundRefresh.schedule()
             default:
                 break
             }
         }
         .onOpenURL { url in
-            // Only the fixed Live Activity link is accepted; it carries no identifiers.
-            guard url.scheme == "minibox-mobile", url.host == "radar" else { return }
+            guard url.scheme == "minibox-mobile" else { return }
+            // The Mac's pairing QR, opened by the iPhone camera. Only used while unpaired.
+            if url.host == "pair" {
+                if !store.isPaired { store.pendingPairingLink = url.absoluteString }
+                return
+            }
+            // The fixed Live Activity link carries no identifiers.
+            guard url.host == "radar" else { return }
             store.requestRefresh()
         }
     }
@@ -66,14 +73,14 @@ struct MobileSceneRoot: View {
 struct MobilePrivacyCurtain: View {
     var body: some View {
         ZStack {
-            MobileObsidian.canvas.ignoresSafeArea()
-            VStack(spacing: MobileObsidian.Spacing.sm) {
-                Image(systemName: "square.stack.3d.up.fill")
+            VetoStage()
+            VStack(spacing: Veto.Spacing.sm) {
+                Image(systemName: "dot.radiowaves.left.and.right")
                     .font(.system(size: 44, weight: .semibold))
-                    .foregroundStyle(MobileObsidian.emerald)
-                Text("MiniBox")
+                    .foregroundStyle(Veto.coral)
+                Text("Veto")
                     .font(.title3.weight(.semibold))
-                    .foregroundStyle(MobileObsidian.ink)
+                    .foregroundStyle(Veto.ink)
             }
             .accessibilityHidden(true)
         }
@@ -87,6 +94,10 @@ final class MobileAppDelegate: NSObject, UIApplicationDelegate {
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         // Must register before launch finishes.
         MobileBackgroundRefresh.register()
+        UNUserNotificationCenter.current().delegate = MobileNotificationRouter.shared
+        Task { @MainActor in
+            if MobileAppServices.store.notifications.isEnabledByUser { MobileAppServices.store.notifications.registerCategories() }
+        }
         return true
     }
 
@@ -152,7 +163,7 @@ enum MobileBackgroundRefresh {
     @MainActor
     static func boundedRefresh() async -> Bool {
         await withTaskGroup(of: Bool.self) { group in
-            group.addTask { @MainActor in await MobileAppServices.store.backgroundRefresh() }
+            group.addTask { await MobileAppServices.store.backgroundRefresh() }
             group.addTask {
                 try? await Task.sleep(for: budget)
                 return false

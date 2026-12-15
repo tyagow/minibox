@@ -12,7 +12,7 @@ enum MobileFailure: Int, Error {
 /// signature, decision text or challenge is written to disk.
 @MainActor @Observable
 public final class TickerMobilePairingStore {
-    static let scopes = ["radar.read", "archive.write", "decision.respond", "preview.read"]
+    static let scopes = ["radar.read", "archive.write", "decision.respond", "preview.read", "conversation.sync"]
     public struct Device: Identifiable, Codable, Sendable {
         public let id: UUID
         public let name: String
@@ -28,6 +28,28 @@ public final class TickerMobilePairingStore {
         public let expiresAt: Date
         let digest: String
         let scopes: [String]
+        /// What the QR shows: the iPhone camera opens the Veto app with it instead of a browser.
+        public var link: String = ""
+        /// The Mac address and the long code typed in "Digitar endereço" when there is no camera.
+        public var origin: String = ""
+        public var manualCode: String = ""
+
+        /// minibox-mobile://pair?p=<base64url of the JSON offer>
+        public static func link(for qr: Data) -> String {
+            let encoded = qr.base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+                .replacingOccurrences(of: "=", with: "")
+            return "minibox-mobile://pair?p=" + encoded
+        }
+
+        /// Groups of 4 split by spaces. Not "-": the code is base64url, where "-" is a real character.
+        public static func grouped(_ secret: String) -> String {
+            stride(from: 0, to: secret.count, by: 4).map { start -> String in
+                let from = secret.index(secret.startIndex, offsetBy: start)
+                let to = secret.index(from, offsetBy: min(4, secret.count - start))
+                return String(secret[from..<to])
+            }.joined(separator: " ")
+        }
     }
 
     struct Operation: Codable {
@@ -113,7 +135,8 @@ public final class TickerMobilePairingStore {
         ])
         failures = 0
         session = Session(qr: qr, code: code, expiresAt: expiry,
-                          digest: MiniBoxContextVault.sha256Hex(secret), scopes: scopes)
+                          digest: MiniBoxContextVault.sha256Hex(secret), scopes: scopes,
+                          link: Session.link(for: qr), origin: origin, manualCode: Session.grouped(secret))
     }
 
     public func cancelPairing() { session = nil }

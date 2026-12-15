@@ -136,9 +136,12 @@ public struct MobileRadarItemSnakeWire: Decodable, Sendable {
     public let source: String
     public let channel: String?
     public let text: String
+    public let summary: String?
     public let details: String?
     public let updatedAt: Date
     public let archivedAt: Date?
+    public let isRead: Bool?
+    public let isPinned: Bool?
     public let hasPendingInteraction: Bool
     public let interactionID: String?
     public let roundHash: String?
@@ -148,11 +151,16 @@ public struct MobileRadarItemSnakeWire: Decodable, Sendable {
     public let decisionSheet: MobileDecisionSheetSnakeWire?
     public let visualMock: MobileVisualMockSnakeWire?
     public let receiptPhase: String?
+    /// The round's own status ("pending", "expired", "responded"…). Absent from older Macs.
+    public let interactionStatus: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, revision, source, channel, text, details, actions
+        case id, revision, source, channel, text, summary, details, actions
+        case interactionStatus = "interaction_status"
         case updatedAt = "updated_at"
         case archivedAt = "archived_at"
+        case isRead = "is_read"
+        case isPinned = "is_pinned"
         case hasPendingInteraction = "has_pending_interaction"
         case interactionID = "interaction_id"
         case roundHash = "round_hash"
@@ -181,6 +189,7 @@ public struct MobileItemEvidenceSnakeWire: Decodable, Sendable {
     public let itemID: UUID
     public let revision: String
     public let canonicalBody: String
+    public let threadMessages: [MobileConversationLine]?
     public let bodyDigest: String
     public let source: String
     public let updatedAt: Date?
@@ -189,6 +198,7 @@ public struct MobileItemEvidenceSnakeWire: Decodable, Sendable {
         case revision, source
         case itemID = "item_id"
         case canonicalBody = "canonical_body"
+        case threadMessages = "thread_messages"
         case bodyDigest = "body_digest"
         case updatedAt = "updated_at"
     }
@@ -198,11 +208,15 @@ public struct MobileArchiveSnakeRequest: Encodable, Sendable {
     public let archived: Bool
     public let operationID: UUID
     public let expectedRevision: String
+    /// Sent only for a round the phone showed as open: the person confirmed "Arquivar sem decidir?"
+    /// (or saw it as expired). Omitted for every other card.
+    public var confirmedOpenQuestion: Bool?
 
     enum CodingKeys: String, CodingKey {
         case archived
         case operationID = "operation_id"
         case expectedRevision = "expected_revision"
+        case confirmedOpenQuestion = "confirmed_open_question"
     }
 }
 
@@ -301,6 +315,14 @@ public enum MobileWireBridge {
 
     /// Decodes a scanned QR string (accepts both M2 snake_case and M1 canonical camelCase QR payloads).
     public static func pairingOffer(fromQR string: String, now: Date = .now) throws -> MobilePairingOffer {
+        // The Mac's QR is a link so the iPhone camera opens this app: minibox-mobile://pair?p=<base64url JSON>.
+        if let components = URLComponents(string: string), components.scheme == "minibox-mobile", components.host == "pair" {
+            guard let packed = components.queryItems?.first(where: { $0.name == "p" })?.value,
+                  let json = Data(base64URL: packed), let text = String(data: json, encoding: .utf8) else {
+                throw MobilePairingOfferError.unreadable
+            }
+            return try pairingOffer(fromQR: text, now: now)
+        }
         if let snake = try? MobileWireCoding.decoder.decode(MobileQRWirePayload.self, from: Data(string.utf8)) {
             return try pairingOffer(version: snake.version, origin: snake.origin, hubID: snake.hubID,
                                     hubName: snake.hubName, secret: snake.pairingSecret,
@@ -314,20 +336,21 @@ public enum MobileWireBridge {
                                 expiresAt: canonical.expiresAt, now: now)
     }
 
-    /// Manual fallback: the Tailscale URL plus the grouped pairing code shown under the QR on the Mac.
+    /// Manual fallback: the Tailscale URL plus the long code shown under the QR on the Mac, in groups split by spaces.
     public static func pairingOffer(manualOrigin: String, manualCode: String, now: Date = .now) throws -> MobilePairingOffer {
-        let compact = manualCode.filter { !$0.isWhitespace && $0 != "-" }
+        // Spaces only: "-" is part of the base64url code.
+        let compact = manualCode.filter { !$0.isWhitespace }
         return try pairingOffer(version: supportedPairingVersion, origin: manualOrigin, hubID: "",
                                 hubName: "Mac", secret: compact, expiresAt: now.addingTimeInterval(90),
-                                now: now, requireTailnet: true)
+                                now: now)
     }
 
     private static func pairingOffer(version: Int, origin: String, hubID: String, hubName: String, secret: String,
-                                     expiresAt: Date, now: Date, requireTailnet: Bool = false) throws -> MobilePairingOffer {
+                                     expiresAt: Date, now: Date) throws -> MobilePairingOffer {
         guard version == supportedPairingVersion else { throw MobilePairingOfferError.unsupportedVersion(version) }
         let url: URL
         do {
-            url = try MobileOriginPolicy.canonicalOrigin(origin, requireTailnet: requireTailnet)
+            url = try MobileOriginPolicy.canonicalOrigin(origin, requireTailnet: true)
         } catch let error as MobileOriginError {
             throw MobilePairingOfferError.badOrigin(error)
         }
@@ -367,7 +390,7 @@ public enum MobileWireBridge {
             revision: wire.revision,
             source: wire.source,
             title: wire.text,
-            summary: wire.details,
+            summary: wire.summary ?? wire.details,
             createdAt: wire.updatedAt,
             updatedAt: wire.updatedAt,
             isPendingDecision: wire.hasPendingInteraction && !isArchived,
@@ -379,14 +402,18 @@ public enum MobileWireBridge {
             decisionSheet: wire.decisionSheet.map(decisionSheet(from:)),
             visualMock: wire.visualMock.map(visualMock(from:)),
             receiptPhase: wire.receiptPhase.flatMap(MobileReceiptPhase.init(rawValue:)),
-            canArchive: !wire.hasPendingInteraction && !isArchived,
-            isArchived: isArchived || wire.archivedAt != nil
+            // MiniBoxArchivePolicy: every active card can be archived; an answerable round only asks first.
+            canArchive: !isArchived && wire.archivedAt == nil,
+            isArchived: isArchived || wire.archivedAt != nil,
+            isRead: wire.isRead, isPinned: wire.isPinned,
+            roundStatus: wire.interactionID == nil ? nil : wire.interactionStatus
         )
     }
 
     public static func evidence(from wire: MobileItemEvidenceSnakeWire) -> MobileEvidence {
         MobileEvidence(itemID: wire.itemID, revision: wire.revision, digest: wire.bodyDigest,
-                       body: wire.canonicalBody, sourceLabel: wire.source, capturedAt: wire.updatedAt)
+                       body: wire.canonicalBody, sourceLabel: wire.source, capturedAt: wire.updatedAt,
+                       conversation: wire.threadMessages)
     }
 
     public static func decisionSheet(from wire: MobileDecisionSheetSnakeWire) -> MobileDecisionSheet {
@@ -421,8 +448,10 @@ public enum MobileWireBridge {
 
     // MARK: Writes
 
-    public static func archiveRequest(archived: Bool, operationID: UUID, revision: String) -> MobileArchiveSnakeRequest {
-        MobileArchiveSnakeRequest(archived: archived, operationID: operationID, expectedRevision: revision)
+    public static func archiveRequest(archived: Bool, operationID: UUID, revision: String,
+                                      confirmedOpenQuestion: Bool? = nil) -> MobileArchiveSnakeRequest {
+        MobileArchiveSnakeRequest(archived: archived, operationID: operationID, expectedRevision: revision,
+                                  confirmedOpenQuestion: confirmedOpenQuestion)
     }
 
     public static func challengeRequest(operationID: UUID, actionID: String, revision: String,

@@ -17,13 +17,18 @@ struct TickerTimeDiffAndSessionTests {
         config.allowExternalBind = false
         let board = TickerStore(storageURL: dir.appendingPathComponent("board.json"))
         let broker = TickerResponseBroker()
-        let handler = TickerMCPHandler(store: board, config: config, broker: broker)
+        let handler = TickerMCPHandler(store: board, config: config, broker: broker,
+            principalStore: .init(defaults: defaults, secretStore: TickerInMemoryPrincipalSecretStore(), responseBroker: broker))
         for session in ["alpha", nil] {
-            var args: [String: Any] = ["text": "Ready?", "actions": [["id": "ok", "label": "OK"]], "wait_ms": 0]
+            var args: [String: Any] = ["text": "Ready?", "full_content": radarPostContext, "actions": [["id": "ok", "label": "OK"]], "wait_ms": 0]
             args["session_id"] = session
             let rpc: [String: Any] = ["jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                       "params": ["name": "ticker_ask", "arguments": args]]
-            _ = await handler.handleAsync(.init(method: "POST", path: "/mcp", body: try JSONSerialization.data(withJSONObject: rpc)))
+            let posted = await handler.handleAsync(.init(method: "POST", path: "/mcp", body: try JSONSerialization.data(withJSONObject: rpc)))
+            let envelope = try #require(JSONSerialization.jsonObject(with: posted.body) as? [String: Any])
+            let result = try #require(envelope["result"] as? [String: Any])
+            let text = try #require((result["content"] as? [[String: Any]])?.first?["text"] as? String)
+            let payload = try #require(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
             let item = try #require(board.items.first)
             let interaction = try #require(item.interaction)
             #expect(item.priority == .urgent)
@@ -36,6 +41,7 @@ struct TickerTimeDiffAndSessionTests {
             func ack(header: String? = nil, agent: String? = nil) throws -> Int {
                 var body = ["response_id": reply.id.uuidString, "agent_receipt_phase": "received"]
                 body["agent_id"] = agent
+                body["session_key"] = payload["session_key"] as? String
                 return handler.handle(.init(method: "PATCH", path: "/api/items/\(item.id.uuidString)",
                     headers: header.map { ["X-MiniBox-Session": $0] } ?? [:],
                     body: try JSONSerialization.data(withJSONObject: body))).statusCode

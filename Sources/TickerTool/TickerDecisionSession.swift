@@ -153,6 +153,17 @@ final class TickerDecisionSession {
         }
     }
 
+    /// What the open card and a row of the Lista say when a response was not saved. Nil when it was.
+    static func problem(_ result: TickerCommitResult) -> String? {
+        switch result {
+        case .committed, .alreadyResponded: nil
+        case .conflict(let existing): "Já respondido com “\(existing.actionLabel)”."
+        case .closed(.expired): "Esta pergunta expirou."
+        case .closed, .invalidAction, .notFound: "Esta pergunta já foi encerrada."
+        case .persistenceFailed(let reason): "Não consegui salvar: \(reason)"
+        }
+    }
+
     func commit(_ draft: Draft, actionID: String, explicitClick: Bool, store: TickerStore) -> TickerCommitResult? {
         guard !draft.isSuperseded, let id = draft.key.interactionID, let current = store.item(interactionID: id),
               current.streamID == nil, current.hasPendingInteraction, !current.isExpired(),

@@ -279,7 +279,7 @@ public struct MiniAppStageContainer<HeaderActions: View, Content: View, Footer: 
                                 .strokeBorder(accent.opacity(0.24), lineWidth: 0.75)
                         )
                     Image(systemName: symbolName)
-                        .font(.system(size: metrics.icon(density == .compact ? 13 : 15), weight: .semibold))
+                        .font(metrics.iconFont(density == .compact ? 13 : 15, weight: .semibold))
                         .foregroundStyle(accent)
                 }
                 .frame(width: metrics.icon(density == .compact ? 28 : 34), height: metrics.icon(density == .compact ? 28 : 34))
@@ -668,7 +668,7 @@ public struct MiniAppActionButton: View {
 public struct MiniAppIconButton: View {
     @Environment(\.miniboxScale) private var metrics
     public let symbolName: String
-    public let helpText: String?
+    public let helpText: String
     public let size: CGFloat
     public let tint: Color
     public let isDisabled: Bool
@@ -678,7 +678,7 @@ public struct MiniAppIconButton: View {
 
     public init(
         symbolName: String,
-        help: String? = nil,
+        help: String,
         size: CGFloat = 28,
         tint: Color = .primary,
         isDisabled: Bool = false,
@@ -693,9 +693,9 @@ public struct MiniAppIconButton: View {
     }
 
     public var body: some View {
-        let button = Button(action: action) {
+        Button(action: action) {
             Image(systemName: symbolName)
-                .font(.system(size: metrics.icon(size * 0.43), weight: .medium))
+                .font(metrics.iconFont(size * 0.43, weight: .medium))
                 .foregroundStyle(isHovering ? tint : tint.opacity(0.78))
                 .frame(width: metrics.icon(size), height: metrics.icon(size))
                 .background(
@@ -719,18 +719,13 @@ public struct MiniAppIconButton: View {
                 isHovering = hovering
             }
         }
-
-        if let helpText {
-            button.help(helpText)
-        } else {
-            button
-        }
+        .miniBoxIconLabel(name: helpText, side: .bottom)
     }
 }
 
 // MARK: - MiniAppFloatingCardStyle
 
-/// Reusable macOS native translucent floating panel chrome (`VisualEffectBlur(.hudWindow)` +
+/// Reusable floating panel chrome (`MiniBoxGlassBackdrop`, the app-wide window glass +
 /// subtle hairline + generous shadow + optional drag handle) for floating overlay mini-apps
 /// such as SnapShot toolbars, pinned panels, and AI summary cards.
 @MainActor
@@ -774,26 +769,12 @@ public struct MiniAppFloatingCardStyle: ViewModifier {
                 content
             }
         }
-        .background(
-            ZStack {
-                VisualEffectBlur(
-                    material: darkChrome ? .hudWindow : .popover,
-                    blendingMode: .behindWindow,
-                    state: .active
-                )
-                if darkChrome {
-                    // Opaque enough that colors behind the panel never tint it.
-                    MiniBoxTheme.Obsidian.glass.opacity(0.94)
-                } else {
-                    (colorScheme == .dark ? Color.black.opacity(0.28) : Color.white.opacity(0.45))
-                }
-            }
-            .clipShape(shape)
-        )
+        // The one window glass (docs/DESIGN_SYSTEM.md §6.4): it follows the app-wide transparency.
+        .background { MiniBoxGlassBackdrop(darkChrome ? .window : .popover).clipShape(shape) }
         .overlay {
             if darkChrome {
-                shape.strokeBorder(MiniBoxTheme.Obsidian.rimGradient, lineWidth: 1 / max(displayScale, 1))
-                    .allowsHitTesting(false)
+                shape.strokeBorder(MiniBoxTheme.GlassShell.specularRim, lineWidth: 1 / max(displayScale, 1))
+                    .opacity(0.55).allowsHitTesting(false)
             } else {
                 shape
                     .strokeBorder(

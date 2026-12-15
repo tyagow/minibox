@@ -17,20 +17,65 @@ extension TickerHUDController {
 
     /// The rows on screen, in screen order.
     var queue: [TickerItem] {
-        let items = frozenItems ?? visibleItems
-        let shown: (TickerItem) -> Bool = { [self] in showFiltered || reader.placement($0) != .filtered }
+        let items = displayItems
+        let shown: (TickerItem) -> Bool = { [self] in browsing || showFiltered || reader.placement($0) != .filtered }
         switch presentation {
         case .bar: return items.filter(shown)
-        case .list: return groups(by: layout.listGrouping, items.filter(shown)).flatMap(\.items)
-        case .columns: return groups(by: layout.columnGrouping, items.filter(shown)).flatMap(\.items)
-        case .focus, .paths: return decisions
+        case .list:
+            let feed = feedRows(items)
+            return feed.groups.filter { !layout.isCollapsed($0) }.flatMap(\.items) + (showFiltered ? feed.cut : [])
+        case .columns: return groups(by: columnGrouping, items.filter(shown)).flatMap(\.items)
+        case .focus: return focusOrder.items
+        case .paths: return decisions
         case .recap: return recap.lanes.flatMap(\.items)
-        case .filter: return items.filter { reader.placement($0) == .filtered }
         }
     }
 
+    var columnGrouping: TickerRadarGrouping { lens == .sources ? .agent : layout.columnGrouping }
+
+    /// The list and keyboard navigation share the same disclosure and story folding decisions.
+    func feedRows(_ items: [TickerItem]) -> (groups: [TickerRadarGroup], cut: [TickerItem], daily: [TickerRadarGroup]) {
+        if browsing {
+            var sections = groups(by: layout.listGrouping, items)
+            if layout.listGrouping == .need, let index = sections.firstIndex(where: { $0.id == TickerRadarGroup.filteredID }) {
+                let filtered = sections.remove(at: index)
+                return (sections, filtered.items, [])
+            }
+            return (sections, [], [])
+        }
+        var visible: [TickerItem] = [], cut: [TickerItem] = [], digest: [TickerItem] = []
+        for item in items {
+            if reader.placement(item) != .filtered { visible.append(item) }
+            else if reader.sourceRules[item.sourceKey]?.mode == .daily { digest.append(item) }
+            else { cut.append(item) }
+        }
+        let byDay = Dictionary(grouping: digest) {
+            Calendar.current.startOfDay(for: $0.updatedAt)
+        }
+        let daily = byDay.keys.sorted(by: >).flatMap { day in
+            groups(by: .agent, byDay[day] ?? []).map { group in
+                TickerRadarGroup(id: "\(day.timeIntervalSince1970)-" + group.id,
+                    title: group.title + " · " + day.formatted(.dateTime.day().month().locale(Locale(identifier: "pt_BR"))), items: group.items)
+            }
+        }
+        let requests = visible.filter(\.requestedByUser)
+        var sections = groups(by: layout.listGrouping, storyController.rows(visible.filter { !$0.requestedByUser }))
+        if !requests.isEmpty {
+            let index = sections.prefix { layout.listGrouping == .need && $0.id == "0" }.count
+            sections.insert(.init(id: "requests", title: "Pedidos por você", items: requests), at: index)
+        }
+        return (sections, cut, daily)
+    }
+
     func groups(by grouping: TickerRadarGrouping, _ items: [TickerItem]) -> [TickerRadarGroup] {
-        TickerRadarGroup.make(items, by: grouping, place: reader.placement)
+        if lens == .sources {
+            return Dictionary(grouping: items, by: \.sourceKey).compactMap { key, cards -> TickerRadarGroup? in
+                guard let first = cards.first else { return nil }
+                return TickerRadarGroup(id: key, title: first.sourceName, items: cards)
+            }.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        }
+        // A row answered from the Lista keeps its place while it says it was sent.
+        return TickerRadarGroup.make(items, by: grouping, place: { self.listPlacement($0) })
     }
 
     /// What needs the user. The open one stays until the user moves on, also after the answer.
@@ -47,7 +92,7 @@ extension TickerHUDController {
         return .pick(layout: layout, waitingAgents: Set(waiting.map(\.source)).count, waiting: waiting.count, filteredUrgent: cut.count)
     }
 
-    /// Focus and Paths always have one decision open. The app opens it, so the sender never sees a false "viewed".
+    /// Paths always has one decision open. The app opens it, so the sender never sees a false "viewed".
     func openNextDecision(after id: UUID? = nil) {
         let waiting = visibleItems.filter { reader.placement($0) == .needsYou && $0.id != id }
         if let next = waiting.first { open(next, byUser: false) } else if id != nil || state.selectedItemID == nil { closeDetail() }
@@ -78,7 +123,7 @@ extension TickerHUDController {
     func open(_ item: TickerItem, byUser: Bool = true) {
         guard let current = store.activeItems.first(where: { $0.id == item.id }) else { closeDetail(); return }
         // A whisper about one card never keeps talking over another.
-        if state.selectedItemID != item.id { handsFree.cancelWhisper() }
+        if state.selectedItemID != item.id { handsFree.cancelWhisper(); resetExternalModel() }
         if incomingDecisionID == item.id { incomingDecisionID = nil }
         selectionGeneration += 1
         decisionVoice.stopListening(commitFinal: false)
@@ -92,6 +137,7 @@ extension TickerHUDController {
         var items = visibleItems
         if !items.contains(where: { $0.id == item.id }) { items.insert(current, at: 0) }
         frozenItems = items
+        if presentation == .focus, focusOrder.items.contains(where: { $0.id == current.id }) { focusPreviewID = current.id }
         state.select(current.id, userInitiated: true)
         // A card that opened by itself protects nothing yet.
         state.isUserEditing = byUser || state.isUserEditing
@@ -212,7 +258,8 @@ extension TickerHUDController {
             return
         }
         let items = frozenItems ?? visibleItems
-        let item = items.first { $0.id == state.selectedItemID } ?? items.first(where: \.hasPendingInteraction)
+        let preview = presentation == .focus ? focusOrder.item(at: 0) : nil
+        let item = items.first { $0.id == state.selectedItemID } ?? preview ?? items.first(where: \.hasPendingInteraction)
         guard let routeCommand else {
             returnCommand(text, reason: "O Chat está desligado. Ligue em Ajustes")
             return
@@ -242,7 +289,6 @@ extension TickerHUDController {
             )
         }
         if let target = command.presentation {
-            if userInitiated { closeDetail() }
             present(target, userInitiated: userInitiated)
         }
         if let isVisible = command.isVisible {
@@ -267,7 +313,6 @@ extension TickerHUDController {
         undo.restore(config: config, urgency: urgency)
         if let addedRuleID = undo.addedRuleID { _ = reader.removeRule(id: addedRuleID) }
         if let previous = undo.presentation {
-            closeDetail()
             present(previous)
         }
     }

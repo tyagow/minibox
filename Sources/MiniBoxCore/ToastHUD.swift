@@ -56,12 +56,11 @@ public final class ToastHUD {
             onAction: actionHandler
         )
 
-        let hosting = NSHostingView(rootView: contentView)
+        let hosting = NSHostingView(rootView: MiniBoxScaledRoot(contentView))
         let fittingSize = hosting.fittingSize
-        let size = NSSize(width: max(220, fittingSize.width), height: max(46, fittingSize.height))
-
-        let screen = Self.activeScreen()
-        let visibleFrame = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
+        let visibleFrame = Self.activeScreen()?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
+        let size = NSSize(width: min(visibleFrame.width - 24, max(220, fittingSize.width)),
+                          height: max(46, fittingSize.height))
         let origin = NSPoint(
             x: visibleFrame.midX - size.width / 2,
             y: visibleFrame.minY + 64
@@ -74,9 +73,7 @@ public final class ToastHUD {
             backing: .buffered,
             defer: false
         )
-        hudPanel.isOpaque = false
-        hudPanel.backgroundColor = .clear
-        hudPanel.hasShadow = true
+        MiniBoxWindowShellHost.prepare(hudPanel)
         hudPanel.hidesOnDeactivate = false
         hudPanel.level = .statusBar
         hudPanel.ignoresMouseEvents = !hasAction
@@ -113,7 +110,8 @@ public final class ToastHUD {
     }
 }
 
-private struct ToastHUDView: View {
+struct ToastHUDView: View {
+    @Environment(\.miniboxScale) private var metrics
     let title: String
     let subtitle: String?
     let symbolName: String
@@ -130,18 +128,18 @@ private struct ToastHUDView: View {
                     .fill(accent.opacity(0.18))
                     .frame(width: 26, height: 26)
                 Image(systemName: symbolName)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))  // fixed: glyph fills a 26 pt badge
                     .foregroundStyle(accent)
             }
 
             VStack(alignment: .leading, spacing: 1.5) {
                 Text(title)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(metrics.font(12.5, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.system(size: 11, weight: .regular, design: .monospaced))
+                        .font(metrics.font(11, weight: .regular, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.68))
                         .lineLimit(1)
                 }
@@ -152,7 +150,7 @@ private struct ToastHUDView: View {
                     onAction()
                 } label: {
                     Text(actionTitle)
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(metrics.font(11.5, weight: .semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
@@ -173,16 +171,11 @@ private struct ToastHUDView: View {
         .padding(.leading, 12)
         .padding(.trailing, actionTitle != nil ? 10 : 18)
         .padding(.vertical, 9)
-        .background(
-            ZStack {
-                VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow)
-                MiniBoxTheme.hudFill.opacity(0.74)
-            }
-            .clipShape(Capsule(style: .continuous))
-        )
+        .background { MiniBoxGlassBackdrop(.popover).clipShape(Capsule(style: .continuous)) }
         .overlay(
             Capsule(style: .continuous)
-                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8)
+                .strokeBorder(MiniBoxTheme.GlassShell.specularRim, lineWidth: 0.8).opacity(0.55)
         )
+        .environment(\.colorScheme, .dark)
     }
 }

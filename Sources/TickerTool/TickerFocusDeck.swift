@@ -1,0 +1,286 @@
+import MiniBoxCore
+import SwiftUI
+
+/// Keep the feed's order within each priority. Only an explicit choice overrides the lead.
+struct TickerFocusOrder {
+    let items: [TickerItem]
+    let news: [TickerItem]
+    let index: Int
+    /// True when the deck holds questions; false when it holds only reports.
+    let decides: Bool
+
+    /// `beingRead`: a report the private AI has not judged yet waits off the Foco. Shown at once, it vanished a
+    /// second later whenever the reading called it noise (Tiago, 2026-12-15: "card aparecendo rápido e some").
+    init(_ visible: [TickerItem], selection: UUID?, placement: (TickerItem) -> TickerPlacement,
+         beingRead: (TickerItem) -> Bool = { _ in false }) {
+        let visible = visible.filter { $0.hasPendingInteraction || !beingRead($0) }
+        let decisions = visible.filter { placement($0) == .needsYou }
+        let reports = visible.filter { placement($0) == .goodToKnow }
+        news = decisions.isEmpty ? [] : reports
+        decides = !decisions.isEmpty
+        items = decisions.isEmpty ? reports : decisions.sorted {
+            if $0.hasPendingInteraction != $1.hasPendingInteraction { return $0.hasPendingInteraction }
+            return $0.priority.sortRank < $1.priority.sortRank
+        }
+        index = items.firstIndex { $0.id == selection } ?? 0
+    }
+
+    /// The deck's own section name, on the line of the lens segment (Mock D).
+    var title: String { decides ? "Precisa de você" : "Vale saber" }
+
+    func item(at offset: Int) -> TickerItem? {
+        guard !items.isEmpty else { return nil }
+        return items[(index + offset + items.count) % items.count]
+    }
+
+    var layers: [TickerItem] {
+        guard let front = item(at: 0) else { return [] }
+        return [front, items.count > 1 ? item(at: 1) : nil, items.count > 2 ? item(at: -1) : nil].compactMap { $0 }
+    }
+}
+
+struct TickerFocusDeck: View {
+    @Environment(\.miniboxScale) private var metrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.tickerLensReserve) private var lensReserve
+    @FocusState private var navigating: Bool
+    @FocusState private var focusedWing: UUID?
+    @State private var hoveredWing: UUID?
+    let controller: TickerHUDController
+    let palette: TickerHUDPalette
+
+    var body: some View {
+        let order = controller.focusOrder
+        let news = order.news
+        GeometryReader { proxy in
+            let compact = proxy.size.height < max(640, 520 * metrics.text)
+            let inset: CGFloat = compact ? 8 : 28
+            let margin: CGFloat = proxy.size.width < 1200 ? 20 : 32
+            let width = max(1, proxy.size.width - 2 * margin)
+            ScrollView {
+                VStack(alignment: .leading, spacing: compact ? 8 : 16) {
+                    if order.items.isEmpty {
+                        TickerRadarEmpty(title: TickerRadarChrome.emptyTitle(
+                            filtered: !controller.state.pinnedFilters.isEmpty || controller.browsing))
+                            .frame(maxHeight: .infinity)
+                    } else {
+                        heading(order, width: width)
+                        if news.isEmpty { Spacer(minLength: 0) }
+                        cards(order, width: width)
+                            .animation(reduceMotion ? nil : MiniBoxTheme.Motion.settle,
+                                       value: order.item(at: 0)?.id)
+                        Spacer(minLength: 0)
+                    }
+                    if !news.isEmpty {
+                        title("Vale saber")
+                        chips(news, width: width)
+                    }
+                }
+                .frame(width: width, alignment: .leading)
+                .frame(minHeight: max(0, proxy.size.height - inset - Self.lensLine(metrics).top))
+                .padding(.top, Self.lensLine(metrics).top).padding(.bottom, inset)
+                .padding(.horizontal, margin)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .foregroundStyle(.white)
+        .focusable().focusEffectDisabled().focused($navigating)
+        .onChange(of: controller.commandOpen, initial: true) { _, open in navigating = !open }
+        .onKeyPress(.leftArrow) { move(order, by: 1) }
+        .onKeyPress(.rightArrow) { move(order, by: -1) }
+        .onKeyPress(keys: [.return, .escape], phases: .down) { press in
+            guard navigating, press.modifiers.isEmpty else { return .ignored }
+            return handlePreviewKey(press.key)
+        }
+    }
+
+    // Return opens the reading. Only an explicit choice inside the card may send a reply.
+    func handlePreviewKey(_ key: KeyEquivalent) -> KeyPress.Result {
+        guard !controller.commandOpen, controller.state.selectedItemID == nil else { return .ignored }
+        switch key {
+        case .return:
+            guard let item = controller.focusOrder.item(at: 0) else { return .ignored }
+            controller.open(item)
+        case .escape:
+            guard controller.focusPreviewID != nil else { return .ignored }
+            controller.focusPreviewID = nil
+        default: return .ignored
+        }
+        return .handled
+    }
+
+    private func move(_ order: TickerFocusOrder, by step: Int) -> KeyPress.Result {
+        guard order.items.count > 1, !controller.commandOpen else { return .ignored }
+        controller.focusPreviewID = order.item(at: step)?.id
+        navigating = true
+        return .handled
+    }
+
+    private func title(_ name: String) -> some View {
+        Text(name).font(metrics.font(23, weight: .medium))
+            .foregroundStyle(RadarGlass.secondary).shadow(color: .black.opacity(0.5), radius: 2, y: 1)
+    }
+
+    /// Where the lens segment of the surface sits: its top inset and its height (`TickerSurfaceView.lensSegment`).
+    /// The deck's heading uses the same line, so the segment never lands on the front card.
+    static func lensLine(_ metrics: MiniBoxScaleMetrics) -> (top: CGFloat, height: CGFloat) {
+        (metrics.space(26), metrics.controlHeight(30) + 2 * metrics.space(3))
+    }
+
+    /// One line, as in Mock D: the section name, then the pager. The keys live in the tooltips, not in a sentence.
+    private func heading(_ order: TickerFocusOrder, width: CGFloat) -> some View {
+        let layout = width < 480 * metrics.text ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+        let many = order.items.count > 1
+        let keys = many ? "← → passa · Return abre" : "Return abre"
+        return layout {
+            title(order.title).lineLimit(1).minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(keys).accessibilityHint(keys)
+            if many { pager(order, keys: keys) }
+        }
+        .frame(minHeight: Self.lensLine(metrics).height)
+        // The heading line leaves the lens segment its corner.
+        .padding(.trailing, max(0, lensReserve - (width < 1160 ? 20 : 32)))
+    }
+
+    private func pager(_ order: TickerFocusOrder, keys: String) -> some View {
+        HStack(spacing: 4) {
+            MiniBoxBarButton(icon: "chevron.left", "Item à esquerda", keycap: "←") { _ = move(order, by: 1) }
+            Text("\(order.index + 1) de \(order.items.count)").monospacedDigit()
+                .font(metrics.font(.body)).foregroundStyle(RadarGlass.secondary)
+                .help(keys)
+            MiniBoxBarButton(icon: "chevron.right", "Item à direita", keycap: "→") { _ = move(order, by: -1) }
+        }
+        .background(RadarGlass.row, in: Capsule())
+    }
+
+    /// Below this width the front card uses smaller type, so the title, the numbers and every answer fit.
+    static let tightWidth: CGFloat = 600
+    /// Below this width a side card would show only an empty edge, so the deck shows the front card alone.
+    /// From here on each side keeps at least 140 pt, enough to read the next item's title.
+    static let sideCardWidth: CGFloat = 800
+
+    /// The layers the deck draws at this width. A narrow deck shows the front card alone; ← → still pass between items.
+    static func shownLayers(_ order: TickerFocusOrder, width: CGFloat, text: CGFloat) -> [TickerItem] {
+        width < sideCardWidth * max(1, text) ? Array(order.layers.prefix(1)) : order.layers
+    }
+
+    private func cards(_ order: TickerFocusOrder, width: CGFloat) -> some View {
+        let narrow = width < Self.sideCardWidth * max(1, metrics.text)
+        let tight = width < Self.tightWidth * metrics.text
+        let compact = width < 960 * metrics.text
+        // Leave room for the actions and the three figures before showing full side previews.
+        let typeFactor: CGFloat = width < 720 * metrics.text ? 0.80 : (compact ? 0.90 : 1)
+        let scale = MiniBoxScaleMetrics(text: max(min(metrics.text, 1), metrics.text * typeFactor),
+                                        density: compact ? .compact : metrics.density)
+        let frontWidth = narrow ? width : min(width * 0.60, max(520 * scale.text, width * 0.50))
+        let exposed = (width - frontWidth) / 2
+        let wingWidth = max(exposed + 18, frontWidth * 0.625)
+        let wingScale: CGFloat = exposed < 240 ? 0.78 : 0.86
+        let layers = Self.shownLayers(order, width: width, text: metrics.text)
+        return ZStack {
+            ForEach(layers) { item in
+                let front = item.id == layers.first?.id
+                let side: CGFloat = front ? 0 : item.id == order.item(at: 1)?.id ? -1 : 1
+                let size: CGFloat = front ? 1 : wingScale
+                let rim = RoundedRectangle(cornerRadius: scale.corner(32), style: .continuous)
+                TickerRadarRow(controller: controller, palette: palette, item: item, layout: front ? .front : .wing,
+                               wingOverlap: side * (wingWidth - exposed) / size, tight: tight)
+                    .environment(\.miniboxScale, scale)
+                    .disabled(!front).allowsHitTesting(front).accessibilityHidden(!front)
+                .frame(width: front ? frontWidth : wingWidth / size)
+                .overlay {
+                    // The whole preview only brings the card forward. It cannot send a reply.
+                    if !front {
+                        Button {
+                            controller.focusPreviewID = item.id
+                            navigating = true
+                        } label: {
+                            rim.strokeBorder(focusedWing == item.id || hoveredWing == item.id ? RadarGlass.amber : .clear, lineWidth: 2)
+                                .contentShape(rim)
+                        }
+                        .buttonStyle(.plain).focusEffectDisabled().focused($focusedWing, equals: item.id)
+                        .onHover { inside in hoveredWing = inside ? item.id : nil }
+                        .accessibilityLabel("Ver " + controller.line(item))
+                    }
+                }
+                .mask { wingMask(side: side, fade: Self.wingFade(wingWidth: wingWidth, exposed: exposed, size: size)) }
+                .scaleEffect(size)
+                .rotationEffect(.degrees(Double(-side * 2)))
+                .offset(x: side * (width - wingWidth) / 2)
+                .zIndex(front ? 1 : 0)
+            }
+        }
+        .frame(width: width)
+    }
+
+    /// How a side card fades under the glass front card, in the side card's own (unscaled) points:
+    /// solid from its outer edge to `solid`, then a `fade` to clear. Nothing of it shows through the front card's glass
+    /// as a second frame (W16P), and the fade starts only under the front card, so the readable part stays whole.
+    static func wingFade(wingWidth: CGFloat, exposed: CGFloat, size: CGFloat) -> (solid: CGFloat, fade: CGFloat, clear: CGFloat) {
+        let width = wingWidth / size
+        let under = max(0, (wingWidth - exposed) / size)
+        let fade = min(under, 52 / size)
+        let solid = max(0, width - under + min(12 / size, under - fade))
+        return (solid, fade, max(0, width - solid - fade))
+    }
+
+    /// The mask of a side card. It reaches 40 pt past the card on every side but the front one, so its shadow stays.
+    @ViewBuilder private func wingMask(side: CGFloat, fade: (solid: CGFloat, fade: CGFloat, clear: CGFloat)) -> some View {
+        if side == 0 {
+            Color.black.padding(-40)
+        } else {
+            let gradient = LinearGradient(colors: [.black, .clear], startPoint: side < 0 ? .leading : .trailing,
+                                          endPoint: side < 0 ? .trailing : .leading)
+            HStack(spacing: 0) {
+                if side < 0 {
+                    Color.black
+                    gradient.frame(width: fade.fade)
+                    Color.clear.frame(width: fade.clear + 40)
+                } else {
+                    Color.clear.frame(width: fade.clear + 40)
+                    gradient.frame(width: fade.fade)
+                    Color.black
+                }
+            }
+            .padding(-40)
+        }
+    }
+
+    private func chips(_ news: [TickerItem], width: CGFloat) -> some View {
+        let gap: CGFloat = 14
+        let columns = min(4, max(1, floor((width + gap) / (270 + gap))))
+        let chipWidth = (width + gap) / columns - gap
+        return ScrollView(.horizontal) {
+            LazyHStack(spacing: gap) {
+                ForEach(news) { item in
+                    TickerRadarRow(controller: controller, palette: palette, item: item, layout: .chip)
+                        .frame(width: chipWidth)
+                }
+            }.scrollTargetLayout()
+        }
+        .scrollTargetBehavior(.viewAligned)
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Try the full headline first, then the longest whole words that fit in two lines.
+struct TickerFocusHeadline: View {
+    let title: String
+
+    var body: some View {
+        Text(title).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading).hidden()
+            .overlay(alignment: .topLeading) {
+                ViewThatFits(in: .vertical) {
+                    Text(title).fixedSize(horizontal: false, vertical: true)
+                    ForEach(title.indices.filter { title[$0].isWhitespace }.reversed(), id: \.self) { end in
+                        Text(String(title[..<end]) + "…").fixedSize(horizontal: false, vertical: true)
+                    }
+                    Text("…")
+                }
+            }
+            .accessibilityElement(children: .ignore).accessibilityLabel(title)
+    }
+}

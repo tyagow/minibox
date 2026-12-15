@@ -13,6 +13,8 @@ import MiniBoxSharedCore
 // MARK: - Errors
 
 public enum MobileHubError: Error, Equatable, Sendable {
+    case versionMismatch
+    case networkUnavailable
     case invalidEndpoint
     case redirectRefused
     case originMismatch
@@ -34,6 +36,8 @@ public enum MobileHubError: Error, Equatable, Sendable {
     /// Portuguese message for the UI. Never contains a raw upstream body.
     public var message: String {
         switch self {
+        case .versionMismatch: "Atualize o MiniBox no Mac e o Veto no iPhone."
+        case .networkUnavailable: "Confira a internet e o Tailscale no iPhone."
         case .invalidEndpoint: "Endereço inválido."
         case .redirectRefused: "O Hub tentou redirecionar. Conexão recusada por segurança."
         case .originMismatch: "Resposta de origem diferente do Mac pareado. Recusada."
@@ -51,6 +55,35 @@ public enum MobileHubError: Error, Equatable, Sendable {
         case .assetRejected(let reason): "Prévia recusada: \(reason)"
         case .firstTokenTimeout: "Sua IA não respondeu em 5 s. Tente de novo."
         case .inferenceUnavailable(let reason): "Sua IA está indisponível: \(reason)"
+        }
+    }
+
+    static func connectionError(_ error: any Error) -> Self {
+        if let hub = error as? Self { return hub }
+        if error is DecodingError { return .decoding("response") }
+        switch (error as? URLError)?.code {
+        case .notConnectedToInternet, .cannotFindHost, .dnsLookupFailed, .dataNotAllowed:
+            return .networkUnavailable
+        case .appTransportSecurityRequiresSecureConnection, .secureConnectionFailed,
+             .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateHasUnknownRoot:
+            return .originMismatch
+        default: return .transport("connection")
+        }
+    }
+
+    var connectionHint: String {
+        switch self {
+        case .versionMismatch, .http(404), .http(426):
+            "Versões diferentes. Atualize o MiniBox e o Veto."
+        case .networkUnavailable: message
+        case .forbidden: "Confira o acesso ao Radar nos ajustes do Mac."
+        case .invalidEndpoint, .redirectRefused, .originMismatch:
+            "Confira o endereço seguro do Mac no Tailscale."
+        case .decoding: "Não consegui ler o quadro. Confira a versão do MiniBox."
+        case .rateLimited: "Aguarde um instante antes de tentar de novo."
+        case .server, .http: "O MiniBox não conseguiu atualizar o Radar."
+        case .unauthorized: message
+        default: "Confira se o Mac está acordado e o MiniBox está aberto."
         }
     }
 
@@ -86,6 +119,10 @@ final class MobileNoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable
 }
 
 enum MobileSessionFactory {
+    static func eventStream() -> URLSession {
+        ephemeral(requestTimeout: 60, resourceTimeout: 24 * 60 * 60)
+    }
+
     static func ephemeral(requestTimeout: TimeInterval = 15, resourceTimeout: TimeInterval = 60) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
@@ -246,6 +283,7 @@ public actor MobileHubClient {
     public nonisolated let origin: URL
     private let bearer: String?
     private let session: URLSession
+    private let streamSession: URLSession
 
     public static let mobileVersionHeader = "X-MiniBox-Mobile-Version"
     public static let previewByteLimit = 10 * 1024 * 1024
@@ -255,7 +293,17 @@ public actor MobileHubClient {
         self.origin = origin
         self.bearer = bearer
         self.session = MobileSessionFactory.ephemeral()
+        self.streamSession = MobileSessionFactory.eventStream()
     }
+
+    #if DEBUG
+    init(testSession: URLSession) {
+        origin = URL(string: "https://fixture.invalid")!
+        bearer = nil
+        session = testSession
+        streamSession = testSession
+    }
+    #endif
 
     // MARK: Transport
 
@@ -284,7 +332,7 @@ public actor MobileHubClient {
         do {
             (data, response) = try await session.data(for: request)
         } catch {
-            throw MobileHubError.transport(String(describing: type(of: error)))
+            throw MobileHubError.connectionError(error)
         }
         guard let http = response as? HTTPURLResponse else { throw MobileHubError.transport("no HTTP response") }
         guard MobileOriginPolicy.sameOrigin(http.url, as: origin) else { throw MobileHubError.originMismatch }
@@ -322,13 +370,22 @@ public actor MobileHubClient {
     /// `GET /api/v1/capabilities`. Absolute links in the manifest are ignored by design.
     public func capabilities() async throws -> MobileHubCapabilities {
         let (data, _) = try await perform(try makeRequest("GET", ["api", "v1", "capabilities"]))
-        return try decode(MobileHubCapabilities.self, data)
+        let caps = try decode(MobileHubCapabilities.self, data)
+        guard caps.mobileVersion == MobileHubCapabilities.supportedMobileVersion else {
+            throw MobileHubError.versionMismatch
+        }
+        return caps
     }
 
     /// `GET /api/items`: one atomic scoped snapshot with its cursor.
     public func snapshot() async throws -> MobileBoard {
         let (data, _) = try await perform(try makeRequest("GET", ["api", "items"]))
         return MobileWireBridge.board(from: try decode(MobileBoardSnapshotSnakeWire.self, data))
+    }
+
+    func saveTurn(_ line: MobileConversationLine, card: UUID) async throws {
+        let data = try encode(["id": line.id, "role": line.role, "text": line.text, "timestamp": line.timestamp.ISO8601Format()])
+        _ = try await perform(makeRequest("POST", ["api", "items", card.uuidString, "chat"], body: data))
     }
 
     /// `GET /api/items/{uuid}/evidence` at one revision. The digest is checked before use.
@@ -346,8 +403,10 @@ public actor MobileHubClient {
     }
 
     /// `PUT /api/items/{uuid}/archive` with an explicit desired state; never a toggle.
-    public func setArchived(_ archived: Bool, itemID: UUID, revision: String, operationID: UUID) async throws -> MobileBoard? {
-        let body = try encode(MobileWireBridge.archiveRequest(archived: archived, operationID: operationID, revision: revision))
+    public func setArchived(_ archived: Bool, itemID: UUID, revision: String, operationID: UUID,
+                            confirmedOpenQuestion: Bool? = nil) async throws -> MobileBoard? {
+        let body = try encode(MobileWireBridge.archiveRequest(archived: archived, operationID: operationID, revision: revision,
+                                                              confirmedOpenQuestion: confirmedOpenQuestion))
         let request = try makeRequest("PUT", ["api", "items", itemID.uuidString, "archive"], body: body,
                                   headers: ["If-Match": "\"\(revision)\"", "Idempotency-Key": operationID.uuidString])
         let (data, _) = try await perform(request)
@@ -406,14 +465,23 @@ public actor MobileHubClient {
     }
 
     func bytes(for request: URLRequest) async throws -> (URLSession.AsyncBytes, HTTPURLResponse) {
-        let (bytes, response) = try await session.bytes(for: request)
-        guard let http = response as? HTTPURLResponse else { throw MobileHubError.transport("no HTTP response") }
-        guard MobileOriginPolicy.sameOrigin(http.url, as: origin) else { throw MobileHubError.originMismatch }
-        if let error = MobileHubError.from(status: http.statusCode, body: Data()) { throw error }
-        return (bytes, http)
+        let (bytes, response) = try await streamSession.bytes(for: request)
+        do {
+            guard let http = response as? HTTPURLResponse else { throw MobileHubError.transport("no HTTP response") }
+            guard MobileOriginPolicy.sameOrigin(http.url, as: origin) else { throw MobileHubError.originMismatch }
+            if let error = MobileHubError.from(status: http.statusCode, body: Data()) { throw error }
+            guard http.mimeType == "text/event-stream" else { throw MobileHubError.decoding("events") }
+            return (bytes, http)
+        } catch {
+            bytes.task.cancel()
+            throw error
+        }
     }
 
-    public func invalidate() { session.invalidateAndCancel() }
+    public func invalidate() {
+        session.invalidateAndCancel()
+        streamSession.invalidateAndCancel()
+    }
 }
 
 // MARK: - Foreground SSE stream
@@ -426,7 +494,7 @@ public actor MobileEventStream {
         case connected
         case invalidated(cursor: String?)
         case reset
-        case reconnecting(attempt: Int, delay: Double)
+        case reconnecting(attempt: Int, error: MobileHubError)
         case stopped(MobileHubError)
     }
 
@@ -461,19 +529,20 @@ public actor MobileEventStream {
     private func loop(onSignal: @escaping @MainActor @Sendable (Signal) -> Void) async {
         while !Task.isCancelled {
             let connectedAt = ContinuousClock.now
+            var failure = MobileHubError.transport("stream")
             do {
                 try await runOnce(onSignal: onSignal)
             } catch let error as MobileHubError where error == .unauthorized || error == .forbidden {
                 await onSignal(.stopped(error))
                 return
             } catch {
-                // Fall through to backoff on transport errors, timeouts and malformed frames.
+                failure = MobileHubError.connectionError(error)
             }
             if Task.isCancelled { return }
             let healthy = connectedAt.duration(to: .now)
             backoff.streamWasHealthy(for: Double(healthy.components.seconds))
             let delay = backoff.nextDelay(unit: Double.random(in: 0..<1))
-            await onSignal(.reconnecting(attempt: backoff.attempt, delay: delay))
+            await onSignal(.reconnecting(attempt: backoff.attempt, error: failure))
             try? await Task.sleep(for: .seconds(delay))
         }
     }
@@ -481,6 +550,7 @@ public actor MobileEventStream {
     private func runOnce(onSignal: @escaping @MainActor @Sendable (Signal) -> Void) async throws {
         let request = try await client.eventStreamRequest(lastEventID: lastEventID)
         let (bytes, _) = try await client.bytes(for: request)
+        defer { bytes.task.cancel() }
         lastByteAt = .now
         await onSignal(.connected)
         // A connect always reconciles: the Hub sends `reset` on a cursor gap, but a fresh snapshot is cheap.

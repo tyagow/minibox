@@ -17,20 +17,35 @@ final class AgentConnections {
     let config: TickerConfigStore
     private(set) var links: [MiniBoxAgentTarget: Link] = [:]
     private(set) var roundTrip = RoundTrip.never
+    /// The hosts whose wake hooks are in place now, read from their settings files.
+    private(set) var harnessHosts: Set<MiniBoxAgentSkillInstaller.HookHost> = []
+    /// The folders the user chose for the wake hooks, in the order chosen. Saved across launches.
+    private(set) var wakeFolders: [URL] = []
+    /// The chosen folders whose hooks are in place now, by path, read from their settings files.
+    private(set) var wakeFoldersOn: Set<String> = []
     private(set) var failure: String?
     private let home: URL
+    /// Where the listener and hook scripts are copied from: MiniBox.app's Resources, or scripts/ in tests.
+    private let resources: URL?
     private let run: Run
     private let session: URLSession
+    private let defaults: UserDefaults
+    static let wakeFoldersKey = "minibox.agents.wakeFolders"
 
     init(config: TickerConfigStore, home: URL = FileManager.default.homeDirectoryForCurrentUser,
-         session: URLSession = MiniBoxAIRunner.localNoRedirectSession, run: @escaping Run = AgentConnections.runProgram) {
+         resources: URL? = Bundle.main.resourceURL,
+         session: URLSession = MiniBoxAIRunner.localNoRedirectSession, run: @escaping Run = AgentConnections.runProgram,
+         defaults: UserDefaults = .standard) {
         self.config = config
+        self.defaults = defaults
+        wakeFolders = (defaults.stringArray(forKey: Self.wakeFoldersKey) ?? []).map { URL(fileURLWithPath: $0) }
         self.home = home
+        self.resources = resources
         self.session = session
         self.run = run
     }
 
-    var installer: MiniBoxAgentSkillInstaller { .init(homeDirectory: home, serverPort: config.mcpPort) }
+    var installer: MiniBoxAgentSkillInstaller { .init(homeDirectory: home, serverPort: config.mcpPort, resourceDirectory: resources) }
     private var needsToken: Bool { config.requireAuthToken || config.allowExternalBind }
 
     static func link(isHere: Bool, skill: MiniBoxAgentSkillInstaller.Status,
@@ -45,8 +60,86 @@ final class AgentConnections {
         }
     }
 
+    // MARK: Wake hooks
+
+    /// The hosts MiniBox may write hooks for: Claude Code always, Codex once its folder exists.
+    var wakeHosts: [MiniBoxAgentSkillInstaller.HookHost] {
+        MiniBoxAgentSkillInstaller.HookHost.allCases.filter { host in
+            host == .claude || FileManager.default.fileExists(atPath: home.appendingPathComponent(".codex").path)
+        }
+    }
+
+    /// Every file the switch writes, in the words the row shows.
+    var wakeFiles: [String] {
+        wakeHosts.map { "~/" + $0.settingsPath } + ["~/.minibox/bin/minibox-listen", "~/.minibox/bin/minibox-hook"]
+    }
+
+    var wakeHooksOn: Bool { !harnessHosts.isEmpty }
+
+    /// On: the listener, the hook script and each host's hooks, merged into its settings. Off: only
+    /// MiniBox's own handlers leave, then the scripts. Both are safe to run twice.
+    func setWakeHooks(_ on: Bool) {
+        failure = nil
+        let installer = installer
+        for host in wakeHosts {
+            do {
+                if on { try installer.installHarness(for: host) }
+                // The chosen folders still run the scripts, so only the global handlers leave.
+                else if !wakeFolders.isEmpty { try installer.uninstallHooks(for: host) }
+                else { try installer.uninstallHarness(for: host) }
+            } catch {
+                failure = "\(host == .claude ? "Claude Code" : "Codex"): \(error.localizedDescription)"
+            }
+        }
+        refresh()
+    }
+
+    /// Wake hooks for Claude Code sessions opened in one folder only, in its `.claude/settings.local.json`.
+    /// Other folders and the global settings stay as they are. Safe to run twice.
+    func addWakeFolder(_ chosen: URL) {
+        failure = nil
+        // Not standardized: that turns /private/var into /var, a link the installer refuses to follow.
+        let folder = URL(fileURLWithPath: chosen.path, isDirectory: true)
+        do {
+            try installer.installListenerTools()
+            try installer.installHooks(for: .claude, folder: folder)
+            if !wakeFolders.contains(where: { $0.path == folder.path }) {
+                wakeFolders.append(folder)
+                saveWakeFolders()
+            }
+        } catch {
+            failure = "\(folder.lastPathComponent): \(error.localizedDescription)"
+        }
+        refresh()
+    }
+
+    /// Removes MiniBox's handlers from the folder, then the scripts once nothing runs them.
+    /// A folder that no longer exists just leaves the list.
+    func removeWakeFolder(_ folder: URL) {
+        failure = nil
+        let installer = installer
+        do {
+            try installer.uninstallHooks(for: .claude, folder: folder)
+        } catch {
+            failure = "\(folder.lastPathComponent): \(error.localizedDescription)"
+            return refresh()
+        }
+        wakeFolders.removeAll { $0.path == folder.path }
+        saveWakeFolders()
+        if wakeFolders.isEmpty && !MiniBoxAgentSkillInstaller.HookHost.allCases.contains(where: { installer.hasHooks(for: $0) }) {
+            do { try installer.uninstallListenerTools() } catch { failure = error.localizedDescription }
+        }
+        refresh()
+    }
+
+    private func saveWakeFolders() {
+        defaults.set(wakeFolders.map(\.path), forKey: Self.wakeFoldersKey)
+    }
+
     func refresh() {
         let installer = installer, here = Set(installer.detectedTargets())
+        harnessHosts = Set(MiniBoxAgentSkillInstaller.HookHost.allCases.filter { installer.hasHooks(for: $0) })
+        wakeFoldersOn = Set(wakeFolders.filter { installer.hasHooks(for: .claude, folder: $0) }.map(\.path))
         links = Dictionary(uniqueKeysWithValues: MiniBoxAgentTarget.agents.map {
             ($0, Self.link(isHere: here.contains($0), skill: installer.inspectStatus(for: $0), server: installer.inspectMCPRegistration(for: $0)))
         })
@@ -152,12 +245,6 @@ final class AgentConnections {
             if let host = MiniBoxAgentSkillInstaller.tailscaleHostname(trimmed) { return host }
         }
         return nil
-    }
-
-    /// The text the user pastes on the other computer. It has the password of that computer and nothing else does.
-    func pairingGuide(host: String, password: String) -> String {
-        "MINIBOX_TOKEN=\(password)\n\n"
-            + MiniBoxAgentSkillInstaller.remoteTailscalePairingGuide(tailscaleHost: host, serverPort: config.mcpPort)
     }
 
     nonisolated static let runProgram: Run = { program, arguments in

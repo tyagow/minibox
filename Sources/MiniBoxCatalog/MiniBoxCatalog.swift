@@ -1,3 +1,4 @@
+import DiskSweepTool
 import MiniBoxCore
 import PrismTool
 import SnapShotTool
@@ -17,5 +18,6 @@ public enum MiniBoxCatalog {
         registry.register(SnapShotMiniApp())
         registry.register(PrismMiniApp())
         registry.register(TickerMiniApp())
+        registry.register(DiskSweepMiniApp())
     }
 }

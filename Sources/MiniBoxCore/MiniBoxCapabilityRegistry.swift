@@ -37,10 +37,21 @@ public struct MiniBoxCapability: Codable, Equatable, Hashable, Sendable, Identif
 }
 
 public enum MiniBoxCapabilityRegistry: Sendable {
-    public static let currentGeneration: Int = 3
+    public static let currentGeneration: Int = 5
+    public static let listenerRule = """
+    Reuse a unique local session_id or agent_id. Keys are optional. If you cannot persist a key across turns, omit request_session_key and keep using the same ID.
+    To opt in, set request_session_key=true on a post, ask or ticker_heartbeat, or request_session_key=1 on GET /api/inbox/wait. Save the returned session_key and pass it as session_key or X-MiniBox-Session-Key. Give the listener MINIBOX_SESSION_KEY through its environment, never argv.
+    Lost the key? Omit it and call ticker_heartbeat with the same session_id and request_session_key=true. Replacement is logged and requires no waiter, active claim or unreceipted hand-off. Otherwise ask Tiago to reset the session in Veto (Ajustes → Agentes → Sessões das IAs). After a rename, finish pending work and stop the previous listener before reusing its T3 origin, or request a Radar reset.
+    Before ending a turn with an open card, supply a t3code origin or run next.listen in the background (source checkout: scripts/minibox-listen.sh). Restart after handling replies if cards remain open. Stop on superseded. ticker_wait and GET /api/inbox/wait wait up to 55000 ms. Use ticker_inbox for recovery. Confirm each response_id after reading. Without receipt, delivery repeats after 30 seconds.
+    Use ticker_reply mode=inform for progress without question fields, mode=ask for a follow-up, mode=resolve to close. Ask and resolve require the current response_id. Without mode, actions, input or a request for context imply ask. Otherwise a received receipt implies inform.
+    Address a local agent with to_session_id and optional to_origin. Read questions_for_you and use ticker_answer with interaction_id, question_revision, action_id and optional note. Check expired_questions and responder_kind. Agent answers never grant human approval.
+    """
+    public static let contextRule = "Use a short human headline in text. Put the full, unabridged prose in full_content with what changed, evidence, cost or risk, and what you need. Include at least 280 characters and at least 80 more than text after collapsing whitespace (64 KiB maximum)."
+    public static let postingRule = "ticker_post, ticker_ask and ticker_post_interactive reject thin posts. \(contextRule) Only a tiny ticker_post status (template=progress, up to 90 characters, no extra payload) may omit full_content. Use ticker_heartbeat for liveness."
+    public static let replyRule = "Keep the same authenticated identity or reuse a unique local session_id on every call. Check ticker_inbox even for plain updates and whenever pending_human_replies appears. need_more_context is a message, never approval. Answer the note with ticker_reply using its interaction_id and response_id, even without multi_turn."
     public static let discoveryRuleLine = "Never assume a capability is unsupported from memory; check `GET /api/v1/capabilities` or `minibox_agent_instructions`, and adopt any `minibox_update` delta immediately."
 
-    static let decisionSheetExample = #"{"text":"Adotar a fila única?","template":"decision_sheet","full_content":"Duas filas duplicam a triagem. O piloto levou 8 min em vez de 12.","decision_sheet":{"title":"Triagem","preselect_normal_recommendations":true,"items":[{"id":"D1","title":"Unificar as filas?","recommendation":"Usar uma fila.","meaning":"Uma equipe faz a triagem.","if_accept":"Migrar as duas filas.","if_opposite":"Manter filas separadas.","stakes":"normal","evidence":["Piloto de 8 min vs. 12 min"]}]}}"#
+    public static let decisionSheetExample = #"{"text":"Adotar a fila única?","template":"decision_sheet","full_content":"Duas filas duplicam a triagem. No piloto, a mesma equipe levou 8 minutos para classificar cada pedido em uma fila, contra 12 minutos em duas. A migração exige uma hora de trabalho e pode atrasar os pedidos em aberto. Podemos restaurar as filas anteriores se o tempo subir. Você quer adotar a fila única nesta semana?","decision_sheet":{"title":"Triagem","preselect_normal_recommendations":true,"items":[{"id":"D1","title":"Unificar as filas?","recommendation":"Usar uma fila.","meaning":"Uma equipe faz a triagem.","if_accept":"Migrar as duas filas.","if_opposite":"Manter filas separadas.","stakes":"normal","evidence":["Piloto de 8 min vs. 12 min"]}]}}"#
 
     public static let all: [MiniBoxCapability] = [
         .init(
@@ -72,7 +83,7 @@ public enum MiniBoxCapabilityRegistry: Sendable {
             Send inline HTML/SVG or PNG/JPEG as base64 or a local file path. \
             Read TickerUserResponse.selected_variant_id and visual_pins: [{ number, variant_id, x_pct, y_pct, note }].
             """,
-            examplePayload: #"{"text":"Which label is clearer?","full_content":"Compare the checkout buttons.","template":"visual_review","visual_mock":{"variants":[{"id":"a","label":"A","format":"html","html":"<button>Buy</button>"},{"id":"b","label":"B","format":"html","html":"<button>Pay</button>"}]}}"#
+            examplePayload: #"{"text":"Which label is clearer?","full_content":"Both checkout buttons open the same payment screen. A says Buy before the customer sees the total, while B says Pay. Three of five people in the usability test expected an immediate charge. A label change takes one translation pass and leaves the payment flow intact. Which label sets the right expectation?","template":"visual_review","visual_mock":{"variants":[{"id":"a","label":"A","format":"html","html":"<button>Buy</button>"},{"id":"b","label":"B","format":"html","html":"<button>Pay</button>"}]}}"#
         ),
         .init(
             id: "decision_sheet", sinceGeneration: 3, title: "Two-way decision sheets",
@@ -83,6 +94,15 @@ public enum MiniBoxCapabilityRegistry: Sendable {
             Read TickerUserResponse.decision_answers by item ID. Choices are accept, opposite or change (note required for change).
             """,
             examplePayload: decisionSheetExample, status: .active
+        ),
+        .init(
+            id: "required_context_and_replies", sinceGeneration: 4, title: "Full context and replies on every card",
+            summary: postingRule, howToUse: replyRule
+        ),
+        .init(
+            id: "session_delivery", sinceGeneration: 5, title: "Session delivery and agent questions",
+            summary: "Receive replies while idle and preserve answered cards during progress updates.",
+            howToUse: listenerRule
         )
     ]
 

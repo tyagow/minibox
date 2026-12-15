@@ -31,11 +31,10 @@ public final class MobileLiveActivityController {
 
     /// Enumerate on launch so a relaunch never creates a duplicate.
     public func adoptExisting() async {
-        let existing = Activity<RadarActivityAttributes>.activities
-        activity = existing.first
-        for extra in existing.dropFirst() {
-            await extra.end(nil, dismissalPolicy: .immediate)
-        }
+        let keepID = Activity<RadarActivityAttributes>.activities.first?.id
+        // Only ids cross to the ActivityKit calls. Activity values are not Sendable in the iOS 27 SDK.
+        await Self.endAll(except: keepID)
+        activity = Activity<RadarActivityAttributes>.activities.first { $0.id == keepID }
         isRunning = activity != nil
     }
 
@@ -65,11 +64,22 @@ public final class MobileLiveActivityController {
     }
 
     public func update(pending: Int, activeAgents: Int?, nextExpiry: Date?) async {
-        guard let activity else { return }
+        guard let id = activity?.id else { return }
         let now = Date.now
         let content = ActivityContent(state: state(pending: pending, activeAgents: activeAgents, now: now, nextExpiry: nextExpiry),
                                       staleDate: staleDate(now: now, nextExpiry: nextExpiry))
-        await activity.update(content)
+        await Self.update(id: id, content)
+    }
+
+    nonisolated private static func endAll(except keepID: String?) async {
+        for running in Activity<RadarActivityAttributes>.activities where running.id != keepID {
+            await running.end(nil, dismissalPolicy: .immediate)
+        }
+    }
+
+    nonisolated private static func update(id: String, _ content: ActivityContent<RadarActivityAttributes.ContentState>) async {
+        guard let running = Activity<RadarActivityAttributes>.activities.first(where: { $0.id == id }) else { return }
+        await running.update(content)
     }
 
     /// Session stop, revocation, unpair or session limit.

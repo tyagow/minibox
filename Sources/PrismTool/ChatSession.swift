@@ -184,7 +184,6 @@ struct DistilledMemoryPayload: Decodable {
 @MainActor
 @Observable
 public final class PrismCardSession {
-    public static let glassModeDefaultsKey = "minibox.prism.glassMode"
     public static let autoScrollDefaultsKey = "minibox.prism.autoScrollOnFinish"
     public static let windowPinDefaultsKey = "minibox.prism.cardPinned"
     public static let windowFrameDefaultsKey = "minibox.prism.cardFrame"
@@ -203,7 +202,10 @@ public final class PrismCardSession {
     public var workspacePath: String? = nil
     public var commandText: String = ""
     var studioID: PrismChatArtifact.ID?
-    private var lastStreamedVisual: PrismChatArtifact.ID?
+    /// The Image Studio of this conversation. It lives in memory; each edit leaves one line in the turns.
+    public private(set) var imageStudio: ChatImageStudioState?
+    /// True while the Studio fills the left of the window.
+    public var isImageStudioVisible = false
 
     public var turns: [PrismConversationTurn] = []
     var splashRecovery: String?
@@ -500,10 +502,21 @@ public final class PrismCardSession {
         }
     }
 
+    /// A new chat starts in the default folder, when there is one. A folder already chosen is never replaced,
+    /// and an anonymous chat reads no folder.
+    func startInDefaultFolder(_ store: PrismWorkspaceStore = .shared) {
+        guard !isEphemeral, workspacePath == nil, let folder = store.defaultFolder else { return }
+        setWorkspacePath(folder, announces: false, store: store)
+    }
+
     /// Attaches, navigates, or detaches a workspace folder on this session without losing turns or memory.
     /// When attaching a folder on an HTTP backend with `autoEnableFullPower == true` and `pi` installed,
     /// automatically activates Pi CLI Full Power (`default`, `.low`).
     public func setWorkspacePath(_ path: String?, autoEnableFullPower: Bool = true) {
+        setWorkspacePath(path, autoEnableFullPower: autoEnableFullPower, announces: true, store: .shared)
+    }
+
+    private func setWorkspacePath(_ path: String?, autoEnableFullPower: Bool = true, announces: Bool, store: PrismWorkspaceStore) {
         guard let rawPath = path else {
             if workspacePath != nil {
                 workspacePath = nil
@@ -517,13 +530,14 @@ public final class PrismCardSession {
         }
         let validPath = validURL.path
         workspacePath = validPath
-        PrismWorkspaceStore.shared.recordRecentFolder(validPath)
+        store.recordRecentFolder(validPath)
 
         if autoEnableFullPower,
-           PrismWorkspaceStore.shared.autoActivatePiOnFolderAttach,
+           store.autoActivatePiOnFolderAttach,
            PrismWorkspaceStore.isPiCLIInstalled(),
            effectiveProfile.backend.usesHTTP {
             profileOverride = PrismProfile(backend: .piCLI, model: "default", effort: .low)
+            guard announces else { persistToStore(); return }
             let folderLabel = validURL.lastPathComponent.isEmpty ? "/" : validURL.lastPathComponent
             ToastHUD.shared.show(
                 title: "Pi Full Power Ativo · \(folderLabel)",
@@ -564,6 +578,14 @@ public final class PrismCardSession {
         } else {
             commandText += " \(token)"
         }
+    }
+
+    /// True when a first answer comes as the calm digest (a status, the one thing that matters, what to ignore).
+    /// The Estúdio's chat is a conversation about the picture, never that Radar-style digest.
+    func usesCalmDigest(instruction: String?, tier: PrismTier, useWebSearch: Bool = false) -> Bool {
+        let asked = instruction?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        return !asked && imageStudio == nil && tier == .quickSummary && !useWebSearch
+            && PrismReadingMode.current().usesCalmStructuredPrompt
     }
 
     public func run(
@@ -631,11 +653,8 @@ public final class PrismCardSession {
             loadedSystemInstructions = [loadedSystemInstructions, note].compactMap { $0 }.joined(separator: "\n\n")
         }
         let activeWorkspacePath = workspacePath
-        let shouldUseCalmMode = normalizedPrompt == nil
-            && effectiveTier == .quickSummary
-            && !useWebSearch
-            && priorContext.isEmpty
-            && PrismReadingMode.current().usesCalmStructuredPrompt
+        let shouldUseCalmMode = priorContext.isEmpty
+            && usesCalmDigest(instruction: normalizedPrompt, tier: effectiveTier, useWebSearch: useWebSearch)
 
         // A search sends words to the web. Private evidence stays here unless the user chose the web mode.
         let canUseTools = normalizedPrompt != nil && !isTickerDraft && (useWebSearch || injection?.text.isEmpty ?? true)
@@ -644,7 +663,12 @@ public final class PrismCardSession {
         let baseSystemInstructions = loadedSystemInstructions
 
         activeTask = Task { @MainActor [weak self] in
-            guard let strongSelf = self else { return }
+            guard !Task.isCancelled, let strongSelf = self else { return }
+            MiniBoxCenterController.signal(.started(turnID))
+            defer {
+                let failed = Task.isCancelled || strongSelf.turns.last?.error != nil
+                MiniBoxCenterController.signal(failed ? .cancelled(turnID) : .finished(turnID))
+            }
             do {
                 var webContextBlock: String?
 
@@ -1117,14 +1141,8 @@ public final class PrismCardSession {
     private func updateTurn(id: UUID, _ mutate: (inout PrismConversationTurn) -> Void) {
         guard let idx = turns.firstIndex(where: { $0.id == id }) else { return }
         mutate(&turns[idx])
-        guard turns[idx].error == nil, studioID != nil else { return }
-        let segments = turns[idx].segments
-        guard let index = segments.lastIndex(where: { if case .visual = $0 { true } else { false } }) else { return }
-        let latest = PrismChatArtifact.ID(turn: id, index: index)
-        if latest != lastStreamedVisual {
-            lastStreamedVisual = latest
-            studioID = latest
-        }
+        // The stage holds text only (W16J): a visual that streams in stays in the thread with its "Expandir", and never
+        // takes the place of the code or table the user opened.
     }
 
     private static func parseDistilledMemory(from raw: String) -> DistilledMemoryPayload? {
@@ -1137,6 +1155,76 @@ public final class PrismCardSession {
         let jsonString = String(trimmed[start...end])
         guard let data = jsonString.data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode(DistilledMemoryPayload.self, from: data)
+    }
+}
+
+// MARK: - Image Studio
+
+extension PrismCardSession {
+    /// Opens the Studio with this picture as `Original`. A new picture starts a new history.
+    @discardableResult
+    public func openImageStudio(with handoff: MiniBoxImageStudioHandoff, state: ChatImageStudioState? = nil) -> ChatImageStudioState {
+        let studio = state ?? imageStudio ?? ChatImageStudioState()
+        if studio.original?.imageData != handoff.imagePNGData || studio.versions.isEmpty { studio.load(handoff) }
+        else if let prompt = handoff.initialPrompt { studio.prompt = prompt }
+        imageStudio = studio
+        isImageStudioVisible = true
+        showSourcePreview = false
+        studioID = nil
+        return studio
+    }
+
+    /// Opens the Studio on the image this conversation already has. False when it has none.
+    @discardableResult
+    public func openImageStudioFromSource() -> Bool {
+        if imageStudio != nil {
+            isImageStudioVisible = true
+            showSourcePreview = false
+            studioID = nil
+            return true
+        }
+        guard let data = ingested.imagePNGData, !data.isEmpty else { return false }
+        openImageStudio(with: MiniBoxImageStudioHandoff(imagePNGData: data, sourceLabel: ingested.sourceAppName))
+        return true
+    }
+
+    /// Hides the Studio. The versions stay, so it opens again where it was.
+    public func closeImageStudio() {
+        imageStudio?.cancel()
+        isImageStudioVisible = false
+    }
+
+    /// One short line in the conversation for each Studio edit, so the history shows what was made and how.
+    func recordImageStudioTurn(prompt: String, version: ImageStudioVersion, elapsedSeconds: Double?, note: String?) {
+        let seconds = elapsedSeconds.map { String(format: " em %.1f s", $0) } ?? ""
+        var markdown = "**\(version.label)** pronta no Estúdio de Imagem com \(version.modelDisplayName)\(seconds)."
+        if let note = note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
+            markdown += "\n\n" + note
+        }
+        turns.append(PrismConversationTurn(
+            prompt: prompt,
+            displayPrompt: "Estúdio · " + prompt,
+            markdown: markdown,
+            metrics: "Estúdio de Imagem",
+            isRunning: false,
+            tier: .visualCanvas
+        ))
+        persistToStore()
+    }
+
+    /// Asks the normal Chat about the selected Studio version. HTML answers render live in the conversation.
+    func askChatAboutStudioImage(instruction: String, displayPrompt: String) {
+        if let version = imageStudio?.selectedVersion, version.imageData != ingested.imagePNGData {
+            updateIngestedSource(IngestedText(
+                text: ingested.text,
+                sourceAppName: ingested.sourceAppName,
+                method: ingested.method,
+                imagePNGData: version.imageData,
+                imagePixelSize: ChatImageStudioState.pixelSize(of: version.imageData)
+            ))
+        }
+        run(tier: .quickSummary, instruction: instruction, displayPrompt: displayPrompt,
+            executionProfile: resolvedExecutionProfile(for: chatMode.routingTier))
     }
 }
 

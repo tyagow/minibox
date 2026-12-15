@@ -52,7 +52,16 @@ public struct MiniBoxToolDock: View {
         self.labelEdge = labelEdge
     }
 
-    private var spring: Animation? { reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.68) }
+    /// The accent wash of the selected tool (DESIGN_SYSTEM §2.3: text in the accent on a 16–17% wash of it).
+    public nonisolated static let selectedWashOpacity = 0.17
+
+    /// The ground the selected tool's title is read on: the card glass over `behind`, then the accent wash.
+    public nonisolated static func selectedGround(accent: MiniBoxTheme.SRGB, behind: MiniBoxTheme.SRGB) -> MiniBoxTheme.SRGB {
+        let card = MiniBoxAppearanceMath.blend(MiniBoxTheme.GlassShell.cardSRGB, over: behind, opacity: MiniBoxTheme.GlassShell.cardOpacity)
+        return MiniBoxAppearanceMath.blend(accent, over: card, opacity: selectedWashOpacity)
+    }
+
+    private var spring: Animation? { reduceMotion ? nil : MiniBoxTheme.Motion.pop }
     private var side: CGFloat { metrics.controlHeight(size) }
 
     private func shape(_ padding: CGFloat = 0) -> RoundedRectangle {
@@ -71,7 +80,7 @@ public struct MiniBoxToolDock: View {
         .padding(isFramed ? metrics.space(4) : 0)
         .background {
             if isFramed {
-                shape(4).fill(Color(red: 0.095, green: 0.102, blue: 0.128)).overlay(shape(4).strokeBorder(.white.opacity(0.11)))
+                shape(4).fill(MiniBoxTheme.Obsidian.raised).overlay(shape(4).strokeBorder(MiniBoxTheme.Obsidian.lineStrong))
             }
         }
         .fixedSize()
@@ -89,7 +98,7 @@ public struct MiniBoxToolDock: View {
         } label: {
             HStack(spacing: metrics.space(6)) {
                 Image(systemName: item.symbol)
-                    .font(.system(size: metrics.icon(size * 0.44), weight: .semibold))
+                    .font(metrics.iconFont(size * 0.44, weight: .semibold))
                     .symbolEffect(.bounce, value: bounces[item.id, default: 0])
                     .symbolEffect(.bounce, value: item.isSuggested && !reduceMotion)
                     .scaleEffect(magnification(item, in: group))
@@ -104,42 +113,27 @@ public struct MiniBoxToolDock: View {
             .frame(minWidth: side, minHeight: side)
             .background {
                 if item.isOn {
-                    shape().fill(item.color.opacity(0.17)).overlay(shape().strokeBorder(item.color.opacity(0.42)))
+                    // The accent wash lies on the card glass, not straight on whatever is behind: over the lighter
+                    // Sólido stage the bare 17% wash left the accent title at 4.47:1 (R18, W15K).
+                    shape().fill(MiniBoxTheme.GlassShell.card)
+                        .overlay(shape().fill(item.color.opacity(Self.selectedWashOpacity)))
+                        .overlay(shape().strokeBorder(item.color.opacity(0.42)))
                         .matchedGeometryEffect(id: item.isExclusive ? "group-\(index)" : item.id, in: glide)
                 } else if isHot { shape().fill(.white.opacity(0.09)) }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).disabled(item.isDisabled).opacity(item.isDisabled ? 0.4 : 1)
-        .overlay(alignment: labelEdge == .top ? .top : .bottom) {
-            if isHot || (item.isSuggested && hovered == nil) {
-                label(item).offset(y: (labelEdge == .top ? -1 : 1) * (metrics.controlHeight(26) + metrics.space(8)))
-                    .transition(reduceMotion ? .opacity
-                        : .scale(scale: 0.6, anchor: labelEdge == .top ? .bottom : .top).combined(with: .opacity))
-            }
-        }
-        .zIndex(isHot ? 1 : 0)
+        .miniBoxIconLabel(name: item.isSuggested ? "Usar \(item.title)?" : item.title,
+                          shortcut: item.hint, side: labelEdge == .top ? .top : .bottom)
         .onHover { inside in
             if inside {
                 hovered = item.id
                 bounce(item)
             } else if hovered == item.id { hovered = nil }
         }
-        .accessibilityLabel(item.title).accessibilityHint(item.hint)
+        .accessibilityHint(item.hint)
         .accessibilityAddTraits(item.isOn ? .isSelected : [])
-    }
-
-    private func label(_ item: MiniBoxDockItem) -> some View {
-        HStack(spacing: metrics.space(6)) {
-            Text(item.isSuggested ? "Usar \(item.title)?" : item.title).fontWeight(.semibold).foregroundStyle(.white)
-            if !item.hint.isEmpty { Text(item.hint).foregroundStyle(.white.opacity(0.66)) }
-        }
-        .font(metrics.font(.caption)).lineLimit(1)
-        .padding(.horizontal, metrics.space(10)).frame(height: metrics.controlHeight(26))
-        .background(Color(red: 0.17, green: 0.18, blue: 0.22), in: shape())
-        .overlay(shape().strokeBorder(item.color.opacity(0.45)))
-        .shadow(color: .black.opacity(0.4), radius: 8, y: 3)
-        .fixedSize().allowsHitTesting(false)
     }
 
     private func bounce(_ item: MiniBoxDockItem) {

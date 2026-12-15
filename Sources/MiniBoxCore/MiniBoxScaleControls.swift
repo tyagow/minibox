@@ -14,6 +14,23 @@ public extension View {
     }
 }
 
+/// The root of a view hosted in its own panel or overlay (a toast, a HUD, the SnapShot toolbar), which has no scaled
+/// window above it. It gives the view Tiago's text size from `store` and follows his changes live, without the
+/// ⌘+ / ⌘− keys and toast of `miniBoxDisplay`. `content` stays readable so a host can swap or inspect its view.
+public struct MiniBoxScaledRoot<Content: View>: View {
+    public let content: Content
+    private let store: MiniBoxDisplayScale
+
+    public init(_ content: Content, store: MiniBoxDisplayScale = .shared) {
+        self.content = content
+        self.store = store
+    }
+
+    public var body: some View {
+        content.environment(\.miniboxScale, store.metrics)
+    }
+}
+
 private struct ScalePinch: ViewModifier {
     let store: MiniBoxDisplayScale
     @State private var initial: Double?
@@ -66,7 +83,7 @@ private struct ScaleSurface: ViewModifier {
             }
             .overlay(alignment: .bottom) {
                 if let toast {
-                    Text(toast).font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                    Text(toast).font(metrics.font(12, weight: .semibold)).monospacedDigit()
                         .padding(.horizontal, 15).padding(.vertical, 7)
                         .background(.regularMaterial, in: Capsule())
                         .overlay(Capsule().strokeBorder(.primary.opacity(0.14)))
@@ -165,7 +182,7 @@ public struct MiniBoxScaleButton: View {
             .font(metrics.font(.callout).weight(.semibold)).buttonStyle(.plain)
             .padding(.horizontal, metrics.space(6)).frame(minHeight: metrics.controlHeight(24))
             .background(.primary.opacity(0.08), in: Capsule())
-            .help("Tamanho do texto e dos controles (⌘+ / ⌘− / ⌘0)")
+            .miniBoxIconLabel(name: "Ajustar tamanho", shortcut: "⌘+ / ⌘− / ⌘0", side: .bottom)
             .popover(isPresented: $open) { controls }
     }
 
@@ -178,7 +195,7 @@ public struct MiniBoxScaleButton: View {
         let accent = Color.indigo
         return MiniBoxPopoverShell(size: .standard) {
             MiniBoxPopoverHeader(icon: "textformat.size", accent: accent, title: "Aparência",
-                                 subtitle: "Vale para todo o MiniBox", badge: "\(percentage)%")
+                                 subtitle: "Vale para todo o Veto", badge: "\(percentage)%")
             MiniBoxPopoverSection(title: "Tamanho do texto", trailing: {
                 Text("⌘−   ⌘0   ⌘+").font(value.font(.caption)).foregroundStyle(.secondary)
             }) {
@@ -197,10 +214,14 @@ public struct MiniBoxScaleButton: View {
                     }
                 }
                 HStack {
-                    Button("−") { setText(value.text - 0.05) }
+                    Button { setText(value.text - 0.05) } label: { Image(systemName: "minus").font(value.iconFont(11)) }
+                        .buttonStyle(.miniBoxSecondary)
+                        .miniBoxIconLabel(name: "Diminuir o texto", shortcut: "⌘−", side: .bottom)
                     Slider(value: Binding(get: { store.metrics.text }, set: { setText($0) }),
                            in: MiniBoxDisplayScale.range).accessibilityLabel("Tamanho do texto")
-                    Button("+") { setText(value.text + 0.05) }
+                    Button { setText(value.text + 0.05) } label: { Image(systemName: "plus").font(value.iconFont(11)) }
+                        .buttonStyle(.miniBoxSecondary)
+                        .miniBoxIconLabel(name: "Aumentar o texto", shortcut: "⌘+", side: .bottom)
                 }
             }
             MiniBoxPopoverSection(title: "Espaçamento") {
@@ -214,7 +235,7 @@ public struct MiniBoxScaleButton: View {
                 MiniBoxPopoverCard {
                     HStack(spacing: value.space(10)) {
                         VStack(alignment: .leading, spacing: value.space(3)) {
-                            Text("MiniBox").font(value.font(.headline))
+                            Text("Veto").font(value.font(.headline))
                             Text("Texto e controles").font(value.font(.callout)).foregroundStyle(.secondary)
                         }
                         Spacer()
@@ -227,7 +248,7 @@ public struct MiniBoxScaleButton: View {
                 Text("Auto-ajustar à janela")
                 Spacer()
                 Toggle("Auto-ajustar à janela", isOn: Binding(get: { store.preference.autoScaleWithWindow },
-                    set: { store.set(autoScaleWithWindow: $0) })).toggleStyle(.switch).labelsHidden()
+                    set: { store.set(autoScaleWithWindow: $0) })).toggleStyle(.miniBoxSwitch)
             }
             MiniBoxPopoverFooter {
                 Button("Restaurar padrão") { store.replace(with: .init()) }

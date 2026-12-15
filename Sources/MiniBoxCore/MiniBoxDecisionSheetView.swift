@@ -268,12 +268,12 @@ public struct MiniBoxDecisionSheet: Codable, Equatable, Sendable {
 
 enum MiniBoxDecisionSheetPalette {
     typealias SRGB = MiniBoxTheme.SRGB
-    static let canvas = SRGB(r: 0.043, g: 0.051, b: 0.071)      // #0B0D12
-    static let card = SRGB(r: 0.075, g: 0.086, b: 0.118)        // #13161E
-    static let inset = SRGB(r: 0.102, g: 0.118, b: 0.157)       // #1A1E28
-    static let raised = SRGB(r: 0.141, g: 0.165, b: 0.212)      // #242A36
-    static let ink = SRGB(r: 0.929, g: 0.945, b: 0.969)         // #EDF1F7
-    static let muted = SRGB(r: 0.604, g: 0.639, b: 0.698)       // #9AA3B2
+    static let canvas = MiniBoxVisualCanvasPalette.canvas      // #0B0D12
+    static let card = MiniBoxVisualCanvasPalette.card          // #12151C
+    static let inset = MiniBoxVisualCanvasPalette.inset        // #191D26
+    static let raised = MiniBoxVisualCanvasPalette.raised      // #242A36
+    static let ink = MiniBoxVisualCanvasPalette.ink            // #EDF1F7
+    static let muted = MiniBoxVisualCanvasPalette.muted        // #9AA3B2
     static let coral = MiniBoxTheme.actionToken(for: .destructive).foreground  // #FF8A93
     static let amber = MiniBoxTheme.actionToken(for: .warning).foreground      // #FCD34D
     static let emerald = MiniBoxTheme.actionToken(for: .positive).foreground   // #6EE7B7
@@ -914,7 +914,7 @@ public struct MiniBoxDecisionSheetView: View {
         .buttonStyle(.plain)
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.55)
-        .accessibilityLabel(label)
+        .miniBoxIconLabel(name: label, shortcut: symbol == "chevron.left" ? "←" : "→")
     }
 
     private func dotStrip(current: Int) -> some View {
@@ -943,8 +943,8 @@ public struct MiniBoxDecisionSheetView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("\(item.id): \(item.title)")
-                .accessibilityLabel("\(item.id), \(P.stateChip(for: answer).label)")
+                .miniBoxIconLabel(name: "\(item.id) · \(item.title)")
+                .accessibilityValue(P.stateChip(for: answer).label)
                 .accessibilityAddTraits(offset == current ? .isSelected : [])
             }
         }

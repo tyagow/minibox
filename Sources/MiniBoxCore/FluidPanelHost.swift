@@ -16,12 +16,19 @@ public enum FluidFocusPolicy: Equatable, Sendable {
 /// Independent borderless, non-activating, opaque-interior Obsidian panel.
 /// Zero `.moveToActiveSpace`, `hidesOnDeactivate = false`, and native WindowServer click-through on transparent outer corners.
 @MainActor
-public final class FluidPanel: NSPanel {
+public final class FluidPanel: NSPanel, NSWindowDelegate {
     public var focusPolicy: FluidFocusPolicy = .passive {
         didSet {
             becomesKeyOnlyIfNeeded = (focusPolicy == .keyOnDemand)
         }
     }
+    fileprivate var onClose: (() -> Void)?
+    public func windowWillClose(_ notification: Notification) { onClose?() }
+
+    fileprivate var onLiveResize: ((CGRect) -> Void)?
+
+    public func windowDidEndLiveResize(_ notification: Notification) { onLiveResize?(frame) }
+
     public var onEscape: (() -> Void)?
     public var onKeyDown: ((NSEvent) -> Bool)?
     public var onPerformKeyEquivalent: ((NSEvent) -> Bool)?
@@ -32,15 +39,14 @@ public final class FluidPanel: NSPanel {
     public static func make(frame: NSRect, focusPolicy: FluidFocusPolicy, accessibilityTitle: String) -> FluidPanel {
         let panel = FluidPanel(
             contentRect: frame,
-            styleMask: [.borderless, .nonactivatingPanel],
+            styleMask: [.borderless, .nonactivatingPanel, .resizable],
             backing: .buffered,
             defer: false
         )
+        panel.delegate = panel
         panel.focusPolicy = focusPolicy
         panel.becomesKeyOnlyIfNeeded = (focusPolicy == .keyOnDemand)
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
+        MiniBoxWindowShellHost.prepare(panel)
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.animationBehavior = .none
@@ -78,6 +84,114 @@ public final class FluidPanel: NSPanel {
 @MainActor
 private final class FluidHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// Independently promoted documents do not occupy a slot in the four-panel fluid scene.
+@MainActor
+public enum MiniBoxDesktopCard {
+    private static var open: [UUID: FluidPanel] = [:]
+    static let minimum = CGSize(width: 380, height: 156)
+
+    static func initialWidth(on screenWidth: CGFloat, scale: MiniBoxScaleMetrics) -> CGFloat {
+        min(screenWidth, max(480 * scale.text, screenWidth * 0.38))
+    }
+
+    public static func close(id: UUID) { open[id]?.close() }
+
+    @discardableResult
+    public static func show<Content: View>(id: UUID, key: String?, title: String, scale: MiniBoxScaleMetrics,
+                                           @ViewBuilder content: () -> Content) -> FluidPanel {
+        if let panel = open[id] {
+            panel.orderFrontRegardless()
+            return panel
+        }
+        let parent = NSApp.keyWindow
+        let screen = parent?.screen ?? MiniBoxWindowPolicy.currentScreen
+        let area = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let anchor = parent?.frame ?? area
+        let width = initialWidth(on: area.width, scale: scale)
+        let placement = key.map { $0 + "." + id.uuidString }
+        let restored = placement.flatMap { MiniBoxWindowPolicy.shared.savedFrame(for: $0) } != nil
+        let shift = CGFloat(open.count % 6) * 28
+        let initial = CGRect(x: min(area.maxX - width - 16, anchor.maxX - width * 0.66) - shift,
+                             y: anchor.maxY - 360 - shift, width: width, height: 300)
+        let panel = FluidPanel.make(frame: initial, focusPolicy: .keyOnClick, accessibilityTitle: title)
+        let close: () -> Void = { [weak panel] in panel?.close() }
+        panel.onEscape = close
+        panel.onClose = { open[id] = nil }
+        let sheet = DesktopCardSheet(title: title, content: content(), restored: restored, close: close, fit: { [weak panel] height in
+            if let panel { fit(panel, height: height) }
+        }, resize: { [weak panel] rect in panel?.setFrame(rect, display: true) })
+        let host = FluidHostingView(rootView: sheet.environment(\.miniboxScale, scale).environment(\.colorScheme, .dark))
+        host.sizingOptions = []
+        panel.contentView = host
+        host.wantsLayer = true
+        host.layer?.cornerRadius = MiniBoxWindowLayout.cornerRadius
+        host.layer?.masksToBounds = true
+        MiniBoxWindowDragInstaller.install(on: panel)
+        MiniBoxWindowPolicy.shared.install(panel, key: placement, minimum: minimum)
+        open[id] = panel
+        host.layoutSubtreeIfNeeded()
+        panel.orderFrontRegardless()
+        return panel
+    }
+
+    /// Keep the top edge and the user's width. The scroll document is measured without a height proposal.
+    static func fit(_ panel: NSPanel, height: CGFloat) {
+        guard !panel.inLiveResize, let screen = panel.screen?.visibleFrame else { return }
+        var frame = panel.frame
+        frame.origin.y = frame.maxY - ceil(height)
+        frame.size.height = ceil(height)
+        let target = MiniBoxWindowLayout.recovered(frame, screens: [screen], minimum: minimum)
+        guard target != panel.frame else { return }
+        panel.setFrame(target, display: true, animate: panel.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    }
+}
+
+struct DesktopCardSheet<Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.miniboxScale) private var metrics
+    let title: String
+    let content: Content
+    let restored: Bool
+    let close: () -> Void
+    let fit: (CGFloat) -> Void
+    let resize: (CGRect) -> Void
+    @State private var resizing = false
+    @State private var appeared = false
+    @State private var idealHeight: CGFloat = 0
+
+    var body: some View {
+        let header = metrics.controlHeight(46)
+        VStack(spacing: 0) {
+            HStack {
+                MiniBoxBarButton(icon: "xmark", "Fechar", keycap: "Esc", action: close)
+                Text(title).font(metrics.font(.callout).weight(.semibold)).lineLimit(1)
+                    .foregroundStyle(MiniBoxTheme.VetoGlass.secondary)
+                Spacer(minLength: 0)
+                MiniBoxBarButton(icon: "arrow.up.left.and.down.right.magnifyingglass", "Ajustar ao conteúdo") { fit(idealHeight) }
+            }
+            .padding(.horizontal, metrics.space(MiniBoxTheme.Space.s3)).frame(height: header)
+            .miniBoxWindowDragHandle()
+            Rectangle().fill(MiniBoxTheme.VetoGlass.hairline.opacity(0.5)).frame(height: 1)
+            ScrollView {
+                content.frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, metrics.space(20)).padding(.vertical, metrics.space(MiniBoxTheme.Space.s4))
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height + header + 1 } action: { height in
+                        let firstLayout = idealHeight == 0
+                        idealHeight = height
+                        if !resizing, !(firstLayout && restored) { fit(height) }
+                    }
+            }
+        }
+        // The one window glass: the same navy pane, rim and glass cards as every other floating surface.
+        .miniBoxWindowShell()
+        .fluidResizeHandles(minSize: MiniBoxDesktopCard.minimum, maxSize: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
+                            onBegin: { resizing = true }, onResize: resize, onEnd: { _ in resizing = false },
+                            onDoubleClickReset: { fit(idealHeight) })
+        .scaleEffect(appeared || reduceMotion ? 1 : 0.97)
+        .onAppear { withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.settle) { appeared = true } }
+    }
 }
 
 /// Weak trampoline keeping `CADisplayLink` free of retain cycles and safe under Swift 6.1 strict concurrency.
@@ -120,25 +234,28 @@ public final class FluidSceneCoordinator {
     @ObservationIgnored private var lastTimestamp: CFTimeInterval?
     @ObservationIgnored private var activeDragRole: FluidSatelliteRole?
     @ObservationIgnored private var activeResizeRole: FluidSatelliteRole?
-    @ObservationIgnored private var screenObserver: NSObjectProtocol?
 
     public private(set) var visibleRoles: Set<FluidSatelliteRole> = []
 
     /// Diagnostic counter for tests proving zero `setFrameSize` mutations occur inside display-link ticks.
     @ObservationIgnored public private(set) var originOnlyTickCount: Int = 0
 
-    public init() {
-        if NSApp != nil {
-            screenObserver = NotificationCenter.default.addObserver(
-                forName: NSApplication.didChangeScreenParametersNotification,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.clampAllSatellitesToVisibleScreens()
-                }
-            }
-        }
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    private func frameKey(_ role: FluidSatelliteRole) -> String {
+        "minibox.core.fluid.\(role.rawValue).\(MiniBoxWindowPolicy.displaySet)"
+    }
+
+    public func savedFrame(for role: FluidSatelliteRole) -> CGRect? {
+        defaults.string(forKey: frameKey(role)).map(NSRectFromString)
+    }
+
+    public func resetFrame(for role: FluidSatelliteRole) {
+        defaults.removeObject(forKey: frameKey(role))
     }
 
     public func panel(for role: FluidSatelliteRole) -> FluidPanel? {
@@ -180,7 +297,11 @@ public final class FluidSceneCoordinator {
     ) -> FluidPanel {
         let calm = isCalmEnvironment()
         let visible = screenVisibleFrame(for: targetFrame)
-        let clampedTarget = FluidSpatialLayout.clamp(targetFrame, to: visible)
+        // A new item keeps its own content sizing until the user places that surface by hand.
+        let saved = role == .strip || satellites[role] != nil ? nil : savedFrame(for: role)
+        let proposed = saved ?? targetFrame
+        // The shared rule: a saved place mostly on this monitor is kept whole, a lost one is centered here.
+        let clampedTarget = MiniBoxWindowPlacement.fit(proposed, on: visible, margin: FluidSpatialLayout.screenMargin)
         let startOrigin: CGPoint
         if let existing = satellites[role] {
             let existingStart = existing.panel.frame.origin
@@ -241,6 +362,10 @@ public final class FluidSceneCoordinator {
 
         let initialFrame = CGRect(origin: startOrigin, size: clampedTarget.size)
         let panel = FluidPanel.make(frame: initialFrame, focusPolicy: focusPolicy, accessibilityTitle: accessibilityTitle)
+        panel.onLiveResize = { [weak self] frame in self?.endResize(role: role, frame: frame) }
+        if role == .strip || role == .answer {
+            panel.maxSize = FluidSpatialLayout.maxSize(for: role, in: visible)
+        }
         panel.onEscape = onEscape
         panel.onKeyDown = onKeyDown
         panel.onPerformKeyEquivalent = onPerformKeyEquivalent
@@ -268,14 +393,28 @@ public final class FluidSceneCoordinator {
             role: role,
             panel: panel,
             baseFrame: clampedTarget,
-            isManuallyPositioned: isManuallyPositioned,
-            isManuallyResized: isManuallyResized,
+            isManuallyPositioned: isManuallyPositioned || saved != nil,
+            isManuallyResized: isManuallyResized || saved != nil,
             isProtected: isProtected,
             isDismissing: false,
             onManualMove: onManualMove,
             onManualResize: onManualResize,
             onDismissComplete: nil
         )
+        MiniBoxWindowPolicy.shared.install(panel, minimum: FluidSpatialLayout.minSize(for: role)) { [weak self, weak panel] frame, arranging in
+            guard let self, let panel, self.satellites[role]?.panel === panel else { return }
+            let target = arranging ? frame : self.savedFrame(for: role) ?? frame
+            let visible = self.screenVisibleFrame(for: target)
+            let maxSize = FluidSpatialLayout.maxSize(for: role, in: visible)
+            if role == .strip || role == .answer { panel.maxSize = maxSize }
+            let size = CGSize(width: min(target.width, maxSize.width), height: min(target.height, maxSize.height))
+            let fitted = MiniBoxWindowPlacement.fit(CGRect(origin: target.origin, size: size), on: visible,
+                                                    margin: FluidSpatialLayout.screenMargin)
+            self.satellites[role]?.baseFrame = fitted
+            self.engine.snap(fitted.origin, for: role.rawValue)
+            panel.setFrame(fitted, display: true)
+            if arranging { self.defaults.set(NSStringFromRect(fitted), forKey: self.frameKey(role)) }
+        }
         visibleRoles.insert(role)
         panel.orderFrontRegardless()
 
@@ -356,6 +495,7 @@ public final class FluidSceneCoordinator {
     }
 
     public func clearManualResize(_ role: FluidSatelliteRole) {
+        resetFrame(for: role)
         satellites[role]?.isManuallyResized = false
     }
 
@@ -385,6 +525,7 @@ public final class FluidSceneCoordinator {
         engine.snap(clamped.origin, for: role.rawValue)
         state.panel.setFrame(clamped, display: true, animate: false)
         state.panel.invalidateShadow()
+        defaults.set(NSStringFromRect(clamped), forKey: frameKey(role))
         state.onManualResize?(clamped)
 
         // If resized panel now covers >= 15% of an unpinned auto-placed sibling, glide the sibling cleanly out of the way.
@@ -466,6 +607,7 @@ public final class FluidSceneCoordinator {
         let finalDropped = CGRect(origin: snappedOrigin, size: frame.size)
         satellites[role]?.baseFrame = finalDropped
         satellites[role]?.isManuallyPositioned = true
+        defaults.set(NSStringFromRect(finalDropped), forKey: frameKey(role))
         draggedState.onManualMove?(finalDropped)
 
         if isCalmEnvironment() || !draggedState.panel.occlusionState.contains(.visible) {
@@ -572,37 +714,10 @@ public final class FluidSceneCoordinator {
         }
     }
 
-    private func clampAllSatellitesToVisibleScreens() {
-        for (role, state) in satellites where !state.isDismissing {
-            let visible = screenVisibleFrame(for: state.baseFrame)
-            let clamped = FluidSpatialLayout.clamp(state.baseFrame, to: visible)
-            if clamped != state.baseFrame {
-                satellites[role]?.baseFrame = clamped
-                glide(role: role, to: clamped.origin, profile: .reposition)
-            }
-        }
-    }
-
     private func screenVisibleFrame(for frame: CGRect) -> CGRect {
         guard NSApp != nil else { return CGRect(x: 0, y: 0, width: 1440, height: 900) }
-        let screens = NSScreen.screens
-        guard !screens.isEmpty else { return CGRect(x: 0, y: 0, width: 1440, height: 900) }
-        let center = CGPoint(x: frame.midX, y: frame.midY)
-        if let match = screens.first(where: { $0.frame.contains(center) }) {
-            return match.visibleFrame
-        }
-        // Largest overlap first, then nearest screen center — never strand on NSScreen.main when half off-screen.
-        let best = screens.max { lhs, rhs in
-            let la = lhs.frame.intersection(frame)
-            let ra = rhs.frame.intersection(frame)
-            let lArea = (la.isNull || la.isEmpty) ? 0 : la.width * la.height
-            let rArea = (ra.isNull || ra.isEmpty) ? 0 : ra.width * ra.height
-            if lArea != rArea { return lArea < rArea }
-            let ld = hypot(lhs.frame.midX - frame.midX, lhs.frame.midY - frame.midY)
-            let rd = hypot(rhs.frame.midX - frame.midX, rhs.frame.midY - frame.midY)
-            return ld > rd
-        }
-        return (best ?? NSScreen.main ?? screens[0]).visibleFrame
+        // MiniBoxWindowPlacement: the monitor showing at least 40 % of it, else the pointer's, else the main one.
+        return MiniBoxWindowPlacement.homeOnScreens(for: frame) ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
     }
 
     private func isCalmEnvironment() -> Bool {

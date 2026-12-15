@@ -55,8 +55,8 @@ public enum FluidLensKind: String, Equatable, Hashable, Codable, Sendable {
         case .codeDiff: CGSize(width: 416, height: 300)
         }
         return CGSize(
-            width: (base.width * boost).rounded(),
-            height: (base.height * boost).rounded()
+            width: MiniBoxWindowLayout.grid(base.width * boost),
+            height: MiniBoxWindowLayout.grid(base.height * boost)
         )
     }
 }
@@ -110,10 +110,10 @@ public enum FluidSpatialLayout {
     /// Minimum manual resize dimensions per role.
     public static func minSize(for role: FluidSatelliteRole) -> CGSize {
         switch role {
-        case .strip: CGSize(width: 340, height: 40)
+        case .strip: CGSize(width: 344, height: 40)
         case .reading: CGSize(width: 360, height: 200)
-        case .lens: CGSize(width: 248, height: 150)
-        case .answer: CGSize(width: 300, height: 132)
+        case .lens: CGSize(width: 248, height: 152)
+        case .answer: CGSize(width: 304, height: 136)
         }
     }
 
@@ -180,7 +180,7 @@ public enum FluidSpatialLayout {
         let rawHeight = (headerH + profile.estimatedBodyHeight + footerH + drawerDelta + rawDelta) * heightBoost
         let clampedH = min(min(safe.height * 0.84, maxAutoH * heightBoost + drawerDelta + rawDelta), max(minH * heightBoost, rawHeight))
         let clampedW = min(safe.width * 0.88, (baseWidth * widthBoost).rounded())
-        return CGSize(width: clampedW.rounded(), height: clampedH.rounded())
+        return CGSize(width: MiniBoxWindowLayout.grid(clampedW), height: MiniBoxWindowLayout.grid(clampedH))
     }
 
     /// Dynamic content-aware size for `Resposta` (shrinks cleanly for 1-line answers, expands for richer ones).
@@ -191,8 +191,8 @@ public enum FluidSpatialLayout {
         let lines = max(2, min(6, Int(ceil(Double(characterCount) / 56.0))))
         let baseH: CGFloat = 104 + CGFloat(lines) * 20
         return CGSize(
-            width: min(safe.width * 0.6, (388 * widthBoost).rounded()),
-            height: min(safe.height * 0.45, (baseH * heightBoost).rounded())
+            width: min(safe.width * 0.6, MiniBoxWindowLayout.grid(388 * widthBoost)),
+            height: min(safe.height * 0.45, MiniBoxWindowLayout.grid(baseH * heightBoost))
         )
     }
 
@@ -213,14 +213,14 @@ public enum FluidSpatialLayout {
         let heightBoost = min(1.22, 1 + max(0, scale.text - 1) * 0.50)
         switch role {
         case .strip:
-            let height = min(54, max(42, ceil(scale.controlHeight(38) + 4)))
-            return CGSize(width: min(640, (532 * widthBoost).rounded()), height: height)
+            let height = min(64, max(48, ceil((scale.controlHeight(38) + 4) / 8) * 8))
+            return CGSize(width: min(640, MiniBoxWindowLayout.grid(532 * widthBoost)), height: height)
         case .reading:
-            return CGSize(width: (496 * widthBoost).rounded(), height: (576 * heightBoost).rounded())
+            return CGSize(width: MiniBoxWindowLayout.grid(496 * widthBoost), height: MiniBoxWindowLayout.grid(576 * heightBoost))
         case .lens:
             return (lensKind ?? .metrics).preferredSize(scale: scale)
         case .answer:
-            return CGSize(width: (384 * widthBoost).rounded(), height: (196 * heightBoost).rounded())
+            return CGSize(width: MiniBoxWindowLayout.grid(384 * widthBoost), height: MiniBoxWindowLayout.grid(196 * heightBoost))
         }
     }
 

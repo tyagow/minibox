@@ -25,6 +25,8 @@ public enum MiniBoxAIBackend: String, CaseIterable, Identifiable, Codable, Senda
     case claudeCLI = "claude"
     case antigravityCLI = "antigravity"
     case piCLI = "pi"
+    case geminiCLI = "gemini_cli"
+    case cursorCLI = "cursor"
     // Custom
     case openAICompatible = "openai_http"
     case customCLI = "custom_cli"
@@ -44,6 +46,8 @@ public enum MiniBoxAIBackend: String, CaseIterable, Identifiable, Codable, Senda
         case .codexCLI: return "Codex CLI (MCP)"
         case .claudeCLI: return "Claude Code CLI (MCP)"
         case .antigravityCLI: return "Antigravity CLI (agy)"
+        case .geminiCLI: return "Gemini CLI"
+        case .cursorCLI: return "Cursor Agent"
         case .piCLI: return "Pi CLI"
         case .openAICompatible: return "Custom OpenAI-Compatible HTTP"
         case .customCLI: return "Custom CLI Harness"
@@ -63,6 +67,8 @@ public enum MiniBoxAIBackend: String, CaseIterable, Identifiable, Codable, Senda
         case .codexCLI: return "Codex"
         case .claudeCLI: return "Claude"
         case .antigravityCLI: return "Antigravity"
+        case .geminiCLI: return "Gemini"
+        case .cursorCLI: return "Cursor"
         case .piCLI: return "Pi"
         case .openAICompatible: return "HTTP"
         case .customCLI: return "CLI"
@@ -82,6 +88,8 @@ public enum MiniBoxAIBackend: String, CaseIterable, Identifiable, Codable, Senda
         case .codexCLI: return "gpt-6-luna"
         case .claudeCLI: return "claude-haiku-5-5"
         case .antigravityCLI: return "gemini-4-neon-medium"
+        case .geminiCLI: return "auto"
+        case .cursorCLI: return "auto"
         case .piCLI: return "default"
         case .openAICompatible: return "auto"
         case .customCLI: return "default"
@@ -99,7 +107,7 @@ public enum MiniBoxAIBackend: String, CaseIterable, Identifiable, Codable, Senda
         case .ollama: return "http://127.0.0.1:11434/v1"
         case .lmStudio: return "http://127.0.0.1:1234/v1"
         case .openAICompatible: return "https://api.openai.com/v1"
-        case .codexCLI, .claudeCLI, .antigravityCLI, .piCLI, .customCLI: return ""
+        case .codexCLI, .claudeCLI, .antigravityCLI, .piCLI, .geminiCLI, .cursorCLI, .customCLI: return ""
         }
     }
 
@@ -122,7 +130,7 @@ public enum MiniBoxAIBackend: String, CaseIterable, Identifiable, Codable, Senda
         switch self {
         case .openAI, .anthropic, .gemini, .grok, .openRouter, .splashLocal, .ollama, .lmStudio, .openAICompatible:
             return true
-        case .codexCLI, .claudeCLI, .antigravityCLI, .piCLI, .customCLI:
+        case .codexCLI, .claudeCLI, .antigravityCLI, .piCLI, .geminiCLI, .cursorCLI, .customCLI:
             return false
         }
     }
@@ -371,6 +379,22 @@ public final class MiniBoxAIFallbackStore {
         return MiniBoxAIProfile(backend: .gemini, model: "gemini-2.5-flash", effort: .low)
     }
 
+    /// Respect the configured destination and the cloud opt-out, including accounts with no API key.
+    public nonisolated static func connectedFallback(excluding primary: MiniBoxAIBackend, explicit: MiniBoxAIProfile? = nil,
+                                                      localFailed: Bool = false) async -> MiniBoxAIProfile? {
+        guard let candidate = explicit ?? activeFallbackProfile() else { return nil }
+        if candidate.backend != primary, candidate.backend.requiresAPIKey {
+            let routed = await MiniBoxCLI.preferred(candidate)
+            if routed.backend != candidate.backend, routed.backend != primary { return routed }
+        }
+        let existing = localFailed ? MiniBoxPrivateEndpoint.cloudFallback(replacing: primary, explicit: explicit)
+            : resolveUsableFallback(excluding: primary, explicitFallback: explicit)
+        if let existing { return existing }
+        guard explicit == nil, UserDefaults.standard.data(forKey: profileKey) == nil,
+              let cli = await MiniBoxCLI.connected().first(where: { $0.backend != primary && $0.cloud != primary }) else { return nil }
+        return .init(backend: cli.backend, model: "auto")
+    }
+
     /// Picks the best fallback when primary fails: configured fallback if it has credentials (or doesn't require a key),
     /// otherwise auto-discovers any configured cloud provider key from `MiniBoxAIKeyVault` (Gemini -> OpenAI -> Anthropic -> OpenRouter).
     public nonisolated static func resolveUsableFallback(
@@ -589,7 +613,7 @@ public enum MiniBoxAIRunnerError: Error, LocalizedError, Sendable {
         case .blockedByATS(let host):
             return "macOS blocked the HTTP connection to \(host) (App Transport Security, -1022). The server was not contacted."
         case .missingAPIKey(let provider):
-            return "No API key configured for \(provider). Add it in MiniBox Settings → AI Providers or set its environment variable."
+            return "No API key configured for \(provider). Add it in Veto Settings → AI Providers or set its environment variable."
         case .httpError(let code, let body):
             return "HTTP \(code): \(body.prefix(240))"
         case .processFailed(let code, let stderr):
@@ -852,9 +876,8 @@ public actor MiniBoxAIRunner {
                 }
             }
             guard allowFallback, allowCloudFallback, MiniBoxSplashTier.from(profile: profile) == nil, isOffline,
-                  let fallback = local == nil
-                    ? MiniBoxAIFallbackStore.resolveUsableFallback(excluding: profile.backend, explicitFallback: explicitFallback)
-                    : MiniBoxPrivateEndpoint.cloudFallback(replacing: profile.backend, explicit: explicitFallback) else {
+                  let fallback = await MiniBoxAIFallbackStore.connectedFallback(
+                    excluding: profile.backend, explicit: explicitFallback, localFailed: local != nil) else {
                 throw error
             }
 
@@ -888,7 +911,8 @@ public actor MiniBoxAIRunner {
         onStatus: (@Sendable (String) -> Void)?,
         onPartial: (@Sendable (String) -> Void)?
     ) async throws -> MiniBoxAIChatResult {
-        var effective = profile
+        var effective = await MiniBoxCLI.preferred(profile)
+        try Task.checkCancellation()
         let requestedEffort = reasoningEffort.flatMap(MiniBoxAIEffort.init(rawValue:))
         if let requestedEffort {
             effective.effort = requestedEffort
@@ -959,84 +983,9 @@ public actor MiniBoxAIRunner {
                 onPartial: onPartial
             )
 
-        case .codexCLI:
-            onStatus?("Running Codex CLI (\(effective.model))…")
-            let workspace = try MiniBoxCodexWorkspace()
-            defer { workspace.remove() }
-            (raw, ttftMs) = try await runCLI(
-                executable: "codex",
-                argsBuilder: { outFile in
-                    let effort = (effective.effort == .off) ? "low" : effective.effort.rawValue
-                    var args = [
-                        "exec", "--skip-git-repo-check", "--ephemeral",
-                        "-o", outFile.path,
-                        "-c", "model_reasoning_effort=\"\(effort)\""
-                    ]
-                    if !effective.model.isEmpty && effective.model != "default" && effective.model != "auto" {
-                        args += ["-m", effective.model]
-                    }
-                    args.append("-")
-                    return args
-                },
-                stdinPrompt: "\(systemPrompt)\n\n---\n\n\(userPrompt)",
-                useOutputFile: true,
-                workingDirectory: workspace.directory,
-                startTime: startTime,
-                onPartial: onPartial
-            )
-
-        case .claudeCLI:
-            onStatus?("Running Claude CLI (\(effective.model))…")
-            (raw, ttftMs) = try await runCLI(
-                executable: "claude",
-                argsBuilder: { _ in
-                    var args = ["-p", "--output-format", "text", "--tools", "", "--append-system-prompt", systemPrompt]
-                    if !effective.model.isEmpty && effective.model != "default" && effective.model != "auto" {
-                        args += ["--model", effective.model]
-                    }
-                    return args
-                },
-                stdinPrompt: userPrompt,
-                useOutputFile: false,
-                startTime: startTime,
-                onPartial: onPartial
-            )
-
-        case .antigravityCLI:
-            onStatus?("Running Antigravity CLI (\(effective.model))…")
-            let combinedPrompt = "\(systemPrompt)\n\n---\n\n\(userPrompt)"
-            (raw, ttftMs) = try await runCLI(
-                executable: "agy",
-                argsBuilder: { _ in
-                    var args = ["--output-format", "text", "--disable-slash-commands", "--sandbox"]
-                    if !effective.model.isEmpty && effective.model != "default" && effective.model != "auto" {
-                        args += ["--model", effective.model]
-                    }
-                    args.append("-p=\(combinedPrompt)")
-                    return args
-                },
-                stdinPrompt: "",
-                useOutputFile: false,
-                startTime: startTime,
-                onPartial: onPartial
-            )
-
-        case .piCLI:
-            onStatus?("Running Pi CLI…")
-            (raw, ttftMs) = try await runCLI(
-                executable: "pi",
-                argsBuilder: { _ in
-                    var args = ["-p", "--no-session", "--no-tools", "--system-prompt", systemPrompt]
-                    if !effective.model.isEmpty && effective.model != "default" && effective.model != "auto" {
-                        args += ["--model", effective.model]
-                    }
-                    return args
-                },
-                stdinPrompt: userPrompt,
-                useOutputFile: false,
-                startTime: startTime,
-                onPartial: onPartial
-            )
+        case .codexCLI, .claudeCLI, .geminiCLI, .cursorCLI, .antigravityCLI, .piCLI:
+            onStatus?("Usando \(effective.backend.shortName) via CLI…")
+            (raw, ttftMs) = try await MiniBoxCLI.complete(effective, system: systemPrompt, prompt: userPrompt, onPartial: onPartial)
 
         case .customCLI:
             onStatus?("Running custom CLI harness…")
@@ -1328,58 +1277,6 @@ public actor MiniBoxAIRunner {
 
     // MARK: - CLI Subprocess Helpers
 
-    private func resolveExecutable(_ name: String) throws -> String {
-        let fm = FileManager.default
-        let home = fm.homeDirectoryForCurrentUser.path
-        let envPath = ProcessInfo.processInfo.environment["PATH"] ?? ""
-        let dirs = envPath.split(separator: ":").map(String.init) + [
-            "\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin",
-            "\(home)/.nvm/versions/node/v22.0.0/bin", "/usr/bin"
-        ]
-        for dir in dirs {
-            let candidate = "\(dir)/\(name)"
-            if fm.isExecutableFile(atPath: candidate) {
-                return candidate
-            }
-        }
-        throw MiniBoxAIRunnerError.executableNotFound(name)
-    }
-
-    private func runCLI(
-        executable: String,
-        argsBuilder: (URL) -> [String],
-        stdinPrompt: String,
-        useOutputFile: Bool,
-        workingDirectory: URL? = nil,
-        startTime: ContinuousClock.Instant,
-        onPartial: (@Sendable (String) -> Void)?
-    ) async throws -> (String, Int) {
-        let bin = try resolveExecutable(executable)
-        let outFile = (workingDirectory ?? FileManager.default.temporaryDirectory)
-            .appendingPathComponent("minibox-ai-\(UUID().uuidString).txt")
-        defer { try? FileManager.default.removeItem(at: outFile) }
-
-        let (code, stdout, stderr) = try await runProcess(
-            executablePath: bin,
-            arguments: argsBuilder(outFile),
-            stdinText: stdinPrompt,
-            environment: nil,
-            workingDirectory: workingDirectory
-        )
-        guard code == 0 else {
-            throw MiniBoxAIRunnerError.processFailed(code, stderr.isEmpty ? stdout : stderr)
-        }
-        let text: String
-        if useOutputFile, let fileText = try? String(contentsOf: outFile, encoding: .utf8), !fileText.isEmpty {
-            text = fileText
-        } else {
-            text = stdout
-        }
-        let ttft = Self.elapsedMs(since: startTime)
-        onPartial?(Self.stripThinkBlocks(text))
-        return (text, ttft)
-    }
-
     private func runShellCommand(
         command: String,
         prompt: String,
@@ -1397,68 +1294,11 @@ public actor MiniBoxAIRunner {
         env["PRISM_MODEL"] = profile.model
         env["PRISM_EFFORT"] = profile.effort.rawValue
 
-        let (code, stdout, stderr) = try await runProcess(
-            executablePath: "/bin/zsh",
-            arguments: ["-lc", command],
-            stdinText: prompt,
-            environment: env
-        )
-        guard code == 0 else {
-            throw MiniBoxAIRunnerError.processFailed(code, stderr.isEmpty ? stdout : stderr)
-        }
-        let ttft = Self.elapsedMs(since: startTime)
-        onPartial?(Self.stripThinkBlocks(stdout))
-        return (stdout, ttft)
-    }
-
-    private func runProcess(
-        executablePath: String,
-        arguments: [String],
-        stdinText: String,
-        environment: [String: String]?,
-        workingDirectory: URL? = nil
-    ) async throws -> (Int32, String, String) {
-        try await withCheckedThrowingContinuation { continuation in
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: executablePath)
-            process.arguments = arguments
-            if let workingDirectory {
-                process.currentDirectoryURL = workingDirectory
-            }
-            if let environment {
-                process.environment = environment
-            }
-            let stdinPipe = Pipe()
-            let stdoutPipe = Pipe()
-            let stderrPipe = Pipe()
-            process.standardInput = stdinPipe
-            process.standardOutput = stdoutPipe
-            process.standardError = stderrPipe
-
-            process.terminationHandler = { proc in
-                let outData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-                let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-                let outStr = String(data: outData, encoding: .utf8) ?? ""
-                let errStr = String(data: errData, encoding: .utf8) ?? ""
-                continuation.resume(returning: (proc.terminationStatus, outStr, errStr))
-            }
-
-            do {
-                try process.run()
-                let writer = stdinPipe.fileHandleForWriting
-                _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
-                if let data = stdinText.data(using: .utf8) {
-                    DispatchQueue.global(qos: .userInitiated).async {
-                        try? writer.write(contentsOf: data)
-                        try? writer.close()
-                    }
-                } else {
-                    try? writer.close()
-                }
-            } catch {
-                continuation.resume(throwing: error)
-            }
-        }
+        let result = try await CLIProcess("/bin/zsh").run(["-lc", command], input: prompt,
+                                                             timeout: profile.timeoutSeconds, environment: env)
+        guard result.code == 0 else { throw MiniBoxAIRunnerError.processFailed(result.code, "Comando personalizado") }
+        onPartial?(Self.stripThinkBlocks(result.text))
+        return (result.text, Self.elapsedMs(since: startTime))
     }
 
     public static func stripThinkBlocks(_ raw: String) -> String {
@@ -1473,7 +1313,7 @@ public actor MiniBoxAIRunner {
         return result.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func elapsedMs(since start: ContinuousClock.Instant) -> Int {
+    static func elapsedMs(since start: ContinuousClock.Instant) -> Int {
         let dur = ContinuousClock.now - start
         return Int(dur.components.seconds * 1000 + dur.components.attoseconds / 1_000_000_000_000_000)
     }

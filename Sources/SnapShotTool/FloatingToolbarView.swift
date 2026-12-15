@@ -8,6 +8,10 @@ public struct CaptureHoverTooltip: Equatable, Sendable {
     public let keycap: String?
     public let detail: String?
 
+    var text: String {
+        [title, keycap, detail].compactMap { $0 }.joined(separator: " · ")
+    }
+
     public init(_ title: String, keycap: String? = nil, detail: String? = nil) {
         self.title = title
         self.keycap = keycap
@@ -26,12 +30,6 @@ public final class CaptureToolbarState {
     public var canRedo: Bool = false
     public var hasSelection: Bool = false
     public var annotationCount: Int = 0
-
-    // Instant in-overlay Obsidian hover tooltip (works reliably on .screenSaver non-activating panels)
-    public var hoveredTooltip: CaptureHoverTooltip? {
-        didSet { if hoveredTooltip != oldValue { onHoverTooltip?(hoveredTooltip) } }
-    }
-    @ObservationIgnored var onHoverTooltip: ((CaptureHoverTooltip?) -> Void)?
 
     // Live Studio Rail toggle (rendered as sleek docked Obsidian side rail by CaptureCanvasView)
     public var isAIDeckOpen: Bool = false
@@ -77,6 +75,7 @@ public final class CaptureToolbarState {
     public var onSave: (@MainActor () -> Void)?
     public var onPin: (@MainActor () -> Void)?
     public var onAskPrism: (@MainActor () -> Void)?
+    public var onOpenImageStudio: (@MainActor () -> Void)?
     public var onSendToTicker: (@MainActor () -> Void)?
     var tickerDraft: SnapShotTickerDraft?
     public var onCancel: (@MainActor () -> Void)?
@@ -96,27 +95,9 @@ public final class CaptureToolbarState {
     public init() {}
 }
 
-struct CaptureTooltipPill: View {
-    let tip: CaptureHoverTooltip
-
-    var body: some View {
-        let shortcut = tip.keycap.map { "  \($0)" } ?? ""
-        let detail = tip.detail.map { "  ·  \($0)" } ?? ""
-        (Text(tip.title + shortcut).fontWeight(.semibold).foregroundColor(StudioPalette.secondaryToken.foregroundColor)
-         + Text(detail).foregroundColor(MiniBoxTheme.Obsidian.muted))
-            .font(.system(size: 11.5))
-            .lineLimit(2)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: 298, alignment: .leading)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 7)
-            .background(StudioPalette.panel, in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.16), lineWidth: 0.75))
-            .allowsHitTesting(false)
-    }
-}
-
 struct FloatingToolbarView: View {
+    @Environment(\.miniboxScale) private var metrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var state: CaptureToolbarState
     let compact: Bool
 
@@ -154,8 +135,7 @@ struct FloatingToolbarView: View {
                             symbol: tool.symbolName,
                             tooltip: toolTooltip(for: tool),
                             swatch: state.activeColor.swiftUIColor,
-                            isActive: !state.isRelocateMode && state.activeTool == tool,
-                            onHoverChanged: { setTooltip($0) }
+                            isActive: !state.isRelocateMode && state.activeTool == tool
                         ) {
                             state.isRelocateMode = false
                             state.activeTool = tool
@@ -170,8 +150,7 @@ struct FloatingToolbarView: View {
                     HUDActionButton(
                         symbol: "arrow.uturn.backward",
                         tooltip: CaptureHoverTooltip("Desfazer", keycap: "⌘Z", detail: "Volta traço ou forma anterior"),
-                        disabled: !state.canUndo,
-                        onHoverChanged: { setTooltip($0) }
+                        disabled: !state.canUndo
                     ) {
                         state.onUndo?()
                     }
@@ -179,8 +158,7 @@ struct FloatingToolbarView: View {
                     HUDActionButton(
                         symbol: "arrow.uturn.forward",
                         tooltip: CaptureHoverTooltip("Refazer", keycap: "⌘⇧Z"),
-                        disabled: !state.canRedo,
-                        onHoverChanged: { setTooltip($0) }
+                        disabled: !state.canRedo
                     ) {
                         state.onRedo?()
                     }
@@ -188,8 +166,7 @@ struct FloatingToolbarView: View {
                     HUDActionButton(
                         symbol: "trash",
                         tooltip: CaptureHoverTooltip("Limpar anotações", detail: "Remove desenhos e realocações"),
-                        disabled: state.annotationCount == 0,
-                        onHoverChanged: { setTooltip($0) }
+                        disabled: state.annotationCount == 0
                     ) {
                         state.onClear?()
                     }
@@ -199,14 +176,13 @@ struct FloatingToolbarView: View {
                     HUDActionButton(
                         symbol: "wand.and.stars",
                         tooltip: CaptureHoverTooltip(
-                            state.smartGeometryEnabled ? "Smart Ink + Vision ligado" : "Smart Ink + Vision desligado",
-                            keycap: "Ctrl livre",
+                            state.smartGeometryEnabled ? "Desligar alinhamento automático" : "Ativar alinhamento automático",
+                            keycap: "Ctrl para traço livre",
                             detail: state.smartGeometryEnabled
                                 ? "Converte rabiscos em formas limpas e alinha aos elementos (\(state.visionElementCount) detectados)"
                                 : "Clique para reativar alinhamento magnético e formas limpas"
                         ),
-                        isHighlighted: state.smartGeometryEnabled,
-                        onHoverChanged: { setTooltip($0) }
+                        isHighlighted: state.smartGeometryEnabled
                     ) {
                         state.smartGeometryEnabled.toggle()
                         state.onToggleSmartGeometry?(state.smartGeometryEnabled)
@@ -214,8 +190,7 @@ struct FloatingToolbarView: View {
 
                     HUDActionButton(
                         symbol: "viewfinder.rectangular",
-                        tooltip: CaptureHoverTooltip("Auto-enquadrar", keycap: "F", detail: "Ajusta o recorte ao card principal com margem simétrica"),
-                        onHoverChanged: { setTooltip($0) }
+                        tooltip: CaptureHoverTooltip("Enquadrar", keycap: "F", detail: "Ajusta o recorte ao card principal com margem simétrica")
                     ) {
                         state.onAutoFrame?()
                     }
@@ -226,32 +201,36 @@ struct FloatingToolbarView: View {
 
                     HUDActionButton(
                         symbol: "pin.fill",
-                        tooltip: CaptureHoverTooltip("Fixar na tela", keycap: "⌘P", detail: "Também salva referência para o modo Fantasma (D)"),
-                        onHoverChanged: { setTooltip($0) }
+                        tooltip: CaptureHoverTooltip("Fixar na tela", keycap: "⌘P", detail: "Também salva referência para o modo Fantasma (D)")
                     ) {
                         state.onPin?()
                     }
 
                     HUDActionButton(
                         symbol: "square.and.arrow.down",
-                        tooltip: CaptureHoverTooltip("Salvar PNG", keycap: "⌘S"),
-                        onHoverChanged: { setTooltip($0) }
+                        tooltip: CaptureHoverTooltip("Salvar PNG", keycap: "⌘S")
                     ) {
                         state.onSave?()
                     }
 
                     HUDActionButton(
                         symbol: "sparkles",
-                        tooltip: CaptureHoverTooltip("Enviar ao Chat (IA)", keycap: "⌘I", detail: "Manda imagem + OCR focado dos rabiscos + app de origem"),
-                        onHoverChanged: { setTooltip($0) }
+                        tooltip: CaptureHoverTooltip("Enviar ao Chat", keycap: "⌘I", detail: "Manda imagem + OCR focado dos rabiscos + app de origem")
                     ) {
                         state.onAskPrism?()
                     }
 
                     HUDActionButton(
+                        symbol: "wand.and.stars.inverse",
+                        tooltip: CaptureHoverTooltip("Abrir no Estúdio de Imagem", keycap: "⌘E",
+                                                     detail: "Leva a captura com as anotações para editar com IA no Chat")
+                    ) {
+                        state.onOpenImageStudio?()
+                    }
+
+                    HUDActionButton(
                         symbol: "dot.radiowaves.left.and.right",
-                        tooltip: CaptureHoverTooltip("Mandar ao Radar", detail: "Abre resumo estruturado editável para o Veto Radar"),
-                        onHoverChanged: { setTooltip($0) }
+                        tooltip: CaptureHoverTooltip("Mandar ao Radar", detail: "Abre resumo estruturado editável para o Veto Radar")
                     ) {
                         state.onSendToTicker?()
                     }
@@ -261,22 +240,19 @@ struct FloatingToolbarView: View {
                     } label: {
                         let token = MiniBoxTheme.actionToken(for: .primary)
                         Label("Copiar", systemImage: "doc.on.doc.fill")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(metrics.font(11.5, weight: .semibold))
                             .foregroundStyle(token.foregroundColor)
                             .padding(.horizontal, 10)
                             .frame(height: 28)
-                            .background(token.backgroundColor, in: RoundedRectangle(cornerRadius: 7))
-                            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(token.borderColor, lineWidth: 0.75))
+                            .background(token.backgroundColor, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control))
+                            .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control).strokeBorder(token.borderColor, lineWidth: 0.75))
                     }
                     .buttonStyle(.plain)
-                    .onHover { hovering in
-                        setTooltip(hovering ? CaptureHoverTooltip("Copiar imagem", keycap: "Enter / ⌘C", detail: state.stitchedCount > 0 ? "Copia os \(state.stitchedCount + 1) recortes costurados" : "Copia e salva na galeria") : nil)
-                    }
+                    .miniBoxTooltip(CaptureHoverTooltip("Copiar imagem", keycap: "Enter / ⌘C", detail: state.stitchedCount > 0 ? "Copia os \(state.stitchedCount + 1) recortes costurados" : "Copia e salva na galeria").text)
 
                     HUDActionButton(
                         symbol: "xmark",
-                        tooltip: CaptureHoverTooltip("Fechar captura", keycap: "Esc"),
-                        onHoverChanged: { setTooltip($0) }
+                        tooltip: CaptureHoverTooltip("Fechar captura", keycap: "Esc")
                     ) {
                         state.onCancel?()
                     }
@@ -289,9 +265,7 @@ struct FloatingToolbarView: View {
                         HUDColorSwatchButton(
                             color: swatch.swiftUIColor,
                             isSelected: state.activeColor == swatch,
-                            onHoverChanged: { hovering in
-                                setTooltip(hovering ? CaptureHoverTooltip("Cor do traço", detail: "Altera a cor ativa ou do item selecionado") : nil)
-                            }
+                            tooltip: CaptureHoverTooltip("Usar " + swatch.colorName)
                         ) {
                             state.activeColor = swatch
                             state.onSelectColor?(swatch)
@@ -306,9 +280,7 @@ struct FloatingToolbarView: View {
                             HUDStrokePresetButton(
                                 width: width,
                                 isSelected: state.strokeWidth == width,
-                                onHoverChanged: { hovering in
-                                    setTooltip(hovering ? CaptureHoverTooltip("Espessura \(width.formatted()) pt", keycap: "[ / ]", detail: "Ou use a rolagem do mouse") : nil)
-                                }
+                                tooltip: CaptureHoverTooltip("Espessura \(width.formatted()) pt", keycap: "[ / ]", detail: "Ou use a rolagem do mouse")
                             ) {
                                 state.strokeWidth = width
                                 state.onChangeStrokeWidth?(width)
@@ -320,9 +292,7 @@ struct FloatingToolbarView: View {
                         divider
                         HUDFillToggleButton(
                             isFilled: state.filledShapes,
-                            onHoverChanged: { hovering in
-                                setTooltip(hovering ? CaptureHoverTooltip("Preenchimento", keycap: "Option", detail: "Alterna forma vazada ou preenchida") : nil)
-                            }
+                            tooltip: CaptureHoverTooltip("Preenchimento", keycap: "Option", detail: "Alterna forma vazada ou preenchida")
                         ) {
                             state.filledShapes.toggle()
                             state.onToggleFilled?(state.filledShapes)
@@ -330,7 +300,7 @@ struct FloatingToolbarView: View {
                     }
 
                     Text(state.isRelocateMode ? "Arraste Correção" : "\(state.activeTool.title) · \(state.strokeWidth.formatted()) pt")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(metrics.font(11, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(.white)
                         .frame(minWidth: 118, alignment: .trailing)
@@ -339,7 +309,7 @@ struct FloatingToolbarView: View {
                 if !compact {
                     Spacer(minLength: 6)
                     Text(state.metadata)
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .font(metrics.font(10.5, weight: .medium, design: .monospaced))
                         .foregroundStyle(MiniBoxTheme.Obsidian.faint)
                         .lineLimit(1)
                         .frame(maxWidth: 292, alignment: .trailing)
@@ -349,8 +319,13 @@ struct FloatingToolbarView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(StudioPalette.panel.opacity(0.96), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.14), lineWidth: 0.85))
+        .background {
+            MiniBoxGlassBackdrop(.popover, blurs: false)
+                .clipShape(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card, style: .continuous))
+        }
+        .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card, style: .continuous)
+            .strokeBorder(MiniBoxTheme.GlassShell.specularRim, lineWidth: 0.85).opacity(0.55))
+        .environment(\.colorScheme, .dark)
         .shadow(color: .black.opacity(0.42), radius: 16, y: 6)
     }
 
@@ -358,7 +333,7 @@ struct FloatingToolbarView: View {
 
     private var aiDeckToggleButton: some View {
         Button {
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
+            withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.settle) {
                 state.isAIDeckOpen.toggle()
             }
             state.onToggleAIDeck?(state.isAIDeckOpen)
@@ -366,9 +341,9 @@ struct FloatingToolbarView: View {
             HStack(spacing: 4) {
                 Image(systemName: "sparkles.rectangle.stack")
                     .foregroundStyle(StudioPalette.violet)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(metrics.font(12, weight: .semibold))
                 Text("Estúdio IA")
-                    .font(.system(size: 11, weight: .bold))
+                    .font(metrics.font(11, weight: .bold))
             }
             .foregroundStyle(StudioPalette.secondaryToken.foregroundColor)
             .padding(.horizontal, 9)
@@ -378,9 +353,7 @@ struct FloatingToolbarView: View {
             .contentShape(RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous))
         }
         .buttonStyle(.plain)
-        .onHover { hovering in
-            setTooltip(hovering ? CaptureHoverTooltip("Estúdio IA ao vivo", keycap: "K", detail: "Chat com voz + seletor de provider para editar, anotar, criar imagens e usar superpoderes") : nil)
-        }
+        .miniBoxTooltip(CaptureHoverTooltip("Estúdio IA ao vivo", keycap: "K", detail: "Chat com voz + seletor de provider para editar, anotar, criar imagens e usar superpoderes").text)
         .accessibilityLabel("Estúdio IA ao vivo (K)")
     }
 
@@ -400,12 +373,6 @@ struct FloatingToolbarView: View {
         return CaptureHoverTooltip(tool.title, keycap: tool.shortcutKey, detail: detail)
     }
 
-    private func setTooltip(_ tip: CaptureHoverTooltip?) {
-        if state.hoveredTooltip != tip {
-            state.hoveredTooltip = tip
-        }
-    }
-
     private var divider: some View {
         Rectangle()
             .fill(MiniBoxTheme.hudHairline)
@@ -421,7 +388,6 @@ private struct HUDToolButton: View {
     let tooltip: CaptureHoverTooltip
     let swatch: Color
     let isActive: Bool
-    let onHoverChanged: (CaptureHoverTooltip?) -> Void
     let action: () -> Void
 
     @State private var isHovering = false
@@ -429,11 +395,17 @@ private struct HUDToolButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 13, weight: isActive ? .semibold : .regular))
-                .foregroundStyle(isActive || isHovering ? StudioPalette.secondaryToken.foregroundColor : MiniBoxTheme.Obsidian.muted)
+                .font(.system(size: 13, weight: isActive ? .semibold : .regular))  // fixed: glyph fills a 28 pt tool button
+                .foregroundStyle(isActive ? .white : (isHovering ? StudioPalette.secondaryToken.foregroundColor : MiniBoxTheme.Obsidian.muted))
                 .frame(width: 28, height: 28)
-                .background(Color.white.opacity(isActive ? 0.14 : (isHovering ? 0.05 : 0)),
-                            in: RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM))
+                .background(
+                    isActive ? swatch.opacity(0.24) : Color.white.opacity(isHovering ? 0.07 : 0),
+                    in: RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM)
+                        .strokeBorder(isActive ? swatch.opacity(0.62) : .clear, lineWidth: 1)
+                )
                 .overlay(alignment: .bottom) {
                     if isActive { Capsule().fill(swatch).frame(width: 14, height: 2).padding(.bottom, 2) }
                 }
@@ -444,9 +416,9 @@ private struct HUDToolButton: View {
             withAnimation(MiniBoxTheme.hoverAnimation) {
                 isHovering = hovering
             }
-            onHoverChanged(hovering ? tooltip : nil)
         }
-        .accessibilityLabel(tooltip.title)
+        .miniBoxIconLabel(name: tooltip.title, shortcut: tooltip.keycap)
+        .accessibilityHint(tooltip.detail ?? "")
     }
 }
 
@@ -455,7 +427,6 @@ private struct HUDActionButton: View {
     let tooltip: CaptureHoverTooltip
     var disabled: Bool = false
     var isHighlighted: Bool = false
-    let onHoverChanged: (CaptureHoverTooltip?) -> Void
     let action: () -> Void
 
     @State private var isHovering = false
@@ -463,7 +434,7 @@ private struct HUDActionButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 12.5, weight: .medium))
+                .font(.system(size: 12.5, weight: .medium))  // fixed: glyph fills a 28 pt button
                 .foregroundStyle(isHovering && symbol == "xmark" ? MiniBoxTheme.actionToken(for: .destructive).foregroundColor
                                  : (isHovering || isHighlighted ? StudioPalette.secondaryToken.foregroundColor : MiniBoxTheme.Obsidian.muted))
                 .frame(width: 28, height: 28)
@@ -477,16 +448,32 @@ private struct HUDActionButton: View {
             withAnimation(MiniBoxTheme.hoverAnimation) {
                 isHovering = hovering
             }
-            onHoverChanged(hovering ? tooltip : nil)
         }
-        .accessibilityLabel(tooltip.title)
+        .miniBoxIconLabel(name: tooltip.title, shortcut: tooltip.keycap)
+        .accessibilityHint(tooltip.detail ?? "")
+    }
+}
+
+private extension AnnotationColor {
+    var colorName: String {
+        switch self {
+        case .crimson: "vermelho"
+        case .orange: "laranja"
+        case .yellow: "amarelo"
+        case .green: "verde"
+        case .blue: "azul"
+        case .purple: "roxo"
+        case .white: "branco"
+        case .black: "preto"
+        default: "esta cor"
+        }
     }
 }
 
 private struct HUDColorSwatchButton: View {
     let color: Color
     let isSelected: Bool
-    let onHoverChanged: (Bool) -> Void
+    let tooltip: CaptureHoverTooltip
     let action: () -> Void
 
     @State private var isHovering = false
@@ -512,15 +499,15 @@ private struct HUDColorSwatchButton: View {
             withAnimation(MiniBoxTheme.hoverAnimation) {
                 isHovering = hovering
             }
-            onHoverChanged(hovering)
         }
+        .miniBoxIconLabel(name: tooltip.title)
     }
 }
 
 private struct HUDStrokePresetButton: View {
     let width: CGFloat
     let isSelected: Bool
-    let onHoverChanged: (Bool) -> Void
+    let tooltip: CaptureHoverTooltip
     let action: () -> Void
 
     @State private var isHovering = false
@@ -546,14 +533,16 @@ private struct HUDStrokePresetButton: View {
             withAnimation(MiniBoxTheme.hoverAnimation) {
                 isHovering = hovering
             }
-            onHoverChanged(hovering)
         }
+        .miniBoxIconLabel(name: tooltip.title, shortcut: tooltip.keycap)
+        .accessibilityHint(tooltip.detail ?? "")
     }
 }
 
 private struct HUDFillToggleButton: View {
+    @Environment(\.miniboxScale) private var metrics
     let isFilled: Bool
-    let onHoverChanged: (Bool) -> Void
+    let tooltip: CaptureHoverTooltip
     let action: () -> Void
 
     @State private var isHovering = false
@@ -562,9 +551,9 @@ private struct HUDFillToggleButton: View {
         Button(action: action) {
             HStack(spacing: 4) {
                 Image(systemName: isFilled ? "square.fill" : "square")
-                    .font(.system(size: 11))
+                    .font(metrics.font(11))
                 Text("Preencher")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(metrics.font(11, weight: .medium))
             }
             .foregroundStyle(isFilled ? .white : .white.opacity(isHovering ? 0.92 : 0.72))
             .padding(.horizontal, 7)
@@ -591,14 +580,15 @@ private struct HUDFillToggleButton: View {
             withAnimation(MiniBoxTheme.hoverAnimation) {
                 isHovering = hovering
             }
-            onHoverChanged(hovering)
         }
+        .miniBoxTooltip(tooltip.text)
     }
 }
 
 // MARK: - Inline Radar Composer (renders directly inside .screenSaver overlay — never lost behind it)
 
 private struct InlineRadarComposerCard: View {
+    @Environment(\.miniboxScale) private var metrics
     let draft: SnapShotTickerDraft
     let onCancel: () -> Void
     @State private var text = ""
@@ -610,7 +600,7 @@ private struct InlineRadarComposerCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Label("Mandar ao Radar", systemImage: "dot.radiowaves.left.and.right")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(metrics.font(13, weight: .semibold))
                     .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                 Spacer()
                 if reading {
@@ -618,7 +608,7 @@ private struct InlineRadarComposerCard: View {
                 }
             }
             TextEditor(text: $text)
-                .font(.system(size: 12))
+                .font(metrics.font(12))
                 .scrollContentBackground(.hidden)
                 .foregroundStyle(.white)
                 .focused($editing)
@@ -626,23 +616,23 @@ private struct InlineRadarComposerCard: View {
                 .frame(height: 130)
                 .padding(8)
                 .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                         .fill(Color.white.opacity(0.07))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
                         .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
                 )
             HStack {
                 if unavailable {
                     Text("O Radar está desligado. Ligue nos ajustes.")
-                        .font(.system(size: 11))
+                        .font(metrics.font(11))
                         .foregroundStyle(.orange)
                 }
                 Spacer()
                 Button("Cancelar") { onCancel() }
                     .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(metrics.font(12, weight: .medium))
                     .foregroundStyle(.white.opacity(0.76))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
@@ -655,11 +645,11 @@ private struct InlineRadarComposerCard: View {
                     draft.onSent()
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 12, weight: .semibold))
+                .font(metrics.font(12, weight: .semibold))
                 .foregroundStyle(StudioPalette.secondaryToken.foregroundColor)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.10)))
+                .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous).fill(Color.white.opacity(0.10)))
                 .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
@@ -717,6 +707,7 @@ struct SnapShotTickerDraft: Identifiable {
 struct SnapShotTickerPreview: View {
     let draft: SnapShotTickerDraft
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.miniboxScale) private var metrics
     @State private var text = ""
     @State private var reading = true
     @State private var unavailable = false
@@ -724,8 +715,9 @@ struct SnapShotTickerPreview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            // 13 pt bold and 13 pt are the macOS headline and body at 1.0×; they grow with the text size.
             Label("Mandar ao Radar", systemImage: "dot.radiowaves.left.and.right")
-                .font(.headline)
+                .font(metrics.font(13, weight: .bold))
             if reading {
                 ProgressView("Lendo no dispositivo… Você já pode digitar.").controlSize(.small)
             } else {
@@ -733,19 +725,21 @@ struct SnapShotTickerPreview: View {
                     .foregroundStyle(.secondary)
             }
             TextEditor(text: $text)
-                .font(.body)
+                .font(metrics.font(13))
                 .focused($editing)
                 .onChange(of: text) { reading = false }
-                .frame(height: 180)
+                .frame(height: 180 * metrics.text)
                 .padding(6)
-                .background(.background, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
+                .background(.background, in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control)))
+                .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control)).stroke(.quaternary))
             HStack {
                 if unavailable {
                     Text("O Radar está desligado. Ligue nos ajustes.").foregroundStyle(.secondary)
                 }
                 Spacer()
+                // Drawn push buttons: the AppKit ones keep 13 pt whatever the text size (docs/DESIGN_SYSTEM.md §4).
                 Button("Cancelar") { dismiss() }
+                    .buttonStyle(.miniBoxSecondary)
                     .keyboardShortcut(.cancelAction)
                 Button("Enviar") {
                     guard sendStructuredOrPlain() else {
@@ -755,12 +749,14 @@ struct SnapShotTickerPreview: View {
                     dismiss()
                     draft.onSent()
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.miniBoxPrimary)
+                .keyboardShortcut(.defaultAction)
                 .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
+        .font(metrics.font(13))
         .padding(20)
-        .frame(width: 480)
+        .frame(width: 480 * metrics.text)
         .task {
             editing = true
             if let prefilled = draft.initialText?.trimmingCharacters(in: .whitespacesAndNewlines),

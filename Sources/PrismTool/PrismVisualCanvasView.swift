@@ -20,17 +20,21 @@ struct PrismInlineVisual: View {
     let isRunning: Bool
     let isHealing: Bool
     let onMermaidError: ((String, String) -> Void)?
+    /// Opens the large viewer (the one "Expandir").
     var onStudio: (() -> Void)?
     var inStudio = false
+    /// Set in the large viewer: the viewer's − % + drive the drawing or the page.
+    var viewerZoom: MiniBoxViewerStepZoom?
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.prismAsk) private var onAsk
-    @State private var expanded = false
     @State private var pendingError: String?
 
     var body: some View {
         if case .mermaid(let source) = artifact, let diagram = MiniBoxDiagram(mermaid: source) {
-            let drawing = MiniBoxDiagramView(diagram, source: source, accent: PrismChatMode.visual.color, onOpen: onStudio, onAsk: onAsk)
-            if inStudio { ScrollView { drawing.padding(metrics.space(4)) } } else { drawing.padding(.vertical, metrics.space(6)) }
+            // On the stage the drawing fills the room under its header, centered, at the largest size that fits.
+            MiniBoxDiagramView(diagram, source: source, accent: PrismChatMode.visual.color, fillsSpace: inStudio, zoom: viewerZoom,
+                               onOpen: onStudio, onAsk: onAsk)
+                .padding(inStudio ? .all : .vertical, metrics.space(inStudio ? 4 : 6))
         } else {
             page
         }
@@ -47,10 +51,10 @@ struct PrismInlineVisual: View {
                 if isRunning { pendingError = message }
                 else { onMermaidError?(artifact.rawSource, message) }
             },
-            isExpanded: expanded,
-            onToggleExpand: inStudio ? nil : { expanded.toggle() }, onStudio: onStudio, inStudio: inStudio
+            onStudio: onStudio, inStudio: inStudio, viewerZoom: viewerZoom
         )
-        .frame(height: inStudio ? nil : (expanded ? 660 : min(420, max(300, metrics.space(320)))))
+        // Inline the page fits the column at a reading height; "Expandir" opens it large in the viewer.
+        .frame(height: inStudio ? nil : min(420, max(300, metrics.space(320))))
         .onChange(of: artifact) { pendingError = nil }
         .onChange(of: isRunning) {
             if !isRunning, let pendingError {
@@ -67,13 +71,14 @@ public struct PrismVisualCanvasView: View {
     public let isHealing: Bool
     public let onMermaidError: (@MainActor (String) -> Void)?
 
-    private let isExpanded: Bool
     private let onStudio: (() -> Void)?
     private let inStudio: Bool
-    private let onToggleExpand: (() -> Void)?
+    private let viewerZoom: MiniBoxViewerStepZoom?
     @Environment(\.miniboxScale) private var metrics
     @State private var webViewRef = WeakWebViewBox()
-    @State private var zoom = 100
+    /// The scale the page applied last, exactly as it reports it. Inline its percent shows rounded; in the viewer it
+    /// is the viewer's level (`MiniBoxViewerStepZoom.contentApplied`), so the two never drift (W16N).
+    @State private var pageScale: CGFloat = 1
     @State private var showSource = false
 
     private var supportsSourceToggle: Bool {
@@ -84,129 +89,170 @@ public struct PrismVisualCanvasView: View {
         artifact: PrismVisualArtifact,
         isHealing: Bool = false,
         onMermaidError: (@MainActor (String) -> Void)? = nil,
-        isExpanded: Bool = false,
-        onToggleExpand: (() -> Void)? = nil,
         onStudio: (() -> Void)? = nil,
-        inStudio: Bool = false
+        inStudio: Bool = false,
+        viewerZoom: MiniBoxViewerStepZoom? = nil
     ) {
         self.artifact = artifact
         self.isHealing = isHealing
         self.onMermaidError = onMermaidError
-        self.isExpanded = isExpanded
-        self.onToggleExpand = onToggleExpand
         self.onStudio = onStudio
-        self.inStudio = inStudio
+        self.inStudio = inStudio || viewerZoom != nil
+        self.viewerZoom = viewerZoom
     }
 
     public var body: some View {
         VStack(spacing: 0) {
+            // The one "Expandir" stays at the bar's right end. In a narrow column it moves up beside the badge and the
+            // tools wrap under it instead of scrolling out of sight (W16K): every tool stays a visible icon.
             ViewThatFits(in: .horizontal) {
-                toolbar
-                ScrollView(.horizontal, showsIndicators: false) { toolbar }
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 0) {
+                    toolbar
+                    expandButton
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: metrics.space(4)) {
+                        if isHealing { healingSpinner }
+                        if !inStudio { badgeLabel }
+                        Spacer(minLength: 0)
+                        expandButton
+                    }
+                    .padding(.leading, metrics.space(8)).padding(.top, metrics.space(4))
+                    wrappedToolbar
+                }
+            }
+            // The page keeps its own clicks; a double click on its bar opens the viewer.
+            .background {
+                if let onStudio { Color.clear.contentShape(Rectangle()).onTapGesture(count: 2, perform: onStudio) }
             }
 
             if showSource && supportsSourceToggle {
                 ScrollView([.horizontal, .vertical]) {
                     Text(verbatim: artifact.rawSource)
                         .font(metrics.font(.mono))
-                        .foregroundStyle(Color(red: 0.929, green: 0.945, blue: 0.969))
+                        .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                         .lineSpacing(3.5)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(metrics.space(12))
                 }
                 .frame(minHeight: 0, maxHeight: .infinity)
-                .background(Color(red: 9/255, green: 11/255, blue: 16/255))
+                .background(MiniBoxTheme.Obsidian.canvas)
             } else {
                 PrismWebCanvasRepresentable(
                     html: Self.wrappedHTML(for: artifact),
                     artifact: artifact,
                     box: webViewRef,
-                    zoom: $zoom,
-                    onMermaidError: onMermaidError
+                    scale: $pageScale,
+                    onMermaidError: onMermaidError,
+                    onLoad: applyViewerZoom
                 )
                 .id(artifact.kind)
                 .frame(minHeight: 0, maxHeight: .infinity)
             }
         }
         .onChange(of: artifact) {
-            zoom = 100
+            pageScale = 1
             showSource = false
             if artifact.kind == .html { webViewRef.webView?.pageZoom = 1 }
         }
-        .background(Color(red: 11/255, green: 13/255, blue: 18/255))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.11), lineWidth: 0.75))
+        // In the viewer one number is the zoom: its − % +, ⌘+ ⌘− ⌘0 set the level and the page applies it exactly;
+        // a pinch inside the page reports the exact scale it applied, and that scale becomes the level.
+        .onChange(of: viewerZoom?.level) { _, _ in applyViewerZoom() }
+        .onChange(of: pageScale) { _, scale in viewerZoom?.contentApplied(scale) }
+        .background(MiniBoxTheme.Obsidian.canvas)
+        .clipShape(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
+            .strokeBorder(MiniBoxTheme.Obsidian.lineStrong, lineWidth: 0.75))
     }
 
     private var toolbar: some View {
         HStack(spacing: metrics.space(4)) {
-            if isHealing {
-                ProgressView().controlSize(.mini).help("Corrigindo sintaxe…")
-            }
+            if isHealing { healingSpinner }
             if !inStudio {
-                Text(isHealing ? "Corrigindo…" : badge)
-                    .foregroundStyle(.white.opacity(0.7))
-                    .lineLimit(1)
-                    .padding(.leading, metrics.space(4))
+                badgeLabel
                 Spacer(minLength: 0)
             }
-            if supportsSourceToggle {
-                HStack(spacing: 2) {
-                    modeToggleButton("Preview", isSelected: !showSource) {
-                        showSource = false
-                    }
-                    modeToggleButton("Código", isSelected: showSource) {
-                        showSource = true
-                    }
-                }
-                .padding(2)
-                .background(Capsule().fill(.white.opacity(0.06)))
-            }
-            if !showSource {
-                HStack(spacing: 0) {
-                    control("minus", "Reduzir") { adjust(0.8) }
-                    Button("\(zoom)%") { adjust(0) }
-                        .monospacedDigit()
-                        .fixedSize()
-                        .help("Restaurar zoom")
-                    control("plus", "Ampliar") { adjust(1.25) }
-                }
-                .background(Capsule().fill(.white.opacity(0.055)))
-                ViewThatFits(in: .horizontal) {
-                    Button("Ajustar") { adjust(0) }
-                        .fixedSize()
-                        .padding(.horizontal, metrics.space(6))
-                    control("arrow.up.left.and.down.right.magnifyingglass", "Ajustar") { adjust(0) }
-                }
-            }
-            if inStudio {
-                Spacer(minLength: 0)
-                if !showSource {
-                    Button(action: snapshotToClipboard) { Label("Copiar PNG", systemImage: "photo") }.fixedSize()
-                }
-            } else {
-                control("chevron.left.forwardslash.chevron.right", "Copiar código", copySource)
-                if !showSource {
-                    control("photo", "Copiar imagem (PNG)", snapshotToClipboard)
-                }
-            }
-            if let onStudio {
-                Button(action: onStudio) { Label("Abrir ao lado", systemImage: "rectangle.righthalf.inset.filled") }
-                    .fixedSize().padding(.horizontal, 6).padding(.vertical, 4)
-                    .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 6))
-            }
-            if let onToggleExpand {
-                control(isExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                        isExpanded ? "Recolher Canvas" : "Expandir Canvas", onToggleExpand)
+            tools(wrapping: false)
+        }
+        .modifier(ToolbarStyle(metrics: metrics, compact: onStudio != nil))
+    }
+
+    /// The same tools in rows that wrap, for a column too narrow for one line. The badge sits above, beside Expandir.
+    private var wrappedToolbar: some View {
+        FlowWrapRow(spacing: metrics.space(4), alignment: .leading) {
+            tools(wrapping: true)
+        }
+        .modifier(ToolbarStyle(metrics: metrics, compact: onStudio != nil))
+    }
+
+    @ViewBuilder private var expandButton: some View {
+        if let onStudio {
+            MiniBoxExpandButton(action: onStudio).padding(.trailing, metrics.space(6))
+        }
+    }
+
+    private var healingSpinner: some View {
+        ProgressView().controlSize(.mini).help("Corrigindo sintaxe…")
+    }
+
+    private var badgeLabel: some View {
+        Text(isHealing ? "Corrigindo…" : badge)
+            .foregroundStyle(.white.opacity(0.7))
+            .lineLimit(1)
+            .padding(.leading, metrics.space(4))
+    }
+
+    private struct ToolbarStyle: ViewModifier {
+        let metrics: MiniBoxScaleMetrics
+        let compact: Bool
+        func body(content: Content) -> some View {
+            content
+                .buttonStyle(.plain)
+                .font(metrics.font(11, weight: .medium))
+                .foregroundStyle(.white.opacity(0.86))
+                .padding(.horizontal, metrics.space(8))
+                .padding(.vertical, metrics.space(compact ? 3 : 5))
+        }
+    }
+
+    /// Source toggle, zoom, fit and copy. `wrapping` drops the spacer, which would fill a whole wrapped line.
+    @ViewBuilder private func tools(wrapping: Bool) -> some View {
+        if supportsSourceToggle {
+            // The words when they fit, else two icons with their names on hover (W16K: 160 pt of words at 1.44×).
+            ViewThatFits(in: .horizontal) {
+                sourceToggle(icons: false)
+                sourceToggle(icons: true)
             }
         }
-        .buttonStyle(.plain)
-        .font(metrics.font(11, weight: .medium))
-        .foregroundStyle(.white.opacity(0.86))
-        .padding(.horizontal, metrics.space(8))
-        .padding(.vertical, metrics.space(5))
+        if !showSource && viewerZoom == nil {
+            HStack(spacing: 0) {
+                control("minus", "Reduzir") { adjust(0.8) }
+                Button("\(Int((pageScale * 100).rounded()))%") { adjust(0) }
+                    .monospacedDigit()
+                    .fixedSize()
+                    .help("Restaurar zoom")
+                control("plus", "Ampliar") { adjust(1.25) }
+            }
+            .background(Capsule().fill(.white.opacity(0.055)))
+            ViewThatFits(in: .horizontal) {
+                Button("Ajustar") { adjust(0) }
+                    .fixedSize()
+                    .padding(.horizontal, metrics.space(6))
+                control("arrow.up.left.and.down.right.magnifyingglass", "Ajustar") { adjust(0) }
+            }
+        }
+        if inStudio {
+            if !wrapping { Spacer(minLength: 0) }
+            if !showSource {
+                Button(action: snapshotToClipboard) { Label("Copiar PNG", systemImage: "photo") }.fixedSize()
+            }
+        } else {
+            control("chevron.left.forwardslash.chevron.right", "Copiar código", copySource)
+            if !showSource {
+                control("photo", "Copiar imagem (PNG)", snapshotToClipboard)
+            }
+        }
     }
 
     private var badge: String {
@@ -217,11 +263,39 @@ public struct PrismVisualCanvasView: View {
         }
     }
 
+    private func sourceToggle(icons: Bool) -> some View {
+        HStack(spacing: 2) {
+            if icons {
+                modeToggleIcon("eye", "Preview", isSelected: !showSource) { showSource = false }
+                modeToggleIcon("curlybraces", "Código", isSelected: showSource) { showSource = true }
+            } else {
+                modeToggleButton("Preview", isSelected: !showSource) { showSource = false }
+                modeToggleButton("Código", isSelected: showSource) { showSource = true }
+            }
+        }
+        .padding(2)
+        .background(Capsule().fill(.white.opacity(0.06)))
+        .fixedSize()
+    }
+
+    private func modeToggleIcon(_ symbol: String, _ name: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(metrics.iconFont(11, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? MiniBoxTheme.Obsidian.ink : Color.white.opacity(0.68))
+                .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(22))
+                .background(Capsule().fill(isSelected ? Color.white.opacity(0.14) : Color.clear))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .miniBoxIconLabel(name: name, side: .bottom)
+    }
+
     private func modeToggleButton(_ title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(metrics.font(11, weight: isSelected ? .semibold : .medium))
-                .foregroundStyle(isSelected ? Color(red: 0.929, green: 0.945, blue: 0.969) : Color.white.opacity(0.68))
+                .foregroundStyle(isSelected ? MiniBoxTheme.Obsidian.ink : Color.white.opacity(0.68))
                 .padding(.horizontal, metrics.space(8))
                 .frame(height: metrics.controlHeight(22))
                 .background(
@@ -236,19 +310,35 @@ public struct PrismVisualCanvasView: View {
     private func control(_ symbol: String, _ title: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: metrics.icon(11), weight: .medium))
+                .font(metrics.iconFont(11, weight: .medium))
                 .frame(width: metrics.controlHeight(25), height: metrics.controlHeight(24))
                 .contentShape(Rectangle())
         }
-        .help(title)
-        .accessibilityLabel(title)
+        .miniBoxIconLabel(name: title, side: .bottom)
     }
+
+    /// Puts the viewer's level on the page, when the page does not show it yet: 1 is the page at its own size, fitted.
+    /// The page gets the level itself, never a step relative to a rounded percent.
+    private func applyViewerZoom() {
+        guard let viewerZoom, let level = viewerZoom.pendingLevel, let webView = webViewRef.webView else { return }
+        if artifact.kind == .html {
+            webView.pageZoom = level
+            pageScale = level
+            viewerZoom.contentApplied(level)
+            return
+        }
+        // The page answers with the scale it applied (`prismScale`), which lands in `pageScale`.
+        webView.evaluateJavaScript(Self.zoomScript(to: level), in: nil, in: .defaultClient, completionHandler: nil)
+    }
+
+    /// The call that sets the page's scale to `level`, exactly.
+    static func zoomScript(to level: CGFloat) -> String { "window.prismZoomTo(\(Double(level)))" }
 
     private func adjust(_ factor: Double) {
         guard let webView = webViewRef.webView else { return }
         if artifact.kind == .html {
             webView.pageZoom = factor == 0 ? 1 : min(4, max(0.5, webView.pageZoom * factor))
-            zoom = Int((webView.pageZoom * 100).rounded())
+            pageScale = webView.pageZoom
             return
         }
         webView.evaluateJavaScript("window.prismZoom(\(factor))", in: nil, in: .defaultClient, completionHandler: nil)
@@ -256,7 +346,7 @@ public struct PrismVisualCanvasView: View {
 
     // Only our isolated WebKit client can run the viewport controls. Generated SVG and
     // HTML keep content scripts disabled. SVG fitting also works before Mermaid loads.
-    static let zoomScript = """
+    nonisolated static let zoomScript = """
     (() => {
       const surface = document.getElementById('surface');
       const scene = document.getElementById('scene');
@@ -279,14 +369,25 @@ public struct PrismVisualCanvasView: View {
           scene.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')';
         });
       }
+      const clamp = s => Math.min(8, Math.max(.25, s));
+      // Every scale the page applies goes back exactly, never rounded: the viewer shows this number (W16N).
+      const report = () => { window.webkit.messageHandlers.prismScale.postMessage(scale); return scale; };
       window.prismZoom = (factor, cx = 0, cy = 0) => {
-        const next = factor ? Math.min(8, Math.max(.25, scale * factor)) : 1;
+        const next = factor ? clamp(scale * factor) : 1;
         x = factor ? cx + (x - cx) * next / scale : 0;
         y = factor ? cy + (y - cy) * next / scale : 0;
         scale = next;
         draw();
-        window.webkit.messageHandlers.prismScale.postMessage(Math.round(scale * 100));
-        return scale;
+        return report();
+      };
+      // The viewer's level, as is: its − % + and ⌘+ ⌘− ⌘0 set the scale itself, around the middle.
+      window.prismZoomTo = level => {
+        const next = clamp(level);
+        x = x * next / scale;
+        y = y * next / scale;
+        scale = next;
+        draw();
+        return report();
       };
       function zoomAt(e, factor) {
         e.preventDefault();
@@ -476,8 +577,10 @@ private struct PrismWebCanvasRepresentable: NSViewRepresentable {
     let html: String
     let artifact: PrismVisualArtifact
     let box: WeakWebViewBox
-    @Binding var zoom: Int
+    @Binding var scale: CGFloat
     let onMermaidError: (@MainActor (String) -> Void)?
+    /// The page finished loading: a level set before it could apply is applied now.
+    let onLoad: @MainActor () -> Void
 
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
@@ -492,13 +595,14 @@ private struct PrismWebCanvasRepresentable: NSViewRepresentable {
             controller.addUserScript(WKUserScript(source: PrismVisualCanvasView.zoomScript,
                 injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
             controller.add(context.coordinator, contentWorld: .defaultClient, name: "prismScale")
-            context.coordinator.zoom = $zoom
+            context.coordinator.scale = $scale
         }
         let webView = PrismCanvasWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
         webView.setValue(false, forKey: "drawsBackground")
         box.webView = webView
         context.coordinator.onMermaidError = onMermaidError
+        context.coordinator.onLoad = onLoad
         context.coordinator.expectedMermaidSource = mermaidSource(for: artifact)
         context.coordinator.lastHTML = html
         webView.loadHTMLString(html, baseURL: nil)
@@ -508,6 +612,7 @@ private struct PrismWebCanvasRepresentable: NSViewRepresentable {
     func updateNSView(_ nsView: WKWebView, context: Context) {
         box.webView = nsView
         context.coordinator.onMermaidError = onMermaidError
+        context.coordinator.onLoad = onLoad
         if context.coordinator.lastHTML != html {
             context.coordinator.expectedMermaidSource = mermaidSource(for: artifact)
             context.coordinator.lastHTML = html
@@ -517,6 +622,7 @@ private struct PrismWebCanvasRepresentable: NSViewRepresentable {
 
     static func dismantleNSView(_ nsView: WKWebView, coordinator: Coordinator) {
         coordinator.onMermaidError = nil
+        coordinator.onLoad = nil
         nsView.navigationDelegate = nil
         nsView.configuration.userContentController.removeScriptMessageHandler(forName: "prismScale", contentWorld: .defaultClient)
         nsView.configuration.userContentController.removeScriptMessageHandler(forName: "miniboxMermaidError")
@@ -534,10 +640,15 @@ private struct PrismWebCanvasRepresentable: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var lastHTML: String = ""
-        var zoom: Binding<Int>?
+        var scale: Binding<CGFloat>?
+        var onLoad: (@MainActor () -> Void)?
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            if let percent = message.body as? Int { zoom?.wrappedValue = percent }
+            if let applied = message.body as? NSNumber { scale?.wrappedValue = CGFloat(applied.doubleValue) }
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            onLoad?()
         }
 
         var expectedMermaidSource: String?

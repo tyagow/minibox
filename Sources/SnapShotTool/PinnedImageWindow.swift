@@ -12,13 +12,16 @@ public final class PinnedImageManager {
 
     public func pin(image: CGImage, initialScreenRect: NSRect) {
         let id = UUID()
-        let hostScreen = NSScreen.screens.first(where: { $0.frame.intersects(initialScreenRect) })
+        let center = NSPoint(x: initialScreenRect.midX, y: initialScreenRect.midY)
+        let hostScreen = NSScreen.screens.first(where: { $0.frame.contains(center) })
+            ?? NSScreen.screens.first(where: { $0.frame.intersects(initialScreenRect) })
+            ?? NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
             ?? NSScreen.main
             ?? NSScreen.screens.first
         let displayID = hostScreen?.displayID ?? CGMainDisplayID()
         SnapshotReferenceStore.shared.record(image: image, sourceRect: initialScreenRect, displayID: displayID)
-        let maxW = max(120, min(initialScreenRect.width, 1200))
-        let maxH = max(80, min(initialScreenRect.height, 900))
+        let maxW = max(184, min(initialScreenRect.width, 1200))
+        let maxH = max(80, min(initialScreenRect.height, 900)) + 40
         let rect = NSRect(
             x: initialScreenRect.origin.x,
             y: initialScreenRect.origin.y,
@@ -28,18 +31,16 @@ public final class PinnedImageManager {
 
         let panel = PinnedPanel(
             contentRect: rect,
-            styleMask: [.borderless, .resizable, .nonactivatingPanel],
+            styleMask: MiniBoxWindowPolicy.panelStyle,
             backing: .buffered,
             defer: false
         )
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
+        panel.title = "Captura fixada"
+        MiniBoxWindowShellHost.prepare(panel)
         panel.level = .floating
         panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.minSize = NSSize(width: 80, height: 60)
+        panel.onClose = { [weak self] in self?.panels[id] = nil }
 
         let view = PinnedImageView(
             image: image,
@@ -62,7 +63,10 @@ public final class PinnedImageManager {
             }
         )
 
-        panel.contentView = NSHostingView(rootView: view)
+        let host = NSHostingView(rootView: MiniBoxScaledRoot(view))
+        host.sizingOptions = []
+        panel.contentView = host
+        MiniBoxWindowPolicy.shared.install(panel, minimum: CGSize(width: 184, height: 144))
         MiniBoxWindowDragInstaller.install(on: panel)
         panel.orderFrontRegardless()
         panels[id] = panel
@@ -82,64 +86,50 @@ public final class PinnedImageManager {
 }
 
 private final class PinnedPanel: NSPanel {
+    var onClose: (() -> Void)?
     override var canBecomeKey: Bool { true }
+    override func close() {
+        onClose?()
+        super.close()
+    }
 }
 
-private struct PinnedImageView: View {
+struct PinnedImageView: View {
     // Only the displayed image scales. All actions consume the original pixels.
     let image: CGImage
     let onSave: () -> Void
     let onClose: () -> Void
 
-    @State private var hovering = false
     @State private var draft: SnapShotTickerDraft?
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
+        VStack(spacing: 0) {
             Image(decorative: image, scale: 1)
                 .resizable()
                 .aspectRatio(contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: MiniBoxWindowLayout.cornerRadius, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color.white.opacity(hovering ? 0.55 : 0.25), lineWidth: 1.5)
+                    RoundedRectangle(cornerRadius: MiniBoxWindowLayout.cornerRadius, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.25), lineWidth: 1.5)
                 )
 
-            if hovering {
-                HStack(spacing: 5) {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 5) {
-                            action("sparkles", "Perguntar ao Chat") { SnapShotHandoff.askPrism(image) }
-                            action("dot.radiowaves.left.and.right", "Mandar ao Radar", sendToTicker)
-                            action("doc.on.doc.fill", "Copiar", copy)
-                            action("square.and.arrow.down", "Salvar PNG", onSave)
-                        }
-                        .fixedSize()
-                        Menu { actions } label: {
-                            icon("ellipsis")
-                        }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .frame(width: 24)
-                    }
-                    action("xmark", "Fechar", onClose)
-                }
-                .padding(8)
-                .transition(.opacity)
+            HStack(spacing: 5) {
+                action("sparkles", "Perguntar ao Chat") { SnapShotHandoff.askPrism(image) }
+                action("dot.radiowaves.left.and.right", "Mandar ao Radar", sendToTicker)
+                action("doc.on.doc.fill", "Copiar", copy)
+                action("square.and.arrow.down", "Salvar PNG", onSave)
+                action("xmark", "Fechar", onClose)
             }
+            .frame(height: 40)
         }
         .miniBoxWindowDragHandle()
-        .onHover { isHovering in
-            withAnimation(.easeInOut(duration: 0.14)) {
-                hovering = isHovering
-            }
-        }
         .contextMenu {
             actions
             Divider()
             Button("Fechar", action: onClose)
         }
-        .sheet(item: $draft) { SnapShotTickerPreview(draft: $0) }
+        .miniBoxWindowShell(.system)
+        .sheet(item: $draft) { SnapShotTickerPreview(draft: $0).miniBoxPopoverGlass() }
     }
 
     @ViewBuilder private var actions: some View {
@@ -164,15 +154,14 @@ private struct PinnedImageView: View {
     private func action(_ symbol: String, _ title: String, _ perform: @escaping () -> Void) -> some View {
         Button(action: perform) { icon(symbol) }
             .buttonStyle(.plain)
-            .accessibilityLabel(title)
-            .help(title)
+            .miniBoxIconLabel(name: title)
     }
 
     private func icon(_ symbol: String) -> some View {
         Image(systemName: symbol)
-            .font(.system(size: 11, weight: .semibold))
+            .font(.system(size: 11, weight: .semibold))  // fixed: glyph fills a 28 pt button
             .foregroundStyle(.white)
-            .frame(width: 24, height: 24)
-            .background(Circle().fill(symbol == "xmark" ? Color.red.opacity(0.85) : Color.black.opacity(0.75)))
+            .frame(width: 28, height: 28)
+            .background(Circle().fill(symbol == "xmark" ? MiniBoxTheme.actionToken(for: .destructiveSolid).backgroundColor : Color.black.opacity(0.82)))
     }
 }

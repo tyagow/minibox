@@ -125,7 +125,7 @@ public struct VoiceLensResolution: Equatable, Sendable {
 /// Runtime coordinator for Q-05 Hands-Free Mastery in `TickerTool`:
 /// - Persistent Z0 `Faixa` spatial slots (`FaixaSlotLedger`) so alerts never jump under the eye
 /// - Voice-to-Lens reframing + `UserDefaults`-persisted preferred perspectives per `(source, reportKind)`
-/// - Opt-in 6-second offline AudioBrief Whisper (`⌘⇧A`) with instant interruption
+/// - "Ouvir resumo" (`⌘⇧A`): a spoken brief grounded on the private AI, with instant interruption
 @MainActor
 @Observable
 public final class TickerHandsFreeCoordinator {
@@ -575,7 +575,7 @@ public struct TickerFaixaSpatialSlotsView: View {
 
                     if isSpeaking {
                         Image(systemName: "waveform")
-                            .font(.system(size: metrics.icon(10), weight: .semibold))
+                            .font(metrics.iconFont(10, weight: .semibold))
                             .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                     }
                 }
@@ -637,7 +637,7 @@ public struct TickerFaixaSpatialSlotsView: View {
             action(item)
         }
         .fixedSize()
-        .accessibilityLabel(isWhisperActive ? "Parar resumo em voz" : "Ouvir resumo de 6 segundos")
+        .accessibilityLabel(isWhisperActive ? "Parar resumo em voz" : "Ouvir resumo")
     }
 }
 
@@ -645,7 +645,7 @@ public struct TickerFaixaSpatialSlotsView: View {
 
 /// One name, icon and keycap for the `⌘⇧A` AudioBrief Whisper button in the Faixa, the Radar header and Leitura.
 enum TickerWhisperChrome {
-    static let playTitle = "Ouvir resumo de 6s"
+    static let playTitle = "Ouvir resumo"
     static let stopTitle = "Parar resumo"
     static let keycap = "⌘⇧A"
 

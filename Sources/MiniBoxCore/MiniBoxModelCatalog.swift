@@ -301,6 +301,10 @@ public final class MiniBoxModelCatalog {
                 MiniBoxModelOption(id: "claude-opus-5-5-medium", displayName: "Claude Opus 5.5 (Medium)", badge: "CLI"),
                 MiniBoxModelOption(id: "claude-sonnet-5-5-medium", displayName: "Claude Sonnet 5.5 (Medium)", badge: "CLI")
             ]
+        case .geminiCLI:
+            return [MiniBoxModelOption(id: "auto", displayName: "Automático")] + curatedModels(for: .gemini)
+        case .cursorCLI:
+            return [MiniBoxModelOption(id: "auto", displayName: "Automático")]
         case .piCLI:
             return [
                 MiniBoxModelOption(id: "default", displayName: "Pi Default", badge: "CLI"),
@@ -419,7 +423,7 @@ public final class MiniBoxModelCatalog {
             try validateHTTP(resp, provider: backend.shortName)
             return parseOpenAICompatibleModels(data: data, badge: backend.isLocal ? "Local" : "Live")
 
-        case .codexCLI, .claudeCLI, .antigravityCLI, .piCLI, .customCLI:
+        case .codexCLI, .claudeCLI, .antigravityCLI, .piCLI, .geminiCLI, .cursorCLI, .customCLI:
             return []
         }
     }
@@ -668,6 +672,7 @@ public final class MiniBoxModelCatalog {
 
 @MainActor
 public struct MiniBoxModelPicker: View {
+    @Environment(\.miniboxScale) private var metrics
     private static let customTag = "__minibox_custom_model__"
 
     public let backend: MiniBoxAIBackend
@@ -730,7 +735,7 @@ public struct MiniBoxModelPicker: View {
                 HStack(spacing: 6) {
                     TextField(backend.defaultModel, text: $customDraft)
                         .textFieldStyle(.roundedBorder)
-                        .font(.system(size: compact ? 11.5 : 12, design: .monospaced))
+                        .font(metrics.font(compact ? 11.5 : 12, design: .monospaced))
                         .onSubmit { commitCustomModel() }
 
                     Button("Apply") {
@@ -743,11 +748,11 @@ public struct MiniBoxModelPicker: View {
                         isEditingCustom = false
                     } label: {
                         Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(metrics.font(10.5, weight: .semibold))
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .help("Back to model dropdown")
+                    .miniBoxIconLabel(name: "Voltar à lista de modelos")
                 }
             } else {
                 HStack(spacing: 6) {
@@ -774,14 +779,14 @@ public struct MiniBoxModelPicker: View {
                                     .frame(width: 14, height: 14)
                             } else {
                                 Image(systemName: "arrow.clockwise")
-                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .font(.system(size: 10.5, weight: .semibold))  // fixed: glyph fills the 14 pt slot it shares with the spinner
                                     .foregroundStyle(catalogState.source == .live ? MiniBoxTheme.signalGreen : .secondary)
                                     .frame(width: 14, height: 14)
                             }
                         }
                         .buttonStyle(.borderless)
                         .disabled(catalogState.isLoading)
-                        .help(refreshTooltip)
+                        .miniBoxIconLabel(name: catalogState.isLoading ? "Atualizando modelos" : "Atualizar modelos de \(backend.shortName)")
                     }
                 }
             }
@@ -813,38 +818,28 @@ public struct MiniBoxModelPicker: View {
         )
     }
 
-    private var refreshTooltip: String {
-        if catalogState.isLoading {
-            return "Fetching latest models from \(backend.shortName)…"
-        }
-        if catalogState.source == .live {
-            return "Live models loaded from \(backend.shortName) (\(catalogState.models.count)) — click to refresh"
-        }
-        return "Fetch latest available models from \(backend.shortName)"
-    }
-
     @ViewBuilder
     private var statusStrip: some View {
         HStack(spacing: 5) {
             if catalogState.isLoading {
                 Text("Fetching latest \(backend.shortName) models…")
-                    .font(.system(size: 10))
+                    .font(metrics.font(10))
                     .foregroundStyle(.secondary)
             } else if catalogState.source == .live {
                 Circle()
                     .fill(MiniBoxTheme.signalGreen)
                     .frame(width: 5, height: 5)
                 Text("Live from \(backend.shortName) · \(catalogState.models.count) models")
-                    .font(.system(size: 10, weight: .medium))
+                    .font(metrics.font(10, weight: .medium))
                     .foregroundStyle(.secondary)
             } else if let err = catalogState.errorMessage, !err.isEmpty {
                 Text("Built-in list · \(err)")
-                    .font(.system(size: 10))
+                    .font(metrics.font(10))
                     .foregroundStyle(.secondary.opacity(0.85))
                     .lineLimit(1)
             } else {
                 Text("Curated \(backend.shortName) models")
-                    .font(.system(size: 10))
+                    .font(metrics.font(10))
                     .foregroundStyle(.secondary.opacity(0.85))
             }
         }

@@ -257,7 +257,7 @@ struct ChatHTMLAndImageEngineBackendTests {
         return (store, defaults, suiteName, secrets)
     }
 
-    @Test("Catalog exposes all Gemini, Higgsfield, and OpenAI models with accurate capabilities")
+    @Test("Catalog exposes all image models with accurate capabilities")
     func builtInCatalogMatchesSpec() throws {
         let ids = MiniBoxImageModel.catalog.map(\.id)
         #expect(ids == [
@@ -268,6 +268,7 @@ struct ChatHTMLAndImageEngineBackendTests {
             "flux-pro",
             "recraft",
             "ideogram",
+            "antigravity",
             "gpt-image-1.5"
         ])
 

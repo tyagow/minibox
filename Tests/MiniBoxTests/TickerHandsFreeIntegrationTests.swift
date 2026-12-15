@@ -212,19 +212,19 @@ struct TickerHandsFreeIntegrationTests {
         #expect(player.isSpeaking == false)
         #expect(player.activeItemID == nil)
 
-        // Toggle start (`⌘⇧A`): speaks grounded <= 22-word / <= 6s PT-BR brief with top 2 choices.
+        // Toggle start (`⌘⇧A`): with no private AI in tests, speaks the grounded brief with the number and every choice.
         let script = try #require(player.toggleWhisper(for: item))
         #expect(player.isSpeaking == true)
         #expect(player.activeItemID == item.id)
         #expect(player.lastScript == script)
         #expect(player.phase == .speaking(itemID: item.id.uuidString, script: script))
-        #expect(script.wordCount <= 22)
-        #expect(script.estimatedDurationSeconds <= 6.0)
+        #expect(script.wordCount <= TickerSpokenBriefComposer.maxWords)
+        #expect(script.estimatedDurationSeconds <= 40.0)
         #expect(script.text.contains("Hub"))
         #expect(script.text.contains("184ms"))
         #expect(script.text.contains("Publicar"))
         #expect(script.text.contains("Esperar"))
-        #expect(!script.text.contains("Adiar"))
+        #expect(script.text.contains("Adiar"))
         #expect(mock.spokenCalls.count == 1)
         #expect(mock.spokenCalls.first?.language == "pt-BR")
         #expect((player.lastStartLatencyMs ?? 999) < 120.0)
@@ -254,22 +254,23 @@ struct TickerHandsFreeIntegrationTests {
         #expect(player.phase == .completed(itemID: item.id.uuidString))
     }
 
-    @Test func silentTestGuardSuppressesRealAVSpeechSynthesizerInTests() throws {
+    @Test func silentTestGuardKeepsTheSharedVoiceQuietInTests() throws {
         #expect(TickerAudioBriefWhisperPlayer.shouldSuppressRealAudio == true)
 
-        let systemEngine = SystemWhisperSpeechEngine()
-        let player = TickerAudioBriefWhisperPlayer(engine: systemEngine)
+        let voice = MiniBoxVoice()
+        let engine = SharedVoiceWhisperSpeechEngine(voice: voice)
+        let player = TickerAudioBriefWhisperPlayer(engine: engine)
         let item = makeItem(source: "CI", text: "Suite verde: 42 testes passaram em 3,2s")
 
         let script = try #require(player.toggleWhisper(for: item))
-        #expect(script.wordCount <= 22)
-        #expect(script.estimatedDurationSeconds <= 6.0)
-        #expect(systemEngine.didInvokeSynthesizer == false)
-        #expect(systemEngine.suppressedSpeakCount == 1)
-        #expect(systemEngine.lastSuppressedText == script.text)
+        #expect(script.wordCount <= TickerSpokenBriefComposer.maxWords)
+        #expect(script.estimatedDurationSeconds <= 40.0)
+        #expect(engine.didReachSharedVoice == false)
+        #expect(engine.suppressedSpeakCount == 1)
+        #expect(engine.lastSuppressedText == script.text)
 
         player.cancelImmediately()
-        #expect(systemEngine.didInvokeSynthesizer == false)
+        #expect(engine.didReachSharedVoice == false)
         #expect(player.isSpeaking == false)
     }
 

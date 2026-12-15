@@ -125,12 +125,12 @@ struct TickerSentencePlayheadView: View {
                 .onKeyPress(.rightArrow) { selected = min(count - 1, displayed + 1); preview(nil); return .handled }
                 .accessibilityLabel("Frase \(displayed + 1) de \(count)")
             }
-            Text(verbatim: segments[displayed].sentence)
+            Text(verbatim: MiniBoxPlainText.line(segments[displayed].sentence))
                 .textSelection(.enabled)
                 .padding(.vertical, metrics.space(6))
                 .background {
                     if highlighted {
-                        RoundedRectangle(cornerRadius: metrics.corner(7))
+                        RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control))
                             .fill(TickerTheme.radar.opacity(0.15))
                             .padding(.horizontal, -metrics.space(6))
                     }

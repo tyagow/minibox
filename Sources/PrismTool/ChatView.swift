@@ -13,11 +13,12 @@ struct ChatView: View {
 
     @Environment(\.miniboxScale) var metrics
     @Environment(\.accessibilityReduceMotion) var reduceMotion
+    /// True inside the main window's glass shell: the composer becomes one translucent glass capsule.
+    @Environment(\.miniboxIsGlassShell) var isGlassShell
     let chat: ChatCoordinator
     @Bindable var window: ChatWindowState
     /// Takes the conversation to the other window. Nil when there is no other window.
     var onMove: (() -> Void)?
-    var onShowArtifact: (CGFloat) -> Void = { _ in }
     var onPin: (Bool) -> Void = { _ in }
     var onHide: () -> Void = {}
 
@@ -33,6 +34,7 @@ struct ChatView: View {
     @State var voiceController = MiniBoxVoiceDictationController()
     @State var voiceBaseCommandText: String = ""
     @State private var width: CGFloat = 900
+    /// True while the picture of the conversation is open large on the stage.
     /// False until the first layout, so a window never opens in the middle of an animation.
     @State private var isSettled = false
     let splash = MiniBoxSplashTierState.shared
@@ -42,19 +44,22 @@ struct ChatView: View {
     var session: PrismCardSession { window.session }
     var sessionStore: PrismSessionStore { PrismSessionStore.shared }
     var isEmptyQuickChat: Bool { session.turns.isEmpty && !session.hasSource }
-    /// Long lines are hard to follow, so the text column stops growing.
-    var readingWidth: CGFloat { 690 * metrics.text }
+    /// One reading column at every width: a question and its answer stack, never side by side (Tiago, 2026-12-14).
+    var readingWidth: CGFloat { ChatStyle.Thread.readingWidth(text: metrics.text) }
+    /// The page under the conversation, the source card and the composer share this width, so their edges line up.
+    var pageWidth: CGFloat { readingWidth + 2 * metrics.space(ChatStyle.Thread.pageInset) }
 
     var listWidth: CGFloat { (150 + 96 * metrics.text).rounded() }
     private var needsArtifactSpace: Bool { session.studioID != nil }
     private var fitsList: Bool { width - listWidth >= (needsArtifactSpace ? 760 : 300 + 120 * metrics.text) }
-    private var showsInlineList: Bool { window.showsList && fitsList }
+    /// The Estúdio takes the whole page, so the list steps aside while it is open.
+    var showsInlineList: Bool { window.showsList && fitsList && !isStudioFullBleed }
 
     // MARK: - Header of the floating window
 
     private var header: some View {
         HStack(spacing: metrics.space(6)) {
-            ChatIconButton("sidebar.left", "Conversas (⌃⌘S)", isOn: showsInlineList || window.isDrawerOpen, action: toggleList)
+            ChatIconButton("sidebar.left", "Conversas", shortcut: "⌃⌘S", isOn: showsInlineList || window.isDrawerOpen, action: toggleList)
             title
             Spacer(minLength: metrics.space(8))
             if let onMove { ChatIconButton("arrow.up.forward.app", "Levar para a janela principal", action: onMove) }
@@ -62,9 +67,9 @@ struct ChatView: View {
                 window.isPinned.toggle()
                 onPin(window.isPinned)
             }
-            ChatIconButton("theatermasks", "Conversa anônima (⌘⇧N)", color: PrismChatMode.web.color, isOn: chat.anonymous != nil, action: openAnonymous)
-            ChatIconButton("plus", "Nova conversa (⌘N)", title: "Nova", action: newChat)
-            ChatIconButton("eye.slash", "Esconder (⌥⌘E)", action: onHide)
+            ChatIconButton("theatermasks", "Conversa anônima", shortcut: "⌘⇧N", color: PrismChatMode.web.color, isOn: chat.anonymous != nil, action: openAnonymous)
+            ChatIconButton("plus", "Nova conversa", shortcut: "⌘N", title: "Nova", action: newChat)
+            ChatIconButton("eye.slash", "Esconder", shortcut: "⌥⌘E", action: onHide)
         }
         .buttonStyle(.plain)
         .padding(.leading, 84).padding(.trailing, metrics.space(10))
@@ -76,16 +81,19 @@ struct ChatView: View {
     @ViewBuilder private var title: some View {
         let text = Text(session.displayTitle).font(metrics.font(.callout).weight(.semibold))
         if session.hasSource { sourceButton { text } } else {
-            text.foregroundStyle(.white.opacity(0.84)).lineLimit(1)
+            text.foregroundStyle(MiniBoxTheme.Obsidian.ink).lineLimit(1)
         }
     }
 
     func sourceButton(@ViewBuilder _ label: () -> some View) -> some View {
-        Button { session.showSourcePreview.toggle() } label: {
+        Button {
+            // The original opens and closes with a short settle, never a jump of the conversation under it.
+            withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.settle) { session.showSourcePreview.toggle() }
+        } label: {
             HStack(spacing: metrics.space(5)) {
                 label().lineLimit(1)
                 Image(systemName: session.showSourcePreview ? "chevron.up" : "chevron.down").imageScale(.small)
-            }.foregroundStyle(.white.opacity(0.84)).contentShape(Rectangle())
+            }.foregroundStyle(MiniBoxTheme.Obsidian.ink).contentShape(Rectangle())
         }.buttonStyle(.plain).help("Ver o original: " + sourceLabel)
     }
 
@@ -149,6 +157,13 @@ struct ChatView: View {
             ChatActionItem(id: "file", symbol: "paperclip", title: "Abrir arquivo", action: openDocumentFromCard),
             ChatActionItem(id: "shortcuts", symbol: "keyboard", title: "Atalhos e tamanho do texto") { panel = .shortcuts }
         ]
+        // A conversation with a picture opens it in the Image Studio.
+        if session.ingested.hasImage || session.imageStudio != nil {
+            sources.insert(.init(id: "image-studio", symbol: "wand.and.stars", title: "Abrir no Estúdio de Imagem",
+                                 color: prismAccent, isOn: session.isImageStudioVisible) {
+                if session.isImageStudioVisible { session.closeImageStudio() } else { session.openImageStudioFromSource() }
+            }, at: 0)
+        }
         // A capture is saved in the gallery.
         if MiniBoxHandoff.shared.canCaptureScreen, !session.isEphemeral {
             sources.append(.init(id: "capture", symbol: "camera.viewfinder", title: "Capturar a tela") {
@@ -180,18 +195,7 @@ struct ChatView: View {
                 }
             )
         case .folder:
-            PrismWorkspacePopover(
-                session: session,
-                onInsertFileMention: { path in
-                    session.insertFileMention(path)
-                    self.panel = nil
-                    scheduleCommandFocus()
-                },
-                onNewQuickChatInWorkspace: { path in
-                    self.panel = nil
-                    chat.newChat(in: window, workspace: path)
-                }
-            )
+            PrismWorkspacePopover(session: session)
         }
     }
 
@@ -236,11 +240,8 @@ struct ChatView: View {
             try? await Task.sleep(for: .milliseconds(300))
             isSettled = true
         }
-        .animation(.easeOut(duration: 0.16), value: window.showModelSwitcherPopover)
-        .environment(\.prismAsk) { question in
-            session.run(tier: .quickSummary, instruction: question, includeVault: true,
-                        executionProfile: session.resolvedExecutionProfile(for: session.chatMode.routingTier))
-        }
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.fade, value: window.showModelSwitcherPopover)
+        .environment(\.prismAsk) { question in askChat(question) }
         .background { keys }
         .background { ChatKeyMonitor(onWindow: { window.host = $0 }, onKey: handleKey) }
         .onChange(of: session.turns.count) { _, _ in
@@ -248,13 +249,16 @@ struct ChatView: View {
             visualLensHistories = visualLensHistories.filter { validIDs.contains($0.key) }
         }
         .preferredColorScheme(.dark)
+        // The floating Chat wears the one window glass. Its own layout stays the floating one: only the views
+        // inside see the glass environment. Inside the main window the main window's glass is already behind it.
+        .miniBoxWindowShell(.system, isOn: !isMain)
     }
 
     private func modelSwitcher(in size: CGSize) -> some View {
         ZStack {
-            Button { window.showModelSwitcherPopover = false } label: { Color.black.opacity(0.42).contentShape(Rectangle()) }
-                .buttonStyle(.plain).focusable(false).accessibilityHidden(true).ignoresSafeArea()
-                .transition(.opacity)
+            // A click outside closes the switcher. Nothing dims (docs/DESIGN_SYSTEM.md §6.3): the conversation stays readable.
+            Color.clear.contentShape(Rectangle()).onTapGesture { window.showModelSwitcherPopover = false }
+                .accessibilityHidden(true).ignoresSafeArea()
             PrismModelCommandOverlay(window: window)
                 .frame(width: max(0, min(metrics.space(540), size.width - 32)), height: max(0, min(metrics.space(560), size.height - 40)))
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))
@@ -268,7 +272,7 @@ struct ChatView: View {
                 Button("") { window.showModelSwitcherPopover.toggle() }.keyboardShortcut("m", modifiers: .command)
                 Button("", action: newChat).keyboardShortcut("n", modifiers: .command)
                 Button("", action: openAnonymous).keyboardShortcut("n", modifiers: [.command, .shift])
-                Button("", action: focusSearch).keyboardShortcut("f", modifiers: .command)
+                Button("", action: openSearch).keyboardShortcut("f", modifiers: .command)
                 Button("", action: toggleList).keyboardShortcut("s", modifiers: [.command, .control])
                 Button("") { panel = panel == .folder ? nil : .folder }.keyboardShortcut("o", modifiers: .command)
             }
@@ -293,11 +297,15 @@ struct ChatView: View {
         contentWithEvents
             .overlay {
                 if isDropTargeted {
-                    ZStack {
-                        Color.black.opacity(0.8)
-                        Text("Solte o arquivo, o texto ou o link do YouTube").font(metrics.font(.headline)).foregroundStyle(.white)
+                    let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous)
+                    VStack(spacing: metrics.space(8)) {
+                        Image(systemName: "arrow.down.doc").font(metrics.iconFont(26)).foregroundStyle(prismAccent)
+                        Text("Solte o arquivo, o texto ou o link do YouTube").font(metrics.font(.headline)).foregroundStyle(MiniBoxTheme.Obsidian.ink)
                     }
-                    .ignoresSafeArea()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background { MiniBoxGlassBackdrop(.popover, blurs: false).clipShape(shape) }
+                    .overlay(shape.strokeBorder(prismAccent.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
+                    .padding(metrics.space(MiniBoxTheme.Space.s3))
                     .allowsHitTesting(false)
                 }
             }
@@ -311,21 +319,34 @@ struct ChatView: View {
         VStack(spacing: 0) {
             if !isMain {
                 header
-                Rectangle().fill(.white.opacity(0.10)).frame(height: 1)
+                Rectangle().fill(ChatStyle.columnLine).frame(height: 1)
             }
             splashBanner
             HStack(spacing: 0) {
                 if showsInlineList {
-                    list.transition(.move(edge: .leading).combined(with: .opacity))
-                } else if isMain {
-                    ChatRail(chat: chat, window: window, onToggleList: toggleList, onMove: onMove, onNew: newChat, onAnonymous: openAnonymous)
+                    if isGlassShell {
+                        VStack(spacing: metrics.space(ChatStyle.Sidebar.margin)) {
+                            list
+                            conversationTools
+                        }
+                        .padding(.leading, metrics.space(ChatStyle.Sidebar.margin)).padding(.vertical, metrics.space(ChatStyle.Sidebar.margin))
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                    } else {
+                        list.transition(.move(edge: .leading).combined(with: .opacity))
+                    }
+                } else if isMain, !isStudioFullBleed {
+                    ChatRail(chat: chat, window: window, onToggleList: toggleList, onMove: onMove, onNew: newChat, onAnonymous: openAnonymous,
+                             onSearch: openSearch)
+                        .transition(.opacity)
                 }
-                if showsInlineList || isMain { Rectangle().fill(ChatStyle.hairline).frame(width: 1) }
+                if !isGlassShell && (showsInlineList || (isMain && !isStudioFullBleed)) { Rectangle().fill(ChatStyle.columnLine).frame(width: 1) }
                 workspace
             }
             .overlay(alignment: .leading) { drawer }
+            .overlayPreferenceValue(ChatSearchAnchorKey.self) { anchor in searchLayer(anchor) }
             .animation(spring, value: showsInlineList)
             .animation(spring, value: window.isDrawerOpen)
+            .animation(spring, value: session.isImageStudioVisible)
         }
         .background { background.ignoresSafeArea() }
         .task(id: session.workspacePath) {
@@ -334,81 +355,104 @@ struct ChatView: View {
         }
     }
 
-    private var spring: Animation? { reduceMotion || !isSettled ? nil : .spring(response: 0.3, dampingFraction: 0.86) }
+    /// The Image Studio takes the whole page: no chat rail beside the darkroom.
+    var isStudioFullBleed: Bool { session.imageStudio != nil && session.isImageStudioVisible }
+
+    private var spring: Animation? { reduceMotion || !isSettled ? nil : MiniBoxTheme.Motion.settle }
 
     private var background: some View {
-        let isGlass = !isMain && window.isTranslucent
-        return ZStack {
-            if isGlass { VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow) }
-            ChatStyle.canvas.opacity(isGlass ? 0.86 : 1)
+        ZStack {
+            // Inside a glass shell (the main window's or the floating window's) the page paints nothing.
+            Rectangle().fill(MiniBoxGlassAwareFill(solid: ChatStyle.canvas))
             if session.isEphemeral { PrismChatMode.web.color.opacity(0.035) }
         }
     }
 
-    private var list: some View {
-        ChatList(chat: chat, window: window, isSearchFocused: $isSearchFocused, showsTools: isMain,
-                 onToggleList: toggleList, onMove: onMove, onNew: newChat, onAnonymous: openAnonymous)
+    private func sidebar(floats: Bool = false) -> some View {
+        ChatList(chat: chat, window: window, onSearch: openSearch, showsTools: isMain,
+                 onToggleList: toggleList, onMove: onMove, onNew: newChat, onAnonymous: openAnonymous, floats: floats)
             .frame(width: listWidth)
     }
 
+    private var list: some View { sidebar() }
+
+    /// The list over the conversation in a window too narrow for both: a floating rounded panel, inset from the
+    /// edges like the inline column. Nothing dims (docs/DESIGN_SYSTEM.md §6.3); a click outside closes it.
     @ViewBuilder private var drawer: some View {
         if window.isDrawerOpen, !showsInlineList {
+            let margin = metrics.space(ChatStyle.Sidebar.margin)
             ZStack(alignment: .leading) {
-                Button { window.isDrawerOpen = false } label: { Color.black.opacity(0.45).contentShape(Rectangle()) }
-                    .buttonStyle(.plain).focusable(false).accessibilityLabel("Fechar a lista")
-                list.background(ChatStyle.panel).shadow(color: .black.opacity(0.5), radius: 18, x: 6)
+                Color.clear.contentShape(Rectangle()).onTapGesture { window.isDrawerOpen = false }
+                    .accessibilityElement().accessibilityLabel("Fechar a lista").accessibilityAddTraits(.isButton)
+                    .accessibilityAction { window.isDrawerOpen = false }
+                sidebar(floats: true)
+                    .shadow(color: .black.opacity(0.45), radius: 22, y: 10)
+                    .padding(.leading, margin).padding(.vertical, margin)
             }
-            .transition(.move(edge: .leading).combined(with: .opacity))
+            .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
         }
     }
 
-    private var workspace: some View {
-        GeometryReader { proxy in
-            let width = proxy.size.width
-            let items = session.studioID == nil ? [] : PrismChatArtifact.extract(session.turns)
-            let index = items.firstIndex { $0.id == session.studioID }
-            let split = index != nil && width >= 760
-            let pane = split ? min(width - 380, max(360, width * (window.isArtifactWide ? 0.62 : 0.44))) : width
-            HStack(spacing: 0) {
-                if index == nil || split {
-                    conversation.frame(width: split ? width - pane : width).clipped()
-                }
+    @ViewBuilder private var workspace: some View {
+        if let studio = session.imageStudio, session.isImageStudioVisible {
+            imageStudioWorkspace(studio)
+        } else {
+            chatWorkspace
+        }
+    }
+
+    /// The Image Studio fills the window; the same conversation slides in as a glass drawer when asked or when HTML comes.
+    private func imageStudioWorkspace(_ studio: ChatImageStudioState) -> some View {
+        ChatImageStudioView(
+            state: studio,
+            session: session,
+            drawer: AnyView(conversation.background(ChatStyle.canvas.opacity(0.6))),
+            onClose: { session.closeImageStudio(); scheduleCommandFocus() },
+            onAskChat: { instruction, title in
+                studio.isChatDrawerOpen = true
+                session.askChatAboutStudioImage(instruction: instruction, displayPrompt: title)
+            }
+        )
+        .transition(.opacity)
+    }
+
+    /// The conversation, always one column. A diagram, a chart, a page, code or a long answer opens large on a stage
+    /// over the Chat; the conversation never splits to make room for it. Esc closes the stage.
+    private var chatWorkspace: some View {
+        // Visuals open in the viewer (ChatVisualViewer); the stage keeps code, tables and long answers.
+        let items = session.studioID == nil ? [] : PrismChatArtifact.extract(session.turns).filter { !$0.isVisual }
+        let index = items.firstIndex { $0.id == session.studioID }
+        return conversation
+            .overlay {
                 if let index {
-                    ChatArtifactPane(session: session, artifacts: items, index: index,
-                                     isWide: split ? $window.isArtifactWide : nil) { id in
-                        session.studioID = id
-                        if id == nil { scheduleCommandFocus() }
+                    ChatStage {
+                        ChatArtifactPane(session: session, artifacts: items, index: index, isWide: nil) { id in
+                            session.studioID = id
+                            if id == nil { scheduleCommandFocus() }
+                        }
                     }
-                    .frame(width: pane)
-                    .overlay(alignment: .leading) { if split { Rectangle().fill(.white.opacity(0.1)).frame(width: 1) } }
-                    .transition(.opacity)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985)))
                 }
             }
             .animation(spring, value: session.studioID)
-            .animation(spring, value: window.isArtifactWide)
-            .onChange(of: session.studioID) { old, new in
-                if old == nil, new != nil, width < 960 { onShowArtifact(960 - width) }
-            }
-        }
     }
 
     private var conversation: some View {
         VStack(spacing: 0) {
             if isMain, session.hasSource { mainSourceLine }
-            if session.showSourcePreview, session.hasSource {
-                sourceDrawer
-                Divider()
-            }
+            if session.showSourcePreview, session.hasSource { sourceDrawer }
             contentArea
                 .miniBoxPinch()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay(alignment: .bottom) { if !slashMatches.isEmpty { slashMenu } }
+                .overlay(alignment: .bottom) { if !slashMatches.isEmpty { slashMenu.transition(.opacity) } }
+                .animation(reduceMotion ? nil : MiniBoxTheme.Motion.fade, value: slashMatches.isEmpty)
             if chat.isInUse(by: window) {
                 VStack(spacing: 0) {
                     if session.isEphemeral { ephemeralNote }
                     commandBar
                 }
-                .frame(maxWidth: readingWidth + 28)
+                // The composer's own margins sit outside the page width, so the capsule lines up with the page.
+                .frame(maxWidth: pageWidth + 2 * metrics.space(ChatStyle.Thread.pageMargin))
             } else { elsewhereBar }
             // An empty conversation is only the field, in the middle of the window.
             if isEmptyQuickChat { Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity) }
@@ -420,21 +464,23 @@ struct ChatView: View {
             Label(sourceLabel, systemImage: session.ingested.hasImage ? "photo" : "doc.text").font(metrics.font(.callout))
         }
         .padding(.horizontal, metrics.space(12)).frame(height: metrics.controlHeight(30))
-        .background(.white.opacity(0.06), in: Capsule())
+        .background(isGlassShell ? MiniBoxTheme.GlassShell.card : MiniBoxTheme.Obsidian.pressed, in: Capsule())
+        .overlay(Capsule().strokeBorder(MiniBoxTheme.GlassShell.hairline))
         .padding(.vertical, metrics.space(8))
     }
 
     private var elsewhereBar: some View {
         HStack(spacing: metrics.space(10)) {
             Image(systemName: "macwindow.on.rectangle").foregroundStyle(prismAccent)
-            Text(isMain ? "Aberta na janela flutuante" : "Aberta na janela principal").foregroundStyle(.white.opacity(0.86))
+            Text(isMain ? "Aberta na janela flutuante" : "Aberta na janela principal").foregroundStyle(MiniBoxTheme.Obsidian.ink)
             Button("Trazer para cá", action: bringHere)
                 .buttonStyle(ChatPrimaryButton()).keyboardShortcut(.defaultAction)
         }
         .font(metrics.font(.body).weight(.medium))
-        .padding(.horizontal, metrics.space(16)).padding(.vertical, metrics.space(10))
-        .background(ChatStyle.control, in: RoundedRectangle(cornerRadius: metrics.corner(14)))
-        .overlay(RoundedRectangle(cornerRadius: metrics.corner(14)).strokeBorder(prismAccent.opacity(0.35)))
+        .padding(.horizontal, metrics.space(16)).padding(.vertical, metrics.space(12))
+        .background(MiniBoxGlassAwareFill(solid: ChatStyle.control, glass: MiniBoxTheme.GlassShell.card),
+                    in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous).strokeBorder(prismAccent.opacity(0.35)))
         .padding(metrics.space(16))
     }
 
@@ -445,14 +491,14 @@ struct ChatView: View {
             Text(MiniBoxPrivateEndpoint.isPrivate(profile)
                  ? "Some ao fechar a janela. Nada sai da sua rede."
                  : "Some ao fechar a janela. O texto vai para \(profile.badgeLabel).")
-                .foregroundStyle(.white.opacity(0.78)).lineLimit(2)
-            Spacer(minLength: 4)
+                .foregroundStyle(MiniBoxTheme.Obsidian.muted).lineLimit(2)
+            Spacer(minLength: metrics.space(4))
             if !session.turns.isEmpty {
                 Button(action: chat.endAnonymous) { Label("Encerrar e apagar", systemImage: "trash") }
                     .buttonStyle(ChatActionButton(role: .destructive))
             }
         }
-        .font(metrics.font(.callout)).padding(.horizontal, metrics.space(18)).padding(.bottom, metrics.space(6))
+        .font(metrics.font(.callout)).miniBoxGlassLabel().padding(.horizontal, metrics.space(16)).padding(.bottom, metrics.space(8))
     }
 
     private var contentWithEvents: some View {
@@ -501,11 +547,51 @@ struct ChatView: View {
         if fitsList { window.showsList.toggle() } else { window.isDrawerOpen.toggle() }
     }
 
-    private func focusSearch() {
-        if fitsList { window.showsList = true } else { window.isDrawerOpen = true }
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(40))
-            isSearchFocused = true
+    // MARK: - Search in every conversation
+
+    /// The panel's preferred width. It is capped by `MiniBoxFloatingPanelLayout` to a share of the window.
+    var searchWidth: CGFloat { (460 + 120 * metrics.text).rounded() }
+
+    /// Opens the search where it was asked: over the list's field, beside the rail's magnifier, or at the top-left.
+    func openSearch() {
+        if window.isSearchOpen { window.search.focusTrigger += 1; return }
+        window.search.reset()
+        withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.settle) { window.isSearchOpen = true }
+    }
+
+    /// Closes the search. Unless a result was opened, the writing field gets the keyboard back.
+    func closeSearch(restoresFocus: Bool = true) {
+        withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.fade) { window.isSearchOpen = false }
+        if restoresFocus { scheduleCommandFocus() }
+    }
+
+    /// Opens the conversation of a result at the matching turn.
+    func openSearchResult(_ target: ChatSearchModel.Target) {
+        closeSearch(restoresFocus: false)
+        _ = chat.open(target.conversation, in: window)
+        window.focusTurn = target.turn.map { ChatTurnFocus(turn: $0) }
+        scheduleCommandFocus()
+    }
+
+    @ViewBuilder private func searchLayer(_ anchor: ChatSearchAnchor?) -> some View {
+        if window.isSearchOpen {
+            GeometryReader { proxy in
+                let attachment = anchor?.attachment ?? .over
+                let inset = metrics.space(ChatSearchPanel.inset)
+                let start = anchor.map { attachment == .over ? proxy[$0.bounds].insetBy(dx: -inset, dy: -inset) : proxy[$0.bounds] }
+                let frame = MiniBoxFloatingPanelLayout.frame(anchor: start, in: proxy.size, preferredWidth: searchWidth, attachment: attachment)
+                ZStack(alignment: .topLeading) {
+                    // A click outside closes the panel. Nothing dims: the conversation stays readable.
+                    Color.clear.contentShape(Rectangle()).onTapGesture { closeSearch() }
+                        .accessibilityHidden(true)
+                    ChatSearchPanel(model: window.search, maxHeight: frame.height, onOpen: openSearchResult, onClose: { closeSearch() })
+                        .frame(width: frame.width)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .offset(x: frame.minX, y: frame.minY)
+                }
+                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+            }
+            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985, anchor: .topLeading)))
         }
     }
 
@@ -515,6 +601,12 @@ struct ChatView: View {
         guard !ids.isEmpty else { return }
         let index = ids.firstIndex(of: session.sessionID).map { $0 + offset } ?? 0
         chat.open(ids[min(max(index, 0), ids.count - 1)], in: window)
+    }
+
+    /// Sends a question to the open conversation (a diagram's "Explicar este ponto", the viewer's "Perguntar sobre isto").
+    func askChat(_ question: String) {
+        session.run(tier: .quickSummary, instruction: question, includeVault: true,
+                    executionProfile: session.resolvedExecutionProfile(for: session.chatMode.routingTier))
     }
 
     func scheduleCommandFocus() {
