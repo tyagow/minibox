@@ -18,6 +18,8 @@ struct TickerHUDWindowTests {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".json")
         let hud = TickerHUDController(store: TickerStore(storageURL: url), config: .init(defaults: defaults),
                                       urgency: .init(defaults: defaults), defaults: defaults)
+        // The Radar opens on the screen under the pointer; pin that screen so the real mouse cannot move it mid-test.
+        hud.pointerScreenFrameOverride = NSScreen.screens.first?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         defer {
             hud.hideHUD()
             defaults.removePersistentDomain(forName: suite)

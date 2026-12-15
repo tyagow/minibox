@@ -410,8 +410,13 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         expandTemporarily()
     }
 
+    /// The visible frame of the screen under the pointer. Tests pin it, so the real mouse moving to another
+    /// monitor mid-test cannot summon the Radar there.
+    @ObservationIgnored var pointerScreenFrameOverride: NSRect?
+
     private var visibleFrame: NSRect {
-        (NSApp == nil ? nil : activeScreen()?.visibleFrame) ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        if let pinned = pointerScreenFrameOverride { return pinned }
+        return (NSApp == nil ? nil : activeScreen()?.visibleFrame) ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
     }
 
     /// The size the detached window opens with in a view before the user gives it one: larger text, a larger window.
