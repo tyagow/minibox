@@ -91,6 +91,22 @@ public enum MiniBoxAppearanceMath {
     }
 }
 
+public extension MiniBoxTheme.SRGB {
+    /// The same value on all three channels.
+    static func gray(_ value: Double) -> Self { Self(r: value, g: value, b: value) }
+    /// One pixel of an 8-bit sRGB picture.
+    static func bytes(_ red: UInt8, _ green: UInt8, _ blue: UInt8) -> Self {
+        Self(r: Double(red) / 255, g: Double(green) / 255, b: Double(blue) / 255)
+    }
+    /// An AppKit color in sRGB; nil when it has no RGB form.
+    init?(_ color: NSColor) {
+        guard let rgb = color.usingColorSpace(.sRGB) else { return nil }
+        self.init(r: rgb.redComponent, g: rgb.greenComponent, b: rgb.blueComponent)
+    }
+    /// Each channel through `transform`.
+    func mapped(_ transform: (Double) -> Double) -> Self { Self(r: transform(r), g: transform(g), b: transform(b)) }
+}
+
 /// The app-wide transparency. Every window, panel, desk card, popover and HUD reads it through `MiniBoxGlassBackdrop`
 /// or `MiniBoxWindowShell`, so a change in Ajustes or the quick switch reaches every open window at once.
 @MainActor @Observable
@@ -199,15 +215,23 @@ public struct MiniBoxGlassBackdrop: View {
 
     public var body: some View {
         let level = reduceTransparency ? 1 : forcedLevel ?? (store ?? .shared).effectiveLevel
-        let veil = MiniBoxAppearanceMath.veil(level)
-        ZStack {
-            if blurs && nativeBlur && MiniBoxAppearanceMath.usesBlur(level) {
-                VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow)
+        let blur = blurs && nativeBlur && MiniBoxAppearanceMath.usesBlur(level)
+        switch role {
+        case .window:
+            // Vidro follows the desktop under the window: clear over a dark one, darker only as far as text needs.
+            MiniBoxAdaptiveVeilLayer(level: level, surface: .window, sampling: nativeBlur) { glass in
+                ZStack {
+                    if blur { VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow) }
+                    MiniBoxTheaterGlass.stage.opacity(glass.veil)
+                    MiniBoxTheme.VetoGlass.pane(opacities: glass.paneOpacities(.window))
+                }
             }
-            if veil > 0 { MiniBoxTheaterGlass.stage.opacity(veil) }
-            switch role {
-            case .window: MiniBoxTheme.VetoGlass.pane
-            case .popover: MiniBoxTheme.VetoGlass.popover.opacity(MiniBoxAppearanceMath.popoverOpacity(level))
+        case .popover:
+            let veil = MiniBoxAppearanceMath.veil(level)
+            ZStack {
+                if blur { VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow) }
+                if veil > 0 { MiniBoxTheaterGlass.stage.opacity(veil) }
+                MiniBoxTheme.VetoGlass.popover.opacity(MiniBoxAppearanceMath.popoverOpacity(level))
             }
         }
     }

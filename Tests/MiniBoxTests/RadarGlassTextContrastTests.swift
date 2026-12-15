@@ -49,9 +49,10 @@ struct RadarGlassTextContrastTests {
         }
     }
 
-    @Test("The main window's clear glass alone fails this check, so the Radar must read on the pane")
+    @Test("The clear glass drawn for a dark desktop fails over a white one, so the veil must follow the desktop")
     func clearGlassWouldFail() async throws {
         let clear = MainGlassBackdrop().environment(\.mainGlassNativeBlur, false)
+            .environment(\.miniboxDesktopLuminance, 0)
             .environment(\.miniboxAppearanceLevel, MiniBoxTransparency.glass.level)
         let secondary = try #require(try await Self.worst(clear).first { $0.name == "secondary" })
         #expect(secondary.ratio < 4.5)

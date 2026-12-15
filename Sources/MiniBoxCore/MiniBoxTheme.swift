@@ -573,7 +573,8 @@ public extension MiniBoxTheme {
         public static let composerOpacity = 0.92
         public static let composer = selectedSRGB.color.opacity(composerOpacity)
         public static let composerRadius: CGFloat = 34
-        public static let send = Color(red: 0.75, green: 0.95, blue: 0.92)
+        public static let sendSRGB = SRGB(r: 0.75, g: 0.95, b: 0.92)
+        public static let send = sendSRGB.color
         public static var composerRim: LinearGradient {
             LinearGradient(colors: [.white.opacity(0.46), .white.opacity(0.15)], startPoint: .top, endPoint: .bottom)
         }
