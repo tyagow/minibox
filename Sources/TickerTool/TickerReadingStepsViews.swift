@@ -30,11 +30,13 @@ struct TickerReadingBriefView: View {
             }
             if !brief.context.isEmpty {
                 VStack(alignment: .leading, spacing: metrics.space(4)) {
+                    // Read on the main actor here: Swift 6.1 refuses `metrics` inside the Sendable guide closure.
+                    let dotLift: CGFloat = 4 + 4 * metrics.text
                     label("Contexto")
                     ForEach(brief.context, id: \.self) { line in
                         HStack(alignment: .firstTextBaseline, spacing: metrics.space(7)) {
                             Circle().fill(RadarGlass.secondary).frame(width: 4, height: 4)
-                                .alignmentGuide(.firstTextBaseline) { _ in 4 + 4 * metrics.text }
+                                .alignmentGuide(.firstTextBaseline) { _ in dotLift }
                             Text(line).font(metrics.font(14)).foregroundStyle(RadarGlass.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
