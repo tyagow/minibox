@@ -5,7 +5,7 @@ import MiniBoxCore
 /// The ways to read the same messages. Each one answers one question. The bar exists only in the floating window.
 /// There is no Filtro lens (2026-12-15, rail option B): the Lista already ends with the same "Filtradas" section.
 public enum TickerHUDPresentation: String, CaseIterable, Identifiable, Codable, Sendable {
-    case bar, list, columns, focus, recap, paths
+    case bar, list, columns, focus, recap, paths, theater
 
     static let maxBarHeight: CGFloat = 68
 
@@ -35,6 +35,7 @@ public enum TickerHUDPresentation: String, CaseIterable, Identifiable, Codable, 
         case .focus: "Foco"
         case .recap: "Novidades"
         case .paths: "Caminhos"
+        case .theater: "Teatro"
         }
     }
 
@@ -46,6 +47,7 @@ public enum TickerHUDPresentation: String, CaseIterable, Identifiable, Codable, 
         case .focus: "um item por vez"
         case .recap: "O que mudou agora há pouco?"
         case .paths: "O que cada opção muda?"
+        case .theater: "um card no palco"
         }
     }
 
@@ -57,6 +59,7 @@ public enum TickerHUDPresentation: String, CaseIterable, Identifiable, Codable, 
         case .focus: "viewfinder"
         case .recap: "clock.arrow.circlepath"
         case .paths: "arrow.triangle.branch"
+        case .theater: MiniBoxTheaterEntry.symbol
         }
     }
 
@@ -67,7 +70,7 @@ public enum TickerHUDPresentation: String, CaseIterable, Identifiable, Codable, 
         case .list, .focus: CGSize(width: 480, height: 584)
         case .columns: CGSize(width: 824, height: 560)
         case .recap: CGSize(width: 600, height: 560)
-        case .paths: CGSize(width: 680, height: 584)
+        case .paths, .theater: CGSize(width: 680, height: 584)
         }
     }
 

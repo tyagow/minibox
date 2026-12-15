@@ -72,6 +72,7 @@ struct TickerFocusDeck: View {
     @FocusState private var navigating: Bool
     @FocusState private var focusedWing: UUID?
     @State private var hoveredWing: UUID?
+    @FocusState private var focusedMask: UUID?
     let controller: TickerHUDController
     let palette: TickerHUDPalette
     /// Builds the fixed line above the cards from the deck's heading (W16S): the surface sets the heading beside its
@@ -254,10 +255,12 @@ struct TickerFocusDeck: View {
                                 .contentShape(rim)
                         }
                         .buttonStyle(.plain).focusEffectDisabled().focused($focusedWing, equals: item.id)
-                        .onHover { inside in hoveredWing = inside ? item.id : nil }
                         .accessibilityLabel("Ver " + controller.line(item))
                     }
                 }
+                .overlay(alignment: Self.maskCorner(side: side)) { mask(item, front: front, side: side) }
+                // The whole side card, its mask included, so the mask stays while the pointer moves onto it.
+                .onHover { inside in if !front { hoveredWing = inside ? item.id : (hoveredWing == item.id ? nil : hoveredWing) } }
                 .mask { wingMask(side: side, fade: Self.wingFade(wingWidth: wingWidth, exposed: exposed, size: size)) }
                 .scaleEffect(size)
                 .rotationEffect(.degrees(Double(-side * 2)))
@@ -266,6 +269,23 @@ struct TickerFocusDeck: View {
             }
         }
         .frame(width: width)
+    }
+
+    /// Where a card's Teatro mask sits (W16W): the front card's free lower corner, beside its metadata line; a side
+    /// card's outer upper corner, the part that is never under the front card.
+    nonisolated static func maskCorner(side: CGFloat) -> Alignment {
+        side == 0 ? .bottomTrailing : side < 0 ? .topLeading : .topTrailing
+    }
+
+    /// The Teatro mask (`TickerTheaterEntry.cardName`) on a Foco card: always on the front card; on a side card while it is hovered or focused.
+    @ViewBuilder private func mask(_ item: TickerItem, front: Bool, side: CGFloat) -> some View {
+        let shown = front || hoveredWing == item.id || focusedWing == item.id || focusedMask == item.id
+        TickerTheaterCardMask(controller: controller, item: item)
+            .focused($focusedMask, equals: item.id)
+            .padding(front ? .trailing : side < 0 ? .leading : .trailing, front ? 26 : 22)
+            .padding(front ? .bottom : .top, front ? 24 : 22)
+            .opacity(shown ? 1 : 0).allowsHitTesting(shown)
+            .animation(reduceMotion ? nil : MiniBoxTheme.Motion.fade, value: shown)
     }
 
     /// How a side card fades under the glass front card, in the side card's own (unscaled) points:

@@ -27,6 +27,8 @@ extension TickerHUDController {
         case .columns: return groups(by: columnGrouping, items.filter(shown)).flatMap(\.items)
         case .focus: return focusOrder.items
         case .paths: return decisions
+        // The Teatro lens is never the saved view; its stage walks the Radar's own order (theaterMap).
+        case .theater: return items.filter(shown)
         case .recap: return recap.lanes.flatMap(\.items)
         }
     }

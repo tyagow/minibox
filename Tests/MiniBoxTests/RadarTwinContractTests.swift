@@ -30,12 +30,16 @@ struct RadarTwinContractTests {
         let (floating, main, cleanup) = try hosts()
         defer { cleanup() }
         var floatingModes: [TickerHUDPresentation] = [], mainModes: [TickerHUDPresentation] = []
-        for key in 1...8 {
+        // W16W: Teatro is the last lens. Its key stages a card: in the main window's own Teatro lens, and from the
+        // detached Radar in the Teatro window, which this test never opens.
+        for key in 1...8 where TickerLensKeys.lens(key: String(key), modifiers: [], typing: false) != .theater {
             if floating.presentView(key: String(key)) { floatingModes.append(floating.layout.view) }
             if main.presentView(key: String(key)) { mainModes.append(main.layout.view) }
         }
         #expect(floatingModes == mainModes)
-        #expect(mainModes == TickerHUDPresentation.radarModes)
+        let saved = TickerHUDPresentation.radarModes.filter { $0 != .theater }
+        #expect(mainModes == saved)
+        #expect(TickerHUDPresentation.radarModes.last == .theater)
         #expect(mainModes.first == .list)
         #expect(!mainModes.contains(.bar), "Barra is the collapsed window, reached with its own button, not a mode")
     }
