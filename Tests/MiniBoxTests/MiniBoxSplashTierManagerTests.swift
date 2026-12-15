@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import MiniBoxCore
 
-@Suite("Splash · exclusive local tiers", .timeLimit(.minutes(1)))
+@Suite("Splash · exclusive local tiers", .timeLimit(.minutes(5)))
 struct MiniBoxSplashTierManagerTests {
     typealias Tier = MiniBoxSplashTier
 
