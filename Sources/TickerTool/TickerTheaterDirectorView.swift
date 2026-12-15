@@ -452,9 +452,10 @@ struct DirectorRail: View {
 
     private var summary: String {
         let n = script.cut.total
-        if isDirecting && !script.cut.byAI { return "\(n) trechos em 5 respostas. Sua IA ainda está lendo." }
-        return script.cut.byAI ? "\(n) trechos viraram 5 respostas, na ordem em que você precisa delas."
-            : "\(n) trechos em 5 respostas, montadas da estrutura do relatório."
+        let pieces = n == 1 ? "1 trecho" : "\(n) trechos"
+        if isDirecting && !script.cut.byAI { return "\(pieces) em 5 respostas. Sua IA ainda está lendo." }
+        return script.cut.byAI ? "\(pieces) \(n == 1 ? "virou" : "viraram") 5 respostas, na ordem em que você precisa delas."
+            : "\(pieces) em 5 respostas, montadas da estrutura do relatório."
     }
 
     private func timing(_ question: TheaterDirectorScript.Question) -> String {
@@ -1148,7 +1149,7 @@ private struct DirectorFoldedFooter: View {
 
     private func cutButton(_ cut: TheaterDirectorScript.Cut) -> some View {
         let violet = MiniBoxTheme.PlaceAccent.chat.color
-        let title = cut.byAI ? "Sua IA cortou \(cut.total - cut.shown) de \(cut.total) trechos" : "Na tela: \(cut.shown) de \(cut.total) trechos"
+        let title = cut.line
         return Button(action: onSeeAll) {
             HStack(spacing: metrics.space(8)) {
                 Image(systemName: "scissors").font(metrics.iconFont(14, weight: .semibold)).foregroundStyle(violet)
@@ -1203,7 +1204,7 @@ private struct DirectorCutCard: View {
     }
 
     @ViewBuilder private func summary(_ violet: Color) -> some View {
-            Text(cut.byAI ? "Sua IA cortou \(cut.total - cut.shown) de \(cut.total) trechos" : "Na tela: \(cut.shown) de \(cut.total) trechos")
+            Text(cut.line)
                 .font(metrics.font(.callout).weight(.bold)).tracking(1.6).textCase(.uppercase)
                 .foregroundStyle(violet)
             (Text(cut.reasons + " ").foregroundStyle(RadarGlass.secondary)
@@ -1450,5 +1451,13 @@ struct TheaterSendLine: View {
                 .font(metrics.font(13, weight: .semibold)).foregroundStyle(TickerTheme.breaking)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+}
+
+extension TheaterDirectorScript.Cut {
+    /// "Na tela: 1 de 1 trecho", never "1 de 1 trechos".
+    var line: String {
+        let unit = total == 1 ? "trecho" : "trechos"
+        return byAI ? "Sua IA cortou \(total - shown) de \(total) \(unit)" : "Na tela: \(shown) de \(total) \(unit)"
     }
 }
