@@ -13,7 +13,10 @@ struct RadarVisualZoomTests {
     @Test("Fit shows the whole visual inside the screen with its padding, clamped to 25%–800%")
     func fitScale() {
         let fit = MiniBoxVisualZoomMath.fitScale(content: content, in: screen, padding: 24)
-        #expect(abs(fit - min((1400 - 48) / 800, (820 - 48) / 540)) < 0.0001)
+        let widthFit: CGFloat = (1400 - 48) / 800
+        let heightFit: CGFloat = (820 - 48) / 540
+        let expected: CGFloat = min(widthFit, heightFit)
+        #expect(abs(fit - expected) < 0.0001)
         #expect(abs(fit - 1.4296) < 0.001)
         #expect(MiniBoxVisualZoomMath.fitScale(content: CGSize(width: 40, height: 30), in: screen) == 8)
         #expect(MiniBoxVisualZoomMath.fitScale(content: CGSize(width: 40_000, height: 30_000), in: screen) == 0.25)
