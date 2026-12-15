@@ -213,7 +213,6 @@ struct PrismRichMarkdownView: View {
     let isRunning: Bool
     var isHealing = false
     var onStudio: ((Int) -> Void)?
-    var selectedIndex: Int?
     var onMermaidError: ((String, String) -> Void)?
     @Environment(\.miniboxScale) private var metrics
     @State private var cardWidth: CGFloat = 0
@@ -233,22 +232,8 @@ struct PrismRichMarkdownView: View {
                     .frame(maxWidth: .infinity, minHeight: metrics.space(72))
                     .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card))
                 case .visual(let artifact):
-                    if selectedIndex == index {
-                        HStack(spacing: metrics.space(10)) {
-                            Image(systemName: "rectangle.split.2x1")
-                            Text(artifact.kind == .mermaid ? "Diagrama" : artifact.kind.rawValue.uppercased()).fontWeight(.semibold)
-                            Spacer()
-                            Label("Aberto ao lado", systemImage: "arrow.up.right")
-                        }
-                        .font(metrics.font(.callout))
-                        .foregroundStyle(prismAccent)
-                        .padding(metrics.space(12))
-                        .background(prismAccent.opacity(0.13), in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card))
-                        .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card).strokeBorder(prismAccent.opacity(0.35)))
-                    } else {
-                        PrismInlineVisual(artifact: artifact, isRunning: isRunning, isHealing: isHealing,
-                                          onMermaidError: onMermaidError, onStudio: onStudio.map { open in { open(index) } })
-                    }
+                    PrismInlineVisual(artifact: artifact, isRunning: isRunning, isHealing: isHealing,
+                                      onMermaidError: onMermaidError, onStudio: onStudio.map { open in { open(index) } })
                 case .codeBlock(let language, let code):
                     card(language ?? "Código", symbol: "chevron.left.forwardslash.chevron.right",
                          copyTitle: "Copiar", source: code, index: index) {
@@ -297,8 +282,8 @@ struct PrismRichMarkdownView: View {
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if let onStudio {
-                    Button { onStudio(index) } label: { Label("Abrir ao lado", systemImage: "rectangle.righthalf.inset.filled") }
-                        .buttonStyle(.plain).fixedSize()
+                    Button { onStudio(index) } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
+                        .buttonStyle(.plain).fixedSize().miniBoxIconLabel(name: "Expandir", side: .bottom)
                 }
                 Button {
                     NSPasteboard.general.clearContents()

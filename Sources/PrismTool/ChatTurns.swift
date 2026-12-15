@@ -97,9 +97,14 @@ extension ChatView {
             VStack(alignment: .leading, spacing: metrics.space(10)) {
                 Text(sourceLabel).font(metrics.font(.caption)).foregroundStyle(MiniBoxTheme.Obsidian.muted)
                 if let data = session.ingested.imagePNGData, let image = NSImage(data: data) {
+                    // Inline the picture fits the column. One visible icon opens it large on the stage.
                     Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
                         .frame(maxHeight: metrics.space(130))
                         .clipShape(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous))
+                        .overlay(alignment: .topTrailing) {
+                            ChatIconButton("arrow.up.left.and.arrow.down.right", "Expandir") { isSourceExpanded = true }
+                                .padding(metrics.space(MiniBoxTheme.Space.s1))
+                        }
                 }
                 if session.hasOriginalSourceText {
                     Text(verbatim: session.ingested.text).font(metrics.font(.callout)).foregroundStyle(MiniBoxTheme.Obsidian.ink)
@@ -112,6 +117,7 @@ extension ChatView {
         }
         .frame(maxHeight: metrics.space(170))
         .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: pageWidth)
         // A rounded card like every other surface on the glass, never a full-width band.
         .background(MiniBoxGlassAwareFill(solid: ChatStyle.control, glass: MiniBoxTheme.GlassShell.card),
                     in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous))
@@ -135,7 +141,7 @@ extension ChatView {
             }
         } else {
             PrismStickyScroll(anchor: "prism-thread-bottom", turn: session.turns.last, count: session.turns.count, focus: window.focusTurn) {
-                VStack(alignment: .leading, spacing: metrics.space(28)) {
+                VStack(alignment: .leading, spacing: metrics.space(ChatStyle.Thread.turnGap)) {
                     ForEach(session.turns) { turn in
                         turnCard(turn, isLatest: turn.id == session.turns.last?.id)
                             .overlay { ChatTurnFocusRing(focus: window.focusTurn, turn: turn.id) }
@@ -143,11 +149,23 @@ extension ChatView {
                     }
                 }
                 .frame(maxWidth: readingWidth, alignment: .leading)
+                .padding(.horizontal, metrics.space(ChatStyle.Thread.pageInset))
+                .padding(.vertical, metrics.space(ChatStyle.Thread.pageInset))
                 .frame(maxWidth: .infinity)
-                .padding(.horizontal, metrics.space(24))
-                .padding(.vertical, metrics.space(20))
             }
+            .background { threadPage }
         }
+    }
+
+    /// One page under the whole conversation on the glass, so every answer reads on the same surface. A standalone
+    /// window paints nothing here: its solid canvas is already the page.
+    private var threadPage: some View {
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous)
+        return shape.fill(MiniBoxGlassAwareFill(solid: .clear, glass: MiniBoxTheme.GlassShell.card))
+            .overlay { if isGlassShell { shape.strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 0.75) } }
+            .frame(maxWidth: pageWidth)
+            .padding(.top, metrics.space(ChatStyle.Sidebar.margin))
+            .frame(maxWidth: .infinity)
     }
 
     /// The main window has room for a greeting above the field. The floating one stays only a field.
@@ -157,48 +175,54 @@ extension ChatView {
                 Image(systemName: session.isEphemeral ? "theatermasks.fill" : "bubble.left.fill")
                     .font(.system(size: metrics.icon(26) * metrics.text)).foregroundStyle(session.isEphemeral ? PrismChatMode.web.color : prismAccent)
                 Text(session.isEphemeral ? "Conversa anônima" : "O que você quer saber?")
-                    .font(metrics.font(22, weight: .semibold)).foregroundStyle(MiniBoxTheme.Obsidian.ink).multilineTextAlignment(.center).miniBoxGlassLabel()
+                    .font(metrics.font(22, weight: .semibold)).foregroundStyle(MiniBoxTheme.Obsidian.ink).multilineTextAlignment(.center)
+                if let folder = session.workspaceDisplayName {
+                    // The folder this chat reads, in words, with what the AI may do there.
+                    Label("Na pasta \(folder) · \(session.isFullPowerWorkspaceActive ? "pode editar" : "só leitura")", systemImage: "folder.fill")
+                        .font(metrics.font(.callout)).foregroundStyle(MiniBoxTheme.Obsidian.muted)
+                }
+            }
+            // One quiet card for the whole greeting, only on glass where the desktop shows through. Before, each line had
+            // its own plate and read as highlighted text.
+            .padding(.horizontal, metrics.space(MiniBoxTheme.Space.s5)).padding(.vertical, metrics.space(MiniBoxTheme.Space.s4))
+            .background {
+                RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous)
+                    .fill(MiniBoxGlassAwareFill(solid: .clear, glass: MiniBoxTheme.GlassShell.card))
             }
             .padding(metrics.space(16))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         } else { Color.clear }
     }
 
+    /// One turn, in reading order: the question as a bubble on the right, then the answer as plain text under it.
     func turnCard(_ turn: PrismConversationTurn, isLatest: Bool) -> some View {
         let segments = turn.segments
         let plain = segments.allSatisfy { if case .prose = $0 { true } else { false } }
-        let selected = session.studioID
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
 
-        let layout = sideBySideTurn ? AnyLayout(HStackLayout(alignment: .top, spacing: metrics.space(18)))
-                                    : AnyLayout(VStackLayout(alignment: .leading, spacing: metrics.space(12)))
-        return layout {
+        return VStack(alignment: .leading, spacing: metrics.space(ChatStyle.Thread.answerGap)) {
             if let visiblePrompt = turn.displayPrompt ?? turn.prompt {
                 let rich = turn.promptSegments.contains(where: { if case .prose = $0 { false } else { true } })
                 HStack(spacing: 0) {
-                    if !sideBySideTurn { Spacer(minLength: metrics.space(56)) }
+                    Spacer(minLength: metrics.space(ChatStyle.Thread.bubbleIndent))
                     Group {
                         if rich {
                             PrismRichMarkdownView(segments: turn.promptSegments, isRunning: false,
-                                                  onStudio: { session.studioID = .init(turn: turn.id, index: $0, inPrompt: true) },
-                                                  selectedIndex: selected?.turn == turn.id && selected?.inPrompt == true ? selected?.index : nil)
+                                                  onStudio: { session.studioID = .init(turn: turn.id, index: $0, inPrompt: true) })
                         } else {
                             Text(visiblePrompt).font(metrics.font(.body)).foregroundStyle(MiniBoxTheme.Obsidian.ink).lineSpacing(3)
                                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    .padding(.horizontal, metrics.space(16)).padding(.vertical, metrics.space(8))
+                    .padding(.horizontal, metrics.space(MiniBoxTheme.Space.s4)).padding(.vertical, metrics.space(MiniBoxTheme.Space.s2))
                     .background(isGlassShell ? MiniBoxTheme.GlassShell.selected : (session.isEphemeral ? PrismChatMode.web.color : prismAccent).opacity(0.15),
-                                in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
-                        .strokeBorder(MiniBoxTheme.GlassShell.hairline))
+                                in: shape)
+                    .overlay(shape.strokeBorder(MiniBoxTheme.GlassShell.hairline))
                 }
-                // Side by side, the question's first line sits on the answer's first line: the card's inset less the bubble's.
-                .padding(.top, sideBySideTurn ? metrics.space(MiniBoxTheme.GlassShell.inset) - metrics.space(8) : 0)
             }
 
             response(turn, isLatest: isLatest, plain: plain)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .miniBoxGlassTile(accent: prismAccent)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
@@ -209,8 +233,7 @@ extension ChatView {
 
     private func response(_ turn: PrismConversationTurn, isLatest: Bool, plain: Bool) -> some View {
         let segments = turn.segments
-        let selected = session.studioID
-        return VStack(alignment: .leading, spacing: metrics.space(12)) {
+        return VStack(alignment: .leading, spacing: metrics.space(ChatStyle.Thread.answerGap)) {
             if let error = turn.error, !turn.isInterrupted {
                 failure(error, turn)
             } else {
@@ -236,8 +259,7 @@ extension ChatView {
                 } else {
                     PrismRichMarkdownView(segments: segments, isRunning: turn.isRunning,
                                           isHealing: session.healingTurnIDs.contains(turn.id),
-                                          onStudio: { session.studioID = .init(turn: turn.id, index: $0) },
-                                          selectedIndex: selected?.turn == turn.id && selected?.inPrompt == false ? selected?.index : nil) { source, message in
+                                          onStudio: { session.studioID = .init(turn: turn.id, index: $0) }) { source, message in
                         session.healMermaidIfNeeded(turnID: turn.id, brokenSource: source, errorMessage: message)
                     }
                 }
@@ -393,7 +415,7 @@ extension ChatView {
             })
         }
         if PrismChatArtifact.isLong(turn) {
-            actions.append(.init(id: id + ".aside", symbol: "rectangle.righthalf.inset.filled", title: "Ler ao lado", color: prismAccent,
+            actions.append(.init(id: id + ".aside", symbol: "arrow.up.left.and.arrow.down.right", title: "Expandir", color: prismAccent,
                                  isOn: session.studioID == .document(turn.id)) { session.studioID = .document(turn.id) })
         }
         actions += [
@@ -419,7 +441,7 @@ extension ChatView {
                 ChatGhostActionBar(
                     groups: [actions, reading].filter { !$0.isEmpty },
                     hovered: $window.hoveredTool,
-                    iconSize: isGlassShell && sideBySideTurn ? 32 : 28,
+                    iconSize: 28,
                     dividerHeight: 0,
                     dividerPadding: 5,
                     restingForeground: restingColor

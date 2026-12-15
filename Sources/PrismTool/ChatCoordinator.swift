@@ -39,7 +39,6 @@ final class ChatWindowState {
         searchStorage = model
         return model
     }
-    var isArtifactWide = false
 
     var isPinned = UserDefaults.standard.bool(forKey: PrismCardSession.windowPinDefaultsKey) {
         didSet { UserDefaults.standard.set(isPinned, forKey: PrismCardSession.windowPinDefaultsKey) }

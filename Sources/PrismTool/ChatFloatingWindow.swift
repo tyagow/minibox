@@ -308,15 +308,6 @@ final class ChatFloatingWindow: NSObject, NSWindowDelegate {
         let view = ChatView(
             chat: chat, window: state,
             onMove: onOpenMainWindow == nil ? nil : { [weak self] in self?.moveToMain() },
-            onShowArtifact: { [weak window] extra in
-                guard let window, let visible = window.screen?.visibleFrame, !window.styleMask.contains(.fullScreen) else { return }
-                var frame = window.frame
-                let target = min(visible.width, frame.width + extra)
-                guard target > frame.width else { return }
-                frame.size.width = target
-                frame.origin.x = max(visible.minX, min(frame.minX, visible.maxX - target))
-                window.setFrame(frame, display: true, animate: true)
-            },
             onPin: { [weak self, weak window] in self?.applyPinLevel(to: window, pinned: $0) },
             onHide: { [weak self] in self?.hide() }
         )

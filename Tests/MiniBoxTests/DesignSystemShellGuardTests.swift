@@ -256,7 +256,7 @@ struct DesignSystemShellGuardTests {
         "Sources/PrismTool/ImageStudioSidebar.swift": 2,
         "Sources/PrismTool/ImageStudioTheme.swift": 1,
         "Sources/PrismTool/PrismDeSlopView.swift": 5,
-        "Sources/PrismTool/PrismVisualCanvasView.swift": 3,
+        "Sources/PrismTool/PrismVisualCanvasView.swift": 2,
         "Sources/SnapShotTool/FloatingToolbarView.swift": 5,
         "Sources/SnapShotTool/ReplayTimeRibbonView.swift": 4,
         "Sources/SnapShotTool/SnapshotStudioChatView.swift": 56,

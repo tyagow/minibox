@@ -19,7 +19,6 @@ struct ChatView: View {
     @Bindable var window: ChatWindowState
     /// Takes the conversation to the other window. Nil when there is no other window.
     var onMove: (() -> Void)?
-    var onShowArtifact: (CGFloat) -> Void = { _ in }
     var onPin: (Bool) -> Void = { _ in }
     var onHide: () -> Void = {}
 
@@ -35,6 +34,8 @@ struct ChatView: View {
     @State var voiceController = MiniBoxVoiceDictationController()
     @State var voiceBaseCommandText: String = ""
     @State private var width: CGFloat = 900
+    /// True while the picture of the conversation is open large on the stage.
+    @State var isSourceExpanded = false
     /// False until the first layout, so a window never opens in the middle of an animation.
     @State private var isSettled = false
     let splash = MiniBoxSplashTierState.shared
@@ -44,16 +45,13 @@ struct ChatView: View {
     var session: PrismCardSession { window.session }
     var sessionStore: PrismSessionStore { PrismSessionStore.shared }
     var isEmptyQuickChat: Bool { session.turns.isEmpty && !session.hasSource }
-    /// Share wide windows between the question and its answer. The side document has its own split.
-    var sideBySideTurn: Bool {
-        isGlassShell && !needsArtifactSpace && width - (showsInlineList ? listWidth : 54) >= 920 * metrics.text
-    }
-
-    var readingWidth: CGFloat { isGlassShell ? .infinity : 690 * metrics.text }
+    /// One reading column at every width: a question and its answer stack, never side by side (Tiago, 2026-12-14).
+    var readingWidth: CGFloat { ChatStyle.Thread.readingWidth(text: metrics.text) }
+    /// The page under the conversation, the source card and the composer share this width, so their edges line up.
+    var pageWidth: CGFloat { readingWidth + 2 * metrics.space(ChatStyle.Thread.pageInset) }
 
     var listWidth: CGFloat { (150 + 96 * metrics.text).rounded() }
-    private var needsArtifactSpace: Bool { session.studioID != nil }
-    private var fitsList: Bool { width - listWidth >= (needsArtifactSpace ? 760 : 300 + 120 * metrics.text) }
+    private var fitsList: Bool { width - listWidth >= 300 + 120 * metrics.text }
     var showsInlineList: Bool { window.showsList && fitsList }
 
     // MARK: - Header of the floating window
@@ -193,18 +191,7 @@ struct ChatView: View {
                 }
             )
         case .folder:
-            PrismWorkspacePopover(
-                session: session,
-                onInsertFileMention: { path in
-                    session.insertFileMention(path)
-                    self.panel = nil
-                    scheduleCommandFocus()
-                },
-                onNewQuickChatInWorkspace: { path in
-                    self.panel = nil
-                    chat.newChat(in: window, workspace: path)
-                }
-            )
+            PrismWorkspacePopover(session: session)
         }
     }
 
@@ -428,34 +415,29 @@ struct ChatView: View {
         .transition(.opacity)
     }
 
+    /// The conversation, always one column. A diagram, a chart, a page, code or a long answer opens large on a stage
+    /// over the Chat; the conversation never splits to make room for it. Esc closes the stage.
     private var chatWorkspace: some View {
-        GeometryReader { proxy in
-            let width = proxy.size.width
-            let items = session.studioID == nil ? [] : PrismChatArtifact.extract(session.turns)
-            let index = items.firstIndex { $0.id == session.studioID }
-            let split = index != nil && width >= 760
-            let pane = split ? min(width - 380, max(360, width * (window.isArtifactWide ? 0.62 : 0.44))) : width
-            HStack(spacing: 0) {
-                if index == nil || split {
-                    conversation.frame(width: split ? width - pane : width).clipped()
-                }
+        let items = session.studioID == nil ? [] : PrismChatArtifact.extract(session.turns)
+        let index = items.firstIndex { $0.id == session.studioID }
+        return conversation
+            .overlay {
                 if let index {
-                    ChatArtifactPane(session: session, artifacts: items, index: index,
-                                     isWide: split ? $window.isArtifactWide : nil) { id in
-                        session.studioID = id
-                        if id == nil { scheduleCommandFocus() }
+                    ChatStage {
+                        ChatArtifactPane(session: session, artifacts: items, index: index, isWide: nil) { id in
+                            session.studioID = id
+                            if id == nil { scheduleCommandFocus() }
+                        }
                     }
-                    .frame(width: pane)
-                    .overlay(alignment: .leading) { if split { Rectangle().fill(ChatStyle.columnLine).frame(width: 1) } }
-                    .transition(.opacity)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985)))
+                } else if isSourceExpanded, let image = session.ingested.imagePNGData.flatMap(NSImage.init(data:)) {
+                    ChatStage { ChatImageStage(image: image, title: sourceLabel) { isSourceExpanded = false } }
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985)))
                 }
             }
             .animation(spring, value: session.studioID)
-            .animation(spring, value: window.isArtifactWide)
-            .onChange(of: session.studioID) { old, new in
-                if old == nil, new != nil, width < 960 { onShowArtifact(960 - width) }
-            }
-        }
+            .animation(spring, value: isSourceExpanded)
+            .onChange(of: session.sessionID) { isSourceExpanded = false }
     }
 
     private var conversation: some View {
@@ -471,7 +453,8 @@ struct ChatView: View {
                     if session.isEphemeral { ephemeralNote }
                     commandBar
                 }
-                .frame(maxWidth: readingWidth + 28)
+                // The composer's own 16 pt margins sit outside the page width, so the capsule lines up with the page.
+                .frame(maxWidth: pageWidth + 2 * metrics.space(MiniBoxTheme.Space.s4))
             } else { elsewhereBar }
             // An empty conversation is only the field, in the middle of the window.
             if isEmptyQuickChat { Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity) }
