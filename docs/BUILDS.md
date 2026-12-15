@@ -17,6 +17,12 @@ Formato de cada entrada: `### O que mudou` com itens `- `, e `### Como testar` c
 
 ### O que mudou
 
+### Como testar
+
+## Build 502 · 15/12/2026 12:27
+
+### O que mudou
+
 - Teatro: responder agora mostra o que aconteceu. O clique numa resposta vira "Enviando … · envia em 4 s · Desfazer" no lugar do botão, igual ao Radar; Esc ou Desfazer cancela sem enviar nada. Depois aparece o recibo (enviado, entregue, a resposta do agente).
 - Teatro: num card que pede decisão, os botões do próprio card (por exemplo "Publicar" e "Adiar") ficam visíveis embaixo. Antes eles sumiam atrás da linha "Escreva para sua IA…".
 - Teatro: um relatório tem "OK, li" e "Arquivar" no canto de baixo. Return é OK; E ou ⌫ arquiva e passa para o próximo item; ⌘Z traz de volta.
