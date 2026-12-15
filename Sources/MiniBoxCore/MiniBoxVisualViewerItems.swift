@@ -143,7 +143,7 @@ public struct MiniBoxViewerItem: Identifiable {
     /// A picture: free zoom from 25% to 800% around the pointer, pan by drag or scroll, double click 100% / fit.
     /// 100% is one pixel of the picture on one pixel of a Retina screen; the fit grows a small picture to at most
     /// 2 points per pixel, so it never turns into a blur.
-    public static func image(_ image: NSImage, id: String, title: String, accent: Color) -> MiniBoxViewerItem {
+    @MainActor public static func image(_ image: NSImage, id: String, title: String, accent: Color) -> MiniBoxViewerItem {
         let pixels = pixelSize(of: image)
         let content = CGSize(width: max(1, pixels.width / 2), height: max(1, pixels.height / 2))
         return MiniBoxViewerItem(
