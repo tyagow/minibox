@@ -57,6 +57,7 @@ public struct TickerHTTPResponse: Sendable {
     public let extraHeaders: [String: String]
     public let sseStream: SSEStreamStarter?
     /// Invoked on MainActor strictly AFTER the HTTP response bytes have been processed by the transport (`sendError == nil`).
+    public let onTransportFailed: (@MainActor @Sendable () -> Void)?
     public let onTransportDelivered: (@MainActor @Sendable () -> Void)?
     /// Invoked on MainActor strictly AFTER an individual SSE frame has been processed by the transport (`sendError == nil`).
     public let onSSEFrameDelivered: (@MainActor @Sendable (String) -> Void)?
@@ -69,6 +70,7 @@ public struct TickerHTTPResponse: Sendable {
         extraHeaders: [String: String] = [:],
         sseStream: SSEStreamStarter? = nil,
         onTransportDelivered: (@MainActor @Sendable () -> Void)? = nil,
+        onTransportFailed: (@MainActor @Sendable () -> Void)? = nil,
         onSSEFrameDelivered: (@MainActor @Sendable (String) -> Void)? = nil
     ) {
         self.statusCode = statusCode
@@ -78,6 +80,7 @@ public struct TickerHTTPResponse: Sendable {
         self.extraHeaders = extraHeaders
         self.sseStream = sseStream
         self.onTransportDelivered = onTransportDelivered
+        self.onTransportFailed = onTransportFailed
         self.onSSEFrameDelivered = onSSEFrameDelivered
     }
 
@@ -86,6 +89,7 @@ public struct TickerHTTPResponse: Sendable {
         statusCode: Int = 200,
         statusText: String = "OK",
         extraHeaders: [String: String] = [:],
+        onTransportFailed: (@MainActor @Sendable () -> Void)? = nil,
         onTransportDelivered: (@MainActor @Sendable () -> Void)? = nil
     ) -> TickerHTTPResponse {
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{}".utf8)
@@ -94,7 +98,7 @@ public struct TickerHTTPResponse: Sendable {
             statusText: statusText,
             body: data,
             extraHeaders: extraHeaders,
-            onTransportDelivered: onTransportDelivered
+            onTransportDelivered: onTransportDelivered, onTransportFailed: onTransportFailed
         )
     }
 
@@ -143,6 +147,7 @@ public struct TickerHTTPResponse: Sendable {
             extraHeaders: merged,
             sseStream: sseStream,
             onTransportDelivered: onTransportDelivered,
+            onTransportFailed: onTransportFailed,
             onSSEFrameDelivered: onSSEFrameDelivered
         )
     }
@@ -157,6 +162,7 @@ public struct TickerHTTPResponse: Sendable {
             extraHeaders: extraHeaders,
             sseStream: sseStream,
             onTransportDelivered: callback,
+            onTransportFailed: onTransportFailed,
             onSSEFrameDelivered: onSSEFrameDelivered
         )
     }
@@ -252,6 +258,9 @@ public final class TickerMCPHandler {
         self.onIncomingItem = onIncomingItem
         do { try TickerResponseInboxStore(board: store).reconcile() }
         catch { config.recordMCPActivity(toolName: "ticker_inbox", summary: "Inbox reconciliation failed", isError: true) }
+        for item in store.items where item.interaction?.response != nil {
+            store.wake.autoWake(item, store: store, broker: broker, resuming: true)
+        }
         config.addAuthTokenRotationObserver { [weak broker] in
             broker?.closeSSEStreams(forPrincipalID: "legacy")
         }
@@ -1049,7 +1058,7 @@ public final class TickerMCPHandler {
         }
     }
 
-    private func questions(for principal: TickerAuthenticatedPrincipal) -> [[String: Any]] {
+    private func questions(for principal: TickerAuthenticatedPrincipal, waiting: Bool = false) -> [[String: Any]] {
         guard principal.id.hasPrefix("local:") else { return [] }
         return store.items.compactMap { item in
             guard item.streamID == nil, let state = item.interaction, state.effectiveStatus.isOpen,
@@ -1070,9 +1079,15 @@ public final class TickerMCPHandler {
                               request: TickerHTTPRequest, rpcID: Any? = nil) async -> TickerHTTPResponse {
         let waitMs = min(55_000, max(1, intValue(args["wait_ms"]) ?? 55_000))
         let inbox = TickerResponseInboxStore(board: store)
-        await broker.waitForInbox(principalID: principal.id, waitMs: waitMs) {
-            guard let entries = try? inbox.entries(for: principal) else { return true }
-            return entries.contains { $0.deliveredAt == nil && $0.acknowledgedAt == nil } || !questions(for: principal).isEmpty
+        let limit = Date().addingTimeInterval(Double(waitMs) / 1000)
+        let entries = try? inbox.entries(for: principal)
+        let next = entries?.filter { $0.pending && !broker.inboxClaims.contains($0.responseID) }.map(\.readyAt).min()
+        let immediate = entries == nil || !questions(for: principal, waiting: true).isEmpty
+        let current = await broker.waitForInbox(principalID: principal.id, until: immediate ? .distantPast : min(next ?? limit, limit))
+        if !current {
+            let payload: [String: Any] = ["superseded": true, "timed_out": false, "responses": [], "questions_for_you": [], "count": 0]
+            if let rpcID { return .json(jsonRPCResult(id: rpcID, result: mcpToolJSONResponse(payload))) }
+            return .json(payload)
         }
         guard isPrincipalStillActive(principal, request: request) else {
             return .json(["error": "Unauthorized"], statusCode: 401, statusText: "Unauthorized")
@@ -1103,10 +1118,15 @@ public final class TickerMCPHandler {
                 return failure("Unknown or expired since cursor. Retry without since.", code: 400)
             }
         }
-        let matches = candidates.filter { (history || ($0.acknowledgedAt == nil && $0.supersededBy == nil)) && (!waiting || $0.deliveredAt == nil) }
+        let now = Date()
+        let matches = candidates.filter {
+            (history || $0.pending) && (!waiting || ($0.readyAt <= now && !broker.inboxClaims.contains($0.responseID)))
+        }
         let page = Array(matches.prefix(limit))
         let rows = page.map { entry in
-            entry.dictionary(canReply: store.item(interactionID: entry.interactionID)?.interaction?.response?.id == entry.responseID)
+            var row = entry.dictionary(canReply: store.item(interactionID: entry.interactionID)?.interaction?.response?.id == entry.responseID)
+            if waiting && entry.deliveredAt != nil { row["redelivery_count"] = (entry.redeliveryCount ?? 0) + 1 }
+            return row
         }
         var result: [String: Any] = ["responses": rows, "count": page.count, "has_more": matches.count > limit,
                                      "next": NSNull(), "guidance": "No pending replies on this page."]
@@ -1126,19 +1146,34 @@ public final class TickerMCPHandler {
             result["guidance"] = "Read questions_for_you and choose an action_id for ticker_answer."
         }
         let via = waiting ? "inbox_wait" : rpcID == nil ? "rest_inbox" : "mcp_inbox"
+        let ids = Set(undelivered.map(\.responseID))
+        let claims = waiting ? ids : []
+        broker.inboxClaims.formUnion(claims)
+        let failed: @MainActor @Sendable () -> Void = { [broker] in
+            broker.inboxClaims.subtract(claims)
+            broker.notifyInbox(principal.id)
+        }
         let hook: @MainActor @Sendable () -> Void = { [broker, store] in
+            broker.inboxClaims.subtract(claims)
             let now = Date()
-            try? inbox.markDelivered(Set(undelivered.map(\.responseID)), via: via, at: now)
+            do { try inbox.markDelivered(ids, via: via, at: now, retry: waiting) }
+            catch { failed(); return }
             for entry in undelivered {
-                broker.markBoardDelivery(interactionID: entry.interactionID, expectedResponseID: entry.responseID,
-                                         via: via, at: now, store: store)
+                if entry.deliveredAt != nil {
+                    guard let state = store.item(interactionID: entry.interactionID)?.interaction,
+                          state.response?.id == entry.responseID, !state.hasReceipt else { continue }
+                    store.updateInteraction(interactionID: entry.interactionID) { $0.redeliveryCount = (entry.redeliveryCount ?? 0) + 1 }
+                } else {
+                    broker.markBoardDelivery(interactionID: entry.interactionID, expectedResponseID: entry.responseID,
+                                             via: via, at: now, store: store)
+                }
             }
         }
         if let rpcID {
             config.recordMCPActivity(toolName: waiting ? "ticker_wait" : "ticker_inbox", summary: "Read \(page.count) replies", isError: false)
             result = jsonRPCResult(id: rpcID, result: mcpToolJSONResponse(result))
         }
-        return .json(result, onTransportDelivered: undelivered.isEmpty ? nil : hook)
+        return .json(result, onTransportFailed: claims.isEmpty ? nil : failed, onTransportDelivered: ids.isEmpty ? nil : hook)
     }
 
     private func routeRESTCommon(
@@ -3715,6 +3750,9 @@ public final class TickerMCPHandler {
             } catch {
                 store.updateItemAndInteraction(interactionID: state.interactionID) { $0 = existing; $1 = state }
                 return .json(["error": "Cannot persist inbox receipt."], statusCode: 500, statusText: "Internal Server Error")
+            }
+            if state.nextRecoveryAt != nil {
+                store.updateInteraction(interactionID: state.interactionID) { $0.nextRecoveryAt = nil }
             }
             broker.noteHeartbeat(principalID: principal.id)
         }

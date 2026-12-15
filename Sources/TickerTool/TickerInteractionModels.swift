@@ -2329,8 +2329,8 @@ public final class TickerResponseBroker {
 
     private var waiters: [String: [UUID: WaiterEntry]] = [:]
     private var sseSubscribers: [UUID: SSESubscriberEntry] = [:]
-    private var inboxWaits: [String: [UUID: Task<Void, Never>]] = [:]
-    private var listenerLeases: [String: Date] = [:]
+    private var inboxWaits: [String: Task<Void, Never>] = [:]
+    var inboxClaims = Set<UUID>()
     private var principalHeartbeats: [String: Date] = [:]
     private var principalSessions: [String: String] = [:]
 
@@ -2340,7 +2340,7 @@ public final class TickerResponseBroker {
     public init() {}
 
     public var activeWaiterCount: Int {
-        waiters.values.reduce(0) { $0 + $1.count } + inboxWaits.values.reduce(0) { $0 + $1.count }
+        waiters.values.reduce(0) { $0 + $1.count } + inboxWaits.count
     }
 
     public var sseSubscriberCount: Int {
@@ -2387,33 +2387,38 @@ public final class TickerResponseBroker {
     }
 
     public func liveSessions() -> [(principalID: String, lastSeen: Date)] {
-        let cutoff = Date().addingTimeInterval(-90)
-        listenerLeases = listenerLeases.filter { $0.value >= cutoff }
-        return principalHeartbeats.merging(listenerLeases, uniquingKeysWith: max)
-            .filter { $0.value >= cutoff }
+        let now = Date()
+        var sessions = principalHeartbeats.filter { now.timeIntervalSince($0.value) <= 120 }
+        for owner in inboxWaits.keys { sessions[owner] = now }
+        for bucket in waiters.values {
+            for entry in bucket.values {
+                if let owner = entry.principalID { sessions[owner] = now }
+            }
+        }
+        return sessions.filter { $0.key.hasPrefix("local:") }
             .map { (principalID: $0.key, lastSeen: $0.value) }
             .sorted { $0.lastSeen > $1.lastSeen }
     }
 
-    /// Check and subscribe on the same actor turn so a commit cannot fall between them.
-    func waitForInbox(principalID: String, waitMs: Int, ready: () -> Bool) async {
-        listenerLeases[principalID] = Date()
-        guard !ready() else { return }
-        let id = UUID()
-        let timer = Task<Void, Never> { try? await Task.sleep(for: .milliseconds(waitMs)) }
-        inboxWaits[principalID, default: [:]][id] = timer
+    /// Only the current timer may claim the next batch. A cancelled predecessor must return empty.
+    func waitForInbox(principalID: String, until deadline: Date) async -> Bool {
+        inboxWaits.removeValue(forKey: principalID)?.cancel()
+        let delay = deadline.timeIntervalSinceNow
+        guard delay > 0 else { return true }
+        let timer = Task<Void, Never> { try? await Task.sleep(for: .seconds(delay)) }
+        inboxWaits[principalID] = timer
         await withTaskCancellationHandler {
             await timer.value
         } onCancel: {
             timer.cancel()
         }
-        inboxWaits[principalID]?[id] = nil
-        if inboxWaits[principalID]?.isEmpty == true { inboxWaits[principalID] = nil }
-        if listenerLeases[principalID] != nil { listenerLeases[principalID] = Date() }
+        guard inboxWaits[principalID] == timer else { return false }
+        inboxWaits[principalID] = nil
+        return !Task.isCancelled
     }
 
     func notifyInbox(_ principalID: String) {
-        inboxWaits[principalID]?.values.forEach { $0.cancel() }
+        inboxWaits[principalID]?.cancel()
     }
 
     public func hasSpecificWaiter(for interactionID: String) -> Bool {
@@ -2422,8 +2427,7 @@ public final class TickerResponseBroker {
     }
 
     public func hasLiveListener(for interaction: TickerInteractionState) -> Bool {
-        hasActiveListeners(for: interaction.interactionID, ownerPrincipalID: interaction.ownerPrincipalID)
-            || TickerInteractionState.validatedSafeCallbackURL(interaction.callbackURL) != nil
+        hasSpecificWaiter(for: interaction.interactionID) || inboxWaits[interaction.ownerPrincipalID] != nil
     }
 
     /// Revalidates every candidate ID and safely commits `actionID: "ack"` only on open, clean `read_ack` cards.
@@ -2486,7 +2490,7 @@ public final class TickerResponseBroker {
             return true
         }
         let cleanOwner = ownerPrincipalID.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let seen = listenerLeases[cleanOwner], Date().timeIntervalSince(seen) < 90 { return true }
+        if inboxWaits[cleanOwner] != nil { return true }
         for entry in sseSubscribers.values {
             guard let subscriberPrincipal = entry.principalID else {
                 return true
@@ -3550,7 +3554,6 @@ public final class TickerResponseBroker {
         let needle = id.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else { return }
         notifyInbox(needle)
-        listenerLeases[needle] = nil
         principalHeartbeats[needle] = nil
         var toClose: [SSESubscriberEntry] = []
         for (subID, entry) in sseSubscribers {

@@ -55,6 +55,12 @@ struct TickerInboxResponseEntry: Codable, Sendable {
         deliveredAt = interaction.deliveredToAgentAt
     }
 
+    var readyAt: Date {
+        (lastRedeliveryAt ?? deliveredAt)?.addingTimeInterval(30) ?? .distantPast
+    }
+
+    var pending: Bool { acknowledgedAt == nil && supersededBy == nil }
+
     func response(id: UUID) -> TickerUserResponse {
         .init(id: id, actionID: actionID, actionLabel: actionLabel, inputText: note, formValues: formValues,
               checkedIDs: checkedIDs, selectedChoices: selectedOptionIDs, selectedVariantID: selectedVariantID,
@@ -193,13 +199,19 @@ struct TickerResponseInboxStore {
         board.history.record(entries.filter { $0.responseID == entry.responseID })
     }
 
-    func markDelivered(_ ids: Set<UUID>, via: String, at date: Date, interactionID: String? = nil) throws {
+    func markDelivered(_ ids: Set<UUID>, via: String, at date: Date, interactionID: String? = nil, retry: Bool = false) throws {
         var entries = try load()
         var changed = false
-        for i in entries.indices where ids.contains(entries[i].responseID) && entries[i].deliveredAt == nil {
+        for i in entries.indices where ids.contains(entries[i].responseID) {
             if let interactionID, entries[i].interactionID != interactionID { continue }
-            entries[i].deliveredAt = date
-            entries[i].deliveredVia = via
+            if entries[i].deliveredAt == nil {
+                entries[i].deliveredAt = date
+                entries[i].deliveredVia = via
+            } else {
+                guard retry, entries[i].pending, entries[i].readyAt <= date else { continue }
+                entries[i].redeliveryCount = (entries[i].redeliveryCount ?? 0) + 1
+                entries[i].lastRedeliveryAt = date
+            }
             changed = true
         }
         if changed {
