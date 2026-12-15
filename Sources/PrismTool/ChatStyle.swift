@@ -62,6 +62,26 @@ enum ChatStyle {
     }
 }
 
+extension ChatStyle {
+    /// The conversation: one centered reading column at every window width. A question is a bubble on the right and its
+    /// answer is plain text under it, the standard chat pattern. Nothing ever puts a question beside its answer.
+    enum Thread {
+        /// The reading column at 1.0× text: about 80 characters of body text per line.
+        static let width: CGFloat = 720
+        /// Space between two turns.
+        static let turnGap = MiniBoxTheme.Space.s6
+        /// Space between a question and its answer, and between the parts of an answer.
+        static let answerGap = MiniBoxTheme.Space.s3
+        /// The question bubble keeps at least this much room on its left, so it reads as the user's side.
+        static let bubbleIndent: CGFloat = 96
+        /// Inside the page: space between its edge and the text.
+        static let pageInset = MiniBoxTheme.Space.s5
+
+        /// The width of the reading column. The same at every window width: a wide window gets margins, not a second column.
+        static func readingWidth(text: CGFloat) -> CGFloat { (width * text).rounded() }
+    }
+}
+
 /// Popover glass for a panel that floats over the conversation (the drawer, the model switcher). The opaque floor
 /// under the 96% glass keeps answer text from ghosting through the panel's rows.
 struct ChatFloatingGlass: View {

@@ -70,7 +70,56 @@ struct PrismChatArtifact: Identifiable {
     }
 }
 
-/// A diagram, a table, code or a long answer beside the conversation. Two widths, one click each.
+/// A visual opened large: a stage over the Chat, inset from its edges, on the floating glass. The conversation stays
+/// one column under it and comes back with Esc or the close button. It is never a split.
+struct ChatStage<Content: View>: View {
+    @Environment(\.miniboxScale) private var metrics
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous)
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background { ChatFloatingGlass().clipShape(shape) }
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 0.75))
+            .padding(metrics.space(ChatStyle.Sidebar.margin))
+            .accessibilityAddTraits(.isModal)
+    }
+}
+
+/// The picture of a conversation, large. Copy and close are visible icons.
+struct ChatImageStage: View {
+    @Environment(\.miniboxScale) private var metrics
+    let image: NSImage
+    let title: String
+    let close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: metrics.space(MiniBoxTheme.Space.s3)) {
+            HStack(spacing: metrics.space(MiniBoxTheme.Space.s1)) {
+                Text("Imagem").font(metrics.font(.caption).weight(.semibold)).foregroundStyle(prismAccent)
+                    .padding(.horizontal, metrics.space(MiniBoxTheme.Space.s2)).frame(height: metrics.controlHeight(26))
+                    .background(prismAccent.opacity(0.14), in: Capsule()).fixedSize()
+                Text(title).font(metrics.font(.headline)).foregroundStyle(MiniBoxTheme.Obsidian.ink).lineLimit(1)
+                Spacer(minLength: 0)
+                ChatIconButton("doc.on.doc", "Copiar a imagem") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.writeObjects([image])
+                    ToastHUD.shared.show(title: "Imagem copiada", symbolName: "photo", accent: prismAccent)
+                }
+                ChatIconButton("xmark", "Fechar", shortcut: "Esc", action: close)
+            }
+            .miniBoxWindowDragHandle()
+            Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityLabel(title)
+        }
+        .padding(metrics.space(MiniBoxTheme.Space.s4))
+    }
+}
+
+/// A diagram, a table, code or a long answer, large on the stage.
 struct ChatArtifactPane: View {
     @Environment(\.miniboxScale) private var metrics
     let session: PrismCardSession
@@ -92,8 +141,7 @@ struct ChatArtifactPane: View {
                 .transition(.opacity)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(metrics.space(14))
-        .background(ChatStyle.panel)
+        .padding(metrics.space(MiniBoxTheme.Space.s4))
         .onChange(of: item.id) { sourceMode = false }
     }
 

@@ -441,6 +441,11 @@ extension ChatView {
             window.isDrawerOpen = false
             return true
         }
+        if code == 53, isSourceExpanded {
+            isSourceExpanded = false
+            scheduleCommandFocus()
+            return true
+        }
         if code == 53, session.studioID != nil {
             session.studioID = nil
             scheduleCommandFocus()

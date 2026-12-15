@@ -503,10 +503,21 @@ public final class PrismCardSession {
         }
     }
 
+    /// A new chat starts in the default folder, when there is one. A folder already chosen is never replaced,
+    /// and an anonymous chat reads no folder.
+    func startInDefaultFolder(_ store: PrismWorkspaceStore = .shared) {
+        guard !isEphemeral, workspacePath == nil, let folder = store.defaultFolder else { return }
+        setWorkspacePath(folder, announces: false, store: store)
+    }
+
     /// Attaches, navigates, or detaches a workspace folder on this session without losing turns or memory.
     /// When attaching a folder on an HTTP backend with `autoEnableFullPower == true` and `pi` installed,
     /// automatically activates Pi CLI Full Power (`default`, `.low`).
     public func setWorkspacePath(_ path: String?, autoEnableFullPower: Bool = true) {
+        setWorkspacePath(path, autoEnableFullPower: autoEnableFullPower, announces: true, store: .shared)
+    }
+
+    private func setWorkspacePath(_ path: String?, autoEnableFullPower: Bool = true, announces: Bool, store: PrismWorkspaceStore) {
         guard let rawPath = path else {
             if workspacePath != nil {
                 workspacePath = nil
@@ -520,13 +531,14 @@ public final class PrismCardSession {
         }
         let validPath = validURL.path
         workspacePath = validPath
-        PrismWorkspaceStore.shared.recordRecentFolder(validPath)
+        store.recordRecentFolder(validPath)
 
         if autoEnableFullPower,
-           PrismWorkspaceStore.shared.autoActivatePiOnFolderAttach,
+           store.autoActivatePiOnFolderAttach,
            PrismWorkspaceStore.isPiCLIInstalled(),
            effectiveProfile.backend.usesHTTP {
             profileOverride = PrismProfile(backend: .piCLI, model: "default", effort: .low)
+            guard announces else { persistToStore(); return }
             let folderLabel = validURL.lastPathComponent.isEmpty ? "/" : validURL.lastPathComponent
             ToastHUD.shared.show(
                 title: "Pi Full Power Ativo · \(folderLabel)",

@@ -75,7 +75,7 @@ public struct MiniBoxDiagramView: View {
             ToastHUD.shared.show(title: "Mermaid copiado", symbolName: "doc.on.clipboard", accent: accent)
         })
         if let onOpen {
-            actions.append(.init(id: "open", symbol: "arrow.up.left.and.arrow.down.right", title: "Abrir ao lado", action: onOpen))
+            actions.append(.init(id: "open", symbol: "arrow.up.left.and.arrow.down.right", title: "Expandir", action: onOpen))
         }
         return [views, actions]
     }
