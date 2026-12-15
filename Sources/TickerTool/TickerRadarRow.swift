@@ -100,7 +100,9 @@ struct TickerQuickAnswers: View {
         if item.isAnswerablePendingInteraction {
             let actions = controller.quickActions(item)
             if let waiting = controller.choiceUndo.pending[item.id] {
-                TickerUndoChoiceBar(choice: waiting, large: glass == .front) { controller.choiceUndo.cancel(item.id) }
+                if glass == .wing { TickerWingSending(choice: waiting) } else {
+                    TickerUndoChoiceBar(choice: waiting, large: glass == .front) { controller.choiceUndo.cancel(item.id) }
+                }
             } else if actions.isEmpty {
                 pill("Responder", primary: glass == nil) { controller.open(item) }
             } else {
@@ -148,6 +150,24 @@ struct TickerQuickAnswers: View {
                 controller.didRespond(to: item.id)
             } else { controller.open(item) }
         }
+    }
+}
+
+/// A side card of the Foco only previews: an answer waiting in its undo window is one quiet line there.
+/// Desfazer lives on the front card, where it can be clicked (a side card takes no clicks).
+struct TickerWingSending: View {
+    @Environment(\.miniboxScale) private var metrics
+    let choice: TickerPendingChoice
+
+    var body: some View {
+        HStack(spacing: metrics.space(8)) {
+            Image(systemName: choice.switchedVariant ? "hand.point.up.left.fill" : "paperplane.fill")
+                .font(metrics.iconFont(12, weight: .semibold)).foregroundStyle(RadarGlass.amber)
+            Text(choice.headline).font(metrics.font(15, weight: .semibold))
+                .foregroundStyle(MiniBoxTheme.VetoGlass.primary).lineLimit(1).truncationMode(.middle)
+        }
+        .frame(minHeight: metrics.controlHeight(40))
+        .accessibilityElement(children: .combine)
     }
 }
 
