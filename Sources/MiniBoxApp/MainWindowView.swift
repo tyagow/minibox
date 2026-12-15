@@ -43,7 +43,7 @@ struct MainWindowView<SettingsPage: View>: View {
             // The Estúdio paints its dusk sky behind the bar too, so the window is one surface.
             if place == .studio { ImageStudioBackdrop() }
             else if place == .replay { MainGlassPalette.darkroom }
-            else { MainGlassBackdrop() }
+            else { MainGlassBackdrop(reading: MainGlassBackdrop.readsOnPane(place)) }
         }
         .clipShape(RoundedRectangle(cornerRadius: MiniBoxTheme.GlassShell.windowRadius, style: .continuous))
         .overlay { MainGlassEdge().allowsHitTesting(false) }
@@ -128,6 +128,12 @@ struct MainGlassBackdrop: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.miniboxAppearanceLevel) private var forcedLevel
     @Environment(\.miniboxAppearanceStore) private var store
+    /// The Radar sets its text straight on the glass: headings, hints, section names, empty states. It reads on the
+    /// detached window's navy pane at every step, so that text keeps 4.5:1 over a white desktop (R18).
+    var reading = false
+
+    /// The places whose text sits straight on the glass and so read on the pane.
+    static func readsOnPane(_ place: MainPlace) -> Bool { place == .radar }
 
     var body: some View {
         let level = reduceTransparency ? 1 : forcedLevel ?? (store ?? .shared).effectiveLevel
@@ -136,8 +142,12 @@ struct MainGlassBackdrop: View {
             // An offscreen preview cannot sample the desktop, so it draws its own blurred desktop under the tint instead.
             if nativeBlur && MiniBoxAppearanceMath.usesBlur(level) { GlassVibrancy() }
             if veil > 0 { MiniBoxTheaterGlass.stage.opacity(veil) }
-            MiniBoxTheme.GlassShell.tint
-            MiniBoxTheme.GlassShell.sheen
+            if reading {
+                MiniBoxTheme.VetoGlass.pane
+            } else {
+                MiniBoxTheme.GlassShell.tint
+                MiniBoxTheme.GlassShell.sheen
+            }
         }
         .ignoresSafeArea()
     }

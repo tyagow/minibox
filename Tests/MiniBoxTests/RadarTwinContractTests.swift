@@ -59,7 +59,7 @@ struct RadarTwinContractTests {
         #expect(literals.isEmpty, "Empty-state text written inline: \(literals)")
     }
 
-    @Test("A narrow Foco draws the front card alone, with no empty side card behind it")
+    @Test("Foco shows a side card only with room to read it, never an empty edge")
     func narrowFocusHasNoGhostCard() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("minibox.test.focus.\(UUID()).json")
         defer { try? FileManager.default.removeItem(at: url) }
@@ -72,6 +72,9 @@ struct RadarTwinContractTests {
         // Detached 480 pt and 360 pt windows leave about 392 pt and 272 pt for the deck.
         #expect(TickerFocusDeck.shownLayers(order, width: 392, text: 1).count == 1)
         #expect(TickerFocusDeck.shownLayers(order, width: 272, text: 1).count == 1)
+        // The main window at 820 pt and the detached window at 720 pt leave about 716 pt and 632 pt: no room to read a side card.
+        #expect(TickerFocusDeck.shownLayers(order, width: 716, text: 1).count == 1)
+        #expect(TickerFocusDeck.shownLayers(order, width: 632, text: 1).count == 1)
         #expect(TickerFocusDeck.shownLayers(order, width: 1036, text: 1).count == 3)
         #expect(TickerFocusDeck.shownLayers(order, width: 392, text: 1).first?.id == order.item(at: 0)?.id)
     }
